@@ -81,6 +81,7 @@ def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
         references=config.references,
         reference_id=config.reference_id,
         normalize=config.normalize,
+        language=config.language,
         latency=config.latency,
         prosody=config.prosody,
         top_p=config.top_p,
@@ -118,6 +119,7 @@ def _build_tts_payload(
     format: Optional[AudioFormat],
     latency: Optional[LatencyMode],
     speed: Optional[float],
+    language: Optional[str],
 ) -> bytes:
     """Build the MessagePack request body; direct parameters override config."""
     request = _config_to_tts_request(config, text)
@@ -131,6 +133,8 @@ def _build_tts_payload(
         request.latency = latency
     if speed is not None:
         request.prosody = Prosody.from_speed_override(speed, base=config.prosody)
+    if language is not None:
+        request.language = language
     return ormsgpack.packb(request.model_dump(exclude_none=True))
 
 
@@ -167,6 +171,7 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -181,6 +186,7 @@ class TTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -225,6 +231,9 @@ class TTSClient:
         if speed is not None:
             request.prosody = Prosody.from_speed_override(speed, base=config.prosody)
 
+        if language is not None:
+            request.language = language
+
         payload = request.model_dump(exclude_none=True)
 
         # Send the request and return once headers arrive; the body is read
@@ -258,6 +267,7 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -275,6 +285,7 @@ class TTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -308,6 +319,7 @@ class TTSClient:
             format=format,
             latency=latency,
             speed=speed,
+            language=language,
             config=config,
             model=model,
             request_options=request_options,
@@ -322,6 +334,7 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -341,6 +354,7 @@ class TTSClient:
                 are uncompressed, which keeps sample positions exact.
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -375,6 +389,7 @@ class TTSClient:
             format=format,
             latency=latency,
             speed=speed,
+            language=language,
         )
 
         # Return once headers arrive; events are read lazily as they are produced.
@@ -411,6 +426,7 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -430,6 +446,7 @@ class TTSClient:
                 are uncompressed, which keeps sample positions exact.
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -463,6 +480,7 @@ class TTSClient:
             format=format,
             latency=latency,
             speed=speed,
+            language=language,
             config=config,
             model=model,
             request_options=request_options,
@@ -478,6 +496,7 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         max_workers: int = 10,
@@ -495,6 +514,7 @@ class TTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -587,6 +607,9 @@ class TTSClient:
                 speed, base=config.prosody
             )
 
+        if language is not None:
+            tts_request.language = language
+
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
         headers = _handshake_headers(self._client, model, ws_options)
@@ -642,6 +665,7 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -656,6 +680,7 @@ class AsyncTTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -701,6 +726,9 @@ class AsyncTTSClient:
         if speed is not None:
             request.prosody = Prosody.from_speed_override(speed, base=config.prosody)
 
+        if language is not None:
+            request.language = language
+
         payload = request.model_dump(exclude_none=True)
 
         # Send the request and return once headers arrive; the body is read
@@ -736,6 +764,7 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -753,6 +782,7 @@ class AsyncTTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -786,6 +816,7 @@ class AsyncTTSClient:
             format=format,
             latency=latency,
             speed=speed,
+            language=language,
             config=config,
             model=model,
             request_options=request_options,
@@ -801,6 +832,7 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -820,6 +852,7 @@ class AsyncTTSClient:
                 are uncompressed, which keeps sample positions exact.
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -855,6 +888,7 @@ class AsyncTTSClient:
             format=format,
             latency=latency,
             speed=speed,
+            language=language,
         )
 
         # Return once headers arrive; events are read lazily as they are produced.
@@ -891,6 +925,7 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
@@ -910,6 +945,7 @@ class AsyncTTSClient:
                 are uncompressed, which keeps sample positions exact.
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -943,6 +979,7 @@ class AsyncTTSClient:
             format=format,
             latency=latency,
             speed=speed,
+            language=language,
             config=config,
             model=model,
             request_options=request_options,
@@ -959,6 +996,7 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
+        language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         ws_options: Optional[WebSocketOptions] = None,
@@ -975,6 +1013,7 @@ class AsyncTTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
             latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
+            language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
@@ -1065,6 +1104,9 @@ class AsyncTTSClient:
             tts_request.prosody = Prosody.from_speed_override(
                 speed, base=config.prosody
             )
+
+        if language is not None:
+            tts_request.language = language
 
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
