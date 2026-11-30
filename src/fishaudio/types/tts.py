@@ -5,7 +5,7 @@ from typing import Annotated, Literal, Optional
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
-from .shared import AudioFormat, LatencyMode, get_response_headers
+from .shared import AudioFormat, LatencyMode, _get_response_headers
 
 
 class ReferenceAudio(BaseModel):
@@ -317,6 +317,6 @@ class TTSTimestampResult(BaseModel):
     def headers(self) -> httpx.Headers:
         """Headers of the HTTP response, for example ``x-fish-trace-id``.
 
-        Empty on a model that was not returned by the client.
+        Empty on a model that was created without a response.
         """
-        return get_response_headers(self)
+        return _get_response_headers(self)

@@ -189,7 +189,8 @@ class TestResults:
             for clone in (result.model_copy(), pickle.loads(pickle.dumps(result))):
                 assert clone == plain
                 assert clone.headers == result.headers
-            assert type(result).model_json_schema() == type(plain).model_json_schema()
+            assert "headers" not in type(result).model_fields
+            assert "headers" not in type(result).model_json_schema()["properties"]
 
     def test_a_model_you_build_yourself_has_empty_headers(self):
         result = TTSTimestampResult(audio=b"audio", segments=[])

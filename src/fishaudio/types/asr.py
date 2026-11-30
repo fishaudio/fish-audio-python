@@ -5,7 +5,7 @@ from typing import Optional
 import httpx
 from pydantic import BaseModel
 
-from .shared import get_response_headers
+from .shared import _get_response_headers
 
 
 class ASRSegment(BaseModel):
@@ -63,6 +63,6 @@ class ASRResponse(BaseModel):
     def headers(self) -> httpx.Headers:
         """Headers of the HTTP response, for example ``x-fish-trace-id``.
 
-        Empty on a model that was not returned by the client.
+        Empty on a model that was created without a response.
         """
-        return get_response_headers(self)
+        return _get_response_headers(self)

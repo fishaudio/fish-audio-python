@@ -5,7 +5,7 @@ from typing import Optional
 
 import httpx
 
-from fishaudio.types.shared import set_response_headers
+from fishaudio.types.shared import _set_response_headers
 from fishaudio.types.tts import (
     TTSAlignment,
     TTSTimestampEvent,
@@ -383,7 +383,7 @@ class TTSTimestampStream:
                 segments=self._timeline.segments,
                 duration=self._timeline.duration,
             )
-            set_response_headers(result, self.headers)
+            _set_response_headers(result, self.headers)
             return result
         finally:
             self.close()
@@ -515,7 +515,7 @@ class AsyncTTSTimestampStream:
                 segments=self._timeline.segments,
                 duration=self._timeline.duration,
             )
-            set_response_headers(result, self.headers)
+            _set_response_headers(result, self.headers)
             return result
         finally:
             await self.aclose()
