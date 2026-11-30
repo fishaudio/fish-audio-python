@@ -17,7 +17,8 @@ class APIError(FishAudioError):
 
     Attributes:
         status: HTTP status code
-        message: Error message from the response
+        message: Error message from the response, or the HTTP reason phrase
+            for a refused WebSocket handshake
         body: Response body, if it was read
         headers: Headers of the error response (empty if there are none)
     """
@@ -32,7 +33,11 @@ class APIError(FishAudioError):
         self.status = status
         self.message = message
         self.body = body
-        self.headers = httpx.Headers(headers)
+        if isinstance(headers, httpx.Headers):
+            self.headers = headers.copy()
+        else:
+            # httpx encodes str values as ASCII unless told otherwise.
+            self.headers = httpx.Headers(headers, encoding="utf-8")
         super().__init__(f"HTTP {status}: {message}")
 
 

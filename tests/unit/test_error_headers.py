@@ -37,6 +37,7 @@ class _Refuse(BaseHTTPRequestHandler):
         else:
             body = b'{"status":404,"message":"Not found"}'
             self.send_response(404)
+            self.send_header("x-detail", "café")
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
         self.end_headers()
@@ -91,7 +92,33 @@ def test_headers_the_response_does_not_have_are_absent():
     ):
         client.account.get_credits()
     assert exc_info.value.status == 404
+    assert exc_info.value.headers["content-type"] == "application/json"
     assert exc_info.value.headers.get("x-fish-trace-id") is None
+
+
+async def test_headers_the_response_does_not_have_are_absent_async():
+    with refusing_server() as url:
+        async with AsyncFishAudio(api_key="k", base_url=url) as client:
+            with pytest.raises(APIError) as exc_info:
+                await client.account.get_credits()
+    assert exc_info.value.status == 404
+    assert exc_info.value.headers["content-type"] == "application/json"
+    assert exc_info.value.headers.get("x-fish-trace-id") is None
+
+
+def test_a_header_value_outside_ascii_arrives_as_sent():
+    with (
+        refusing_server() as url,
+        FishAudio(api_key="k", base_url=url) as client,
+        pytest.raises(APIError) as exc_info,
+    ):
+        client.account.get_credits()
+    assert exc_info.value.headers["x-detail"] == "café"
+
+
+def test_error_built_by_hand_takes_a_header_value_outside_ascii():
+    error = APIError(400, "Bad Request", headers={"x-detail": "café"})
+    assert error.headers["x-detail"] == "café"
 
 
 def test_error_built_without_headers_has_empty_headers():

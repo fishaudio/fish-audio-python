@@ -346,7 +346,7 @@ except APIError as e:
     print(e.headers.get("x-fish-trace-id"), e.headers.get("x-fish-error-code"))
 ```
 
-A refused `tts.stream_websocket` connection raises `httpx_ws.WebSocketUpgradeError`; read the same headers from `e.response.headers`.
+A `tts.stream_websocket` handshake that the server refuses raises `httpx_ws.WebSocketUpgradeError`; read the same headers from `e.response.headers`.
 
 ## Resources
 

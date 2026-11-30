@@ -34,7 +34,7 @@ SESSION_STARTED = {
 }
 
 
-# Sent with every refused handshake, as the API does.
+# Test values, sent with every handshake this server refuses.
 REJECT_HEADERS = [
     (b"x-fish-trace-id", b"trace-123"),
     (b"x-fish-error-code", b"invalid_api_key"),
