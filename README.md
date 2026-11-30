@@ -91,9 +91,12 @@ asyncio.run(main())
 **Selecting a model:**
 
 ```python
-# Recommended for production
-production_audio = client.tts.convert(
-    text="Production speech",
+# S3 Pro ("s3-pro") is used when no model is set
+audio = client.tts.convert(text="Default model speech")
+
+# S2.1 Pro: the default in 1.7.x and earlier
+s21_audio = client.tts.convert(
+    text="S2.1 Pro speech",
     model="s2.1-pro",
 )
 
@@ -107,12 +110,6 @@ free_audio = client.tts.convert(
 drama_audio = client.tts.convert(
     text="Expressive speech",
     model="drama-3",
-)
-
-# S3 Pro
-s3_audio = client.tts.convert(
-    text="S3 Pro speech",
-    model="s3-pro",
 )
 ```
 
