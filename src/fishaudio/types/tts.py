@@ -182,9 +182,11 @@ class TTSRequest(BaseModel):
         return value * 1000 if value > 0 else value
 
     @model_serializer(mode="wrap")
-    def _omit_unset_language(self, handler: SerializerFunctionWrapHandler) -> dict:
+    def _omit_unset_language(self, handler: SerializerFunctionWrapHandler):
         # An unset language must not reach the API as null, including in the
         # WebSocket start event, which is serialized without exclude_none.
+        # No return annotation: Pydantic would publish it as the
+        # serialization schema in place of the model's fields.
         data = handler(self)
         if self.language is None:
             data.pop("language", None)

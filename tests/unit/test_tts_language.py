@@ -86,6 +86,19 @@ class TestTypes:
             "es-MX"
         )
 
+    def test_serialization_schema_keeps_every_field(self):
+        # Dropping an unset language must not change the published schema:
+        # every field stays described and text stays required.
+        schema = TTSRequest.model_json_schema(mode="serialization")
+        assert set(schema["properties"]) == set(TTSRequest.model_fields)
+        assert schema["required"] == ["text"]
+        assert schema["properties"]["language"]["anyOf"] == [
+            {"type": "string"},
+            {"type": "null"},
+        ]
+        nested = StartEvent.model_json_schema(mode="serialization")["$defs"]
+        assert set(nested["TTSRequest"]["properties"]) == set(TTSRequest.model_fields)
+
     def test_other_none_fields_are_unchanged(self):
         # Only language is dropped when unset; the start event keeps sending the
         # other optional fields as nil, as it did before.
