@@ -136,13 +136,15 @@ def _hooked_client(url, is_async):
         async def ahook(request):
             request.headers["traceparent"] = "from-hook"
 
-        http = httpx.AsyncClient(base_url=url, event_hooks={"request": [ahook]})
+        http = httpx.AsyncClient(
+            base_url=url, timeout=240.0, event_hooks={"request": [ahook]}
+        )
         return AsyncFishAudio(api_key="test-key", httpx_client=http)
 
     def hook(request):
         request.headers["traceparent"] = "from-hook"
 
-    http = httpx.Client(base_url=url, event_hooks={"request": [hook]})
+    http = httpx.Client(base_url=url, timeout=240.0, event_hooks={"request": [hook]})
     return FishAudio(api_key="test-key", httpx_client=http)
 
 
@@ -179,9 +181,11 @@ def test_instrumentation_replaces_a_traceparent_set_by_hand_on_a_handshake(
 def test_instrumentation_replaces_a_traceparent_set_by_hand_on_an_http_call(
     tracer, http_server
 ):
-    client = sdk_client(http_server.url, False)
     options = RequestOptions(additional_headers={"traceparent": MANUAL})
-    with tracer.start_as_current_span("request") as span:
+    with (
+        sdk_client(http_server.url, False) as client,
+        tracer.start_as_current_span("request") as span,
+    ):
         client.tts.convert(text="hi", request_options=options)
 
     [traceparent] = values(http_server.requests[0], "traceparent")
@@ -202,11 +206,27 @@ def test_a_handshake_is_sent_under_a_span_of_its_own(tracer, path):
 
 
 def test_an_http_call_is_sent_under_a_span_of_its_own(tracer, http_server):
-    client = sdk_client(http_server.url, False)
-    with tracer.start_as_current_span("request") as span:
+    with (
+        sdk_client(http_server.url, False) as client,
+        tracer.start_as_current_span("request") as span,
+    ):
         client.tts.convert(text="hi")
 
     [traceparent] = values(http_server.requests[0], "traceparent")
     context = span.get_span_context()
     assert trace_id(traceparent) == context.trace_id
     assert int(traceparent.split("-")[2], 16) != context.span_id
+
+
+def test_without_a_tracer_provider_a_traceparent_set_by_hand_is_sent_as_is(
+    http_server,
+):
+    HTTPXClientInstrumentor().instrument()
+    try:
+        options = RequestOptions(additional_headers={"traceparent": MANUAL})
+        with sdk_client(http_server.url, False) as client:
+            client.tts.convert(text="hi", request_options=options)
+    finally:
+        HTTPXClientInstrumentor().uninstrument()
+
+    assert values(http_server.requests[0], "traceparent") == [MANUAL]

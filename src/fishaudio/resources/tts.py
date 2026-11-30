@@ -19,7 +19,7 @@ from fishaudio.core import (
 )
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
 from fishaudio.core._ws_utils import drain_reader
-from fishaudio.core.client_wrapper import handshake_headers
+from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.core.iterators import (
     AsyncAudioStream,
     AsyncTTSTimestampStream,
@@ -556,7 +556,7 @@ class TTSClient:
 
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = handshake_headers(self._client, model, ws_options)
+        headers = _handshake_headers(self._client, model, ws_options)
 
         executor = ThreadPoolExecutor(max_workers=max_workers)
 
@@ -1022,7 +1022,7 @@ class AsyncTTSClient:
 
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = handshake_headers(self._client, model, ws_options)
+        headers = _handshake_headers(self._client, model, ws_options)
 
         ws: AsyncWebSocketSession
         async with aconnect_ws(

@@ -54,7 +54,9 @@ class Connection:
         self._pending: deque[dict[str, Any]] = deque()
         self._partial = b""
         self.headers: dict[str, str] = {}
-        # Every handshake header line in order, repeated names included.
+        # The handshake's headers in order, as wsproto reports them: names in
+        # lower case, repeated names kept, without Host and the WebSocket
+        # negotiation headers it handles itself.
         self.header_list: list[tuple[str, str]] = []
         self.path: Optional[str] = None
         self.received: list[dict[str, Any]] = []

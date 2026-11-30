@@ -210,7 +210,7 @@ class BaseClientWrapper:
                 kwargs["params"] = params
 
 
-def handshake_headers(
+def _handshake_headers(
     client_wrapper: BaseClientWrapper,
     model: str,
     ws_options: Optional[WebSocketOptions],

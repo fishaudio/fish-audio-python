@@ -315,9 +315,9 @@ audio = client.tts.convert(
 
 ## Tracing
 
-To continue your trace in the Fish Audio API, send a W3C `traceparent` header on each request. Use one of the ways below; if the OpenTelemetry instrumentation is enabled, it replaces a `traceparent` you set yourself.
+To continue your trace in the Fish Audio API, send a W3C `traceparent` header on each request. Use one of the ways below. A `traceparent` that the OpenTelemetry instrumentation sends replaces one you set yourself.
 
-**With OpenTelemetry**, enable [`opentelemetry-instrumentation-httpx`](https://pypi.org/project/opentelemetry-instrumentation-httpx/). HTTP calls and the WebSocket handshakes of `tts.stream_websocket()` and `asr.stream_websocket()` then carry the current trace: the same trace id, under a client span that the instrumentation creates. A WebSocket stream connects when you first iterate it, so iterate it inside your span.
+**With OpenTelemetry**, configure a tracer provider and enable [`opentelemetry-instrumentation-httpx`](https://pypi.org/project/opentelemetry-instrumentation-httpx/). HTTP calls and the WebSocket handshakes of `tts.stream_websocket()` and `asr.stream_websocket()` then carry the current trace: the same trace id, under a client span that the instrumentation creates. A WebSocket stream connects when you first iterate it, so iterate it inside your span.
 
 ```python
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
@@ -335,7 +335,7 @@ audio = client.tts.convert(text="Hello!", request_options=RequestOptions(additio
 stream = client.tts.stream_websocket(text_chunks(), ws_options=WebSocketOptions(additional_headers=headers))
 ```
 
-Or give the client an `httpx_client` with a request event hook, which runs for HTTP calls and WebSocket handshakes alike (with `AsyncFishAudio`, use an `httpx.AsyncClient` and an async hook):
+Or give the client an `httpx_client` with a request event hook, which runs for HTTP calls and WebSocket handshakes alike (with `AsyncFishAudio`, use an `httpx.AsyncClient` and an async hook). A client you pass in keeps its own settings, so set its `timeout`: httpx's default is 5 seconds.
 
 ```python
 import httpx
@@ -343,7 +343,12 @@ import httpx
 def add_traceparent(request):
     request.headers["traceparent"] = current_traceparent()
 
-client = FishAudio(httpx_client=httpx.Client(base_url="https://api.fish.audio", event_hooks={"request": [add_traceparent]}))
+http_client = httpx.Client(
+    base_url="https://api.fish.audio",
+    timeout=240.0,
+    event_hooks={"request": [add_traceparent]},
+)
+client = FishAudio(httpx_client=http_client)
 ```
 
 ## Error Handling

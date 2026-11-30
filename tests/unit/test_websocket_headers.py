@@ -11,7 +11,7 @@ TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 
 
 def handshake(path, ws_options=None):
-    """The handshake's header lines, in order, as the server read them."""
+    """The handshake's headers, in order, as the test server reports them."""
     with ws_server(path) as (server, client):
         consume(open_stream(client, path, ws_options))
     return server.stop().header_list
@@ -77,3 +77,25 @@ def test_default_options_send_the_same_header_names(path):
     names = [name for name, _ in without_options]
     assert [name for name, _ in with_default_options] == names
     assert {"authorization", "user-agent", "model"} <= set(names)
+
+
+@pytest.mark.parametrize("path", WS_PATHS)
+def test_the_default_handshake_headers(path):
+    """What a call without ws_options sends, written out."""
+    sent = handshake(path)
+
+    model = "transcribe-stream-1" if "asr" in path else "s2.1-pro"
+    assert [name for name, _ in sent] == [
+        "accept",
+        "accept-encoding",
+        "authorization",
+        "model",
+        "user-agent",
+        "connection",
+        "upgrade",
+        "sec-websocket-key",
+        "sec-websocket-version",
+    ]
+    assert values(sent, "authorization") == ["Bearer test-key"]
+    assert values(sent, "model") == [model]
+    assert values(sent, "user-agent") == [USER_AGENT]
