@@ -3,10 +3,12 @@
 import asyncio
 import base64
 import binascii
+import functools
+import inspect
 import json
 from collections.abc import AsyncIterable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional, Union
+from typing import Any, Callable, Optional, TypeVar, Union, cast
 
 import ormsgpack
 from httpx_ws import AsyncWebSocketSession, WebSocketSession, aconnect_ws, connect_ws
@@ -44,6 +46,26 @@ from fishaudio.types import (
 from fishaudio.types.shared import warn_if_deprecated_model
 
 from .realtime import aiter_websocket_audio, iter_websocket_audio
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _warns_when_called(stream_function: _F) -> _F:
+    """Check the model when the method is called, not when its stream is used.
+
+    The body of a generator function runs only when its stream is first
+    iterated, so a check inside it would warn at the consumer's line, or never.
+    """
+    signature = inspect.signature(stream_function)
+
+    @functools.wraps(stream_function)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        warn_if_deprecated_model(bound.arguments["model"])
+        return stream_function(*args, **kwargs)
+
+    return cast("_F", call)
 
 
 def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
@@ -443,6 +465,7 @@ class TTSClient:
             request_options=request_options,
         ).collect()
 
+    @_warns_when_called
     def stream_websocket(
         self,
         text_stream: Iterable[Union[str, TextEvent, FlushEvent]],
@@ -540,8 +563,6 @@ class TTSClient:
                     f.write(audio_chunk)
             ```
         """
-        warn_if_deprecated_model(model)
-
         # Build TTSRequest from config
         tts_request = _config_to_tts_request(config, text="")
 
@@ -920,6 +941,7 @@ class AsyncTTSClient:
         )
         return await stream.collect()
 
+    @_warns_when_called
     async def stream_websocket(
         self,
         text_stream: AsyncIterable[Union[str, TextEvent, FlushEvent]],
@@ -1015,8 +1037,6 @@ class AsyncTTSClient:
                     await f.write(audio_chunk)
             ```
         """
-        warn_if_deprecated_model(model)
-
         # Build TTSRequest from config
         tts_request = _config_to_tts_request(config, text="")
 

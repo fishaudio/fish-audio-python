@@ -23,7 +23,7 @@ from fishaudio.types import (
     ASRTurnDetection,
     TurnDetectionMode,
 )
-from fishaudio.types.shared import warn_if_deprecated_model
+from fishaudio.types.shared import DEPRECATED_ASR_MODELS, warn_if_deprecated_model
 
 from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStream
 
@@ -126,7 +126,9 @@ class ASRClient:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
             ```
         """
-        warn_if_deprecated_model(_requested_model(model, request_options))
+        warn_if_deprecated_model(
+            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
+        )
 
         # Build request payload
         payload = {
@@ -319,7 +321,9 @@ class AsyncASRClient:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
             ```
         """
-        warn_if_deprecated_model(_requested_model(model, request_options))
+        warn_if_deprecated_model(
+            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
+        )
 
         # Build request payload
         payload = {

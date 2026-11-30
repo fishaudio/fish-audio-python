@@ -1,8 +1,13 @@
 """Tests for the warning emitted when a deprecated model is used."""
 
+import asyncio
+import subprocess
+import sys
+import textwrap
 import threading
 import warnings
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import Mock, patch
 
@@ -11,6 +16,7 @@ import pytest
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
 from fishaudio.resources.asr import ASRClient, AsyncASRClient
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
+from fishaudio.types import shared
 from fishaudio.types.shared import warn_if_deprecated_model
 
 S1_MESSAGE = (
@@ -330,7 +336,9 @@ class TestCurrentModelsDoNotWarn:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("call", ASYNC_TTS, ids=_ids)
-    @pytest.mark.parametrize("model", ["s2.1-pro", "s2-pro", "drama-3"])
+    @pytest.mark.parametrize(
+        "model", ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"]
+    )
     async def test_async_tts(self, call, model):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -373,3 +381,146 @@ class TestCurrentModelsDoNotWarn:
             warnings.simplefilter("error")
             for model in ["S1", "s1 ", "transcribe-1-pro", "transcribe-10"]:
                 warn_if_deprecated_model(model)
+
+
+def _line() -> int:
+    """The line number of the caller of this function."""
+    return sys._getframe(1).f_lineno
+
+
+class TestWarningPointsAtTheCall:
+    """Found by review: where and for which API the warning is raised."""
+
+    def test_sync_stream_websocket_warns_at_the_call_not_when_iterated(self):
+        client = TTSClient(_sync_wrapper())
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            line = _line() + 1
+            stream = client.stream_websocket(iter(["hi"]), model="s1")
+
+        emitted = _deprecation_warnings(record)
+        assert [(w.filename, w.lineno) for w in emitted] == [(__file__, line)]
+        stream.close()
+
+    def test_async_stream_websocket_warns_at_the_call_not_when_iterated(self):
+        client = AsyncTTSClient(_async_wrapper())
+
+        async def text():
+            yield "hi"
+
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            line = _line() + 1
+            stream = client.stream_websocket(text(), model="s1")
+
+        emitted = _deprecation_warnings(record)
+        assert [(w.filename, w.lineno) for w in emitted] == [(__file__, line)]
+        assert hasattr(stream, "__aiter__")
+
+    def test_direct_call_points_at_its_line(self):
+        client = TTSClient(_sync_wrapper())
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            with pytest.raises(_Stop):
+                line = _line() + 1
+                client.convert(text="hi", model="s1")
+
+        assert [w.lineno for w in _deprecation_warnings(record)] == [line]
+
+    @pytest.mark.parametrize("model", ["s1", "speech-1.5", "speech-1.6"])
+    def test_asr_does_not_warn_about_tts_models(self, model):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(_Stop):
+                ASRClient(_sync_wrapper()).transcribe(audio=b"a", model=model)
+
+    @pytest.mark.asyncio
+    async def test_async_asr_does_not_warn_about_tts_models(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(_Stop):
+                await AsyncASRClient(_async_wrapper()).transcribe(
+                    audio=b"a", model="s1"
+                )
+
+    @pytest.mark.parametrize("call", SYNC_TTS, ids=_ids)
+    def test_tts_does_not_warn_about_asr_models(self, call):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _run_sync(call, "transcribe-1")
+
+    @pytest.mark.parametrize("model", ["speech-1.5", "speech-1.6"])
+    def test_older_retired_tts_models_warn(self, model):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            _run_sync(_tts_stream, model)
+
+        emitted = _deprecation_warnings(record)
+        assert len(emitted) == 1 and model in str(emitted[0].message)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("call,model,message", ASYNC_CASES, ids=_ids)
+    async def test_async_error_filter_raises(self, call, model, message):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            with pytest.raises(FutureWarning, match="deprecated"):
+                await call(model)
+
+    def test_model_argument_wins_over_a_model_header(self):
+        options = RequestOptions(additional_headers={"model": "transcribe-1"})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(_Stop):
+                ASRClient(_sync_wrapper()).transcribe(
+                    audio=b"a", model="transcribe-1-pro", request_options=options
+                )
+
+    @pytest.mark.asyncio
+    async def test_scheduled_coroutine_still_warns_once(self):
+        """Documented limit: a task runs from asyncio's code, so the warning
+        points there; it is still raised."""
+        client = AsyncASRClient(_async_wrapper())
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            task = asyncio.create_task(
+                client.transcribe(audio=b"a", model="transcribe-1")
+            )
+            with pytest.raises(_Stop):
+                await task
+
+        emitted = _deprecation_warnings(record)
+        assert len(emitted) == 1
+        assert Path(emitted[0].filename).parent == Path(asyncio.__file__).parent
+
+    def test_package_imported_through_a_path_with_double_slash(self, tmp_path):
+        """A sys.path entry such as "repo//src" must not make the warning point
+        inside the SDK."""
+        repo = Path(shared.__file__).parent.parent.parent.parent
+        src = f"{repo}//src"
+        script = tmp_path / "app.py"
+        script.write_text(
+            textwrap.dedent(
+                f"""
+                import sys, warnings
+                sys.path.insert(0, {src!r})
+                import fishaudio.types.shared as shared
+                assert "//" in shared.__file__, shared.__file__
+                with warnings.catch_warnings(record=True) as record:
+                    warnings.simplefilter("always")
+                    shared.warn_if_deprecated_model("s1")
+                print(record[0].filename)
+                """
+            )
+        )
+        result = subprocess.run(
+            [sys.executable, str(script)], capture_output=True, text=True, check=True
+        )
+        assert result.stdout.strip() == str(script)
+
+    def test_warns_without_sys_getframe(self, monkeypatch):
+        monkeypatch.setattr(shared, "sys", object())
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            _run_sync(_tts_stream, "s1")
+
+        assert len(_deprecation_warnings(record)) == 1

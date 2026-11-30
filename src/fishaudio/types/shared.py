@@ -1,9 +1,9 @@
 """Shared types used across the SDK."""
 
-import os
 import sys
 import warnings
-from pathlib import Path
+from collections.abc import Mapping
+from types import FrameType
 from typing import Generic, Literal, Optional, TypeVar
 
 from pydantic import BaseModel
@@ -52,9 +52,12 @@ DEPRECATED_ASR_MODELS: dict[str, str] = {
 # All deprecated model IDs (TTS and ASR).
 DEPRECATED_MODELS = frozenset(DEPRECATED_TTS_MODELS) | frozenset(DEPRECATED_ASR_MODELS)
 
-# Not resolved, so it matches code objects' filenames (module __file__ paths
-# are absolute).
-_PACKAGE_DIR = str(Path(__file__).parent.parent) + os.sep
+
+def _in_package(frame: FrameType) -> bool:
+    # By module name, not file path: a path such as "src//fishaudio" or a
+    # symlink would not match a file path prefix.
+    name = frame.f_globals.get("__name__", "")
+    return name == "fishaudio" or name.startswith("fishaudio.")
 
 
 def _stacklevel_outside_package() -> int:
@@ -63,26 +66,36 @@ def _stacklevel_outside_package() -> int:
     Counted for a ``warnings.warn`` call made by the caller of this function,
     so the warning points at the user's code whichever SDK method was called.
     """
+    getframe = getattr(sys, "_getframe", None)
+    if getframe is None:  # Not CPython: the caller of the SDK method, usually.
+        return 3
     level = 1
-    frame = sys._getframe(1)  # The function that calls warnings.warn.
-    while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE_DIR):
+    frame: Optional[FrameType] = getframe(1)  # The function that calls warnings.warn.
+    while frame is not None and _in_package(frame):
         frame = frame.f_back
         level += 1
     return level
 
 
-def warn_if_deprecated_model(model: Optional[str]) -> None:
-    """Emit a FutureWarning if a deprecated model is used.
+def warn_if_deprecated_model(
+    model: Optional[str], deprecated: Mapping[str, str] = DEPRECATED_TTS_MODELS
+) -> None:
+    """Emit a FutureWarning if ``model`` is a key of ``deprecated``.
+
+    ``deprecated`` maps the deprecated models of one API to their messages:
+    DEPRECATED_TTS_MODELS (the default) or DEPRECATED_ASR_MODELS.
 
     FutureWarning, unlike DeprecationWarning, is shown by default in any
     module, so applications that call the SDK see it. The warning is
-    attributed to the caller's line, so Python's warning filters decide how
-    often it is shown: by default once per calling line, so a loop does not
-    repeat it.
+    attributed to the line that called the SDK method (for an async method,
+    the line that awaited it), so Python's warning filters decide how often it
+    is shown: by default once per such line, so a loop does not repeat it. A
+    coroutine scheduled with asyncio.create_task or gather runs from asyncio's
+    own code, so its warning is attributed there and shown once in all.
     """
     if model is None:
         return
-    message = DEPRECATED_TTS_MODELS.get(model) or DEPRECATED_ASR_MODELS.get(model)
+    message = deprecated.get(model)
     if message is None:
         return
     warnings.warn(message, FutureWarning, stacklevel=_stacklevel_outside_package())
