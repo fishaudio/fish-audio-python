@@ -37,11 +37,12 @@ def _api_error(status: int, message: str, body: Optional[str] = None) -> APIErro
 
 
 def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
-    """The parsed JSON and the text of an error response's body. Never raises.
+    """The parsed JSON and the text of an error response's body.
 
-    The text is decoded with the response's charset; if that fails in any way,
-    the body is decoded as UTF-8 with replacement characters. The JSON is None
-    when the body cannot be parsed for any reason.
+    The text is decoded with the response's charset; if that raises an
+    exception, the body is decoded as UTF-8 with replacement characters, or is
+    empty if it was never read. The JSON is None if parsing raises an exception.
+    BaseExceptions such as KeyboardInterrupt and cancellation propagate.
     """
     try:
         text = response.text
@@ -58,7 +59,10 @@ def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
 
 
 def _raise_for_status(response: httpx.Response) -> None:
-    """Raise the APIError subclass for the response's status, whatever the body is.
+    """Raise the APIError subclass for the response's status, whatever the body contains.
+
+    Errors while the body is being received, such as a transport error or a body
+    that fails to decompress, happen before this is called and propagate.
 
     If the body is a JSON object with a truthy ``message`` field, that is the
     message; otherwise its truthy ``detail`` field. In every other case the

@@ -1,7 +1,9 @@
-"""Every error response raises the APIError subclass for its status.
+"""An error response raises the APIError subclass for its status, whatever its
+body contains: not an object, not JSON, not valid text in its charset.
 
-The body may be anything a gateway or proxy sends: not an object, not JSON, not
-valid text.
+Not covered: errors while the body is being received (a transport error, a body
+that fails to decompress), which httpx raises before the SDK sees the response,
+and cancellation.
 """
 
 import encodings
