@@ -4,7 +4,6 @@ import os
 import platform
 import re
 import sys
-from json import JSONDecodeError
 from typing import Any, Optional, Union
 
 import httpx
@@ -37,18 +36,41 @@ def _api_error(status: int, message: str, body: Optional[str] = None) -> APIErro
     return APIError(status, message, body)
 
 
-def _raise_for_status(response: httpx.Response) -> None:
-    """Raise appropriate exception based on status code."""
-    status = response.status_code
+def _response_text(response: httpx.Response) -> str:
+    """The body as text, even when it cannot be decoded as its charset says.
 
-    # Try to extract error message from response
+    httpx replaces bytes that are invalid in the charset, but Python's UTF-16 and
+    UTF-32 decoders still raise when a body declared as ``charset=utf-16`` has no
+    byte order mark. Such a body is decoded as UTF-8 with replacement instead.
+    """
+    try:
+        return response.text
+    except UnicodeError:
+        return response.content.decode("utf-8", errors="replace")
+
+
+def _raise_for_status(response: httpx.Response) -> None:
+    """Raise the APIError subclass for the response's status.
+
+    The message is the ``message`` or else ``detail`` field of a JSON object body.
+    For any other body (not JSON, not valid text, or JSON that is not an object,
+    such as null, a number, a boolean, a string or a list) it is the body text,
+    or the status phrase when the body is empty.
+    """
+    status = response.status_code
+    text = _response_text(response)
+
     try:
         error_data = response.json()
-        message = error_data.get("message") or error_data.get("detail") or response.text
-    except JSONDecodeError:
-        message = response.text or httpx.codes.get_reason_phrase(status)
+    except ValueError:  # not JSON, or bytes that are not valid text
+        error_data = None
+    message = None
+    if isinstance(error_data, dict):
+        message = error_data.get("message") or error_data.get("detail")
 
-    raise _api_error(status, message, response.text)
+    raise _api_error(
+        status, message or text or httpx.codes.get_reason_phrase(status), text
+    )
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
