@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from httpx_ws import WebSocketUpgradeError
 
 from fishaudio import AsyncFishAudio, FishAudio, __version__
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
@@ -26,7 +27,7 @@ from fishaudio.core.client_wrapper import (
     build_user_agent,
     user_agent,
 )
-from fishaudio.exceptions import APIError
+from fishaudio.exceptions import APIError, AuthenticationError
 
 from .realtime_server import RealtimeServer
 
@@ -203,8 +204,10 @@ class _Recorder(BaseHTTPRequestHandler):
             )
         else:
             body, content_type = (
-                b'{"_id": "c", "user_id": "u", "credit": "1",'
-                b' "created_at": "2026-01-01", "updated_at": "2026-01-01"}',
+                (
+                    b'{"_id": "c", "user_id": "u", "credit": "1",'
+                    b' "created_at": "2026-01-01", "updated_at": "2026-01-01"}'
+                ),
                 "application/json",
             )
         if self.status != 200:
@@ -317,7 +320,7 @@ class TestWebSockets:
     def test_tts_websocket_handshake(self):
         with refusing_ws_server() as server:
             client = FishAudio(api_key="test-key", base_url=server.url)
-            with pytest.raises(Exception):
+            with pytest.raises(WebSocketUpgradeError):
                 for _ in client.tts.stream_websocket(iter(["hi"])):
                     pass
             client.close()
@@ -332,7 +335,7 @@ class TestWebSockets:
             async def text():
                 yield "hi"
 
-            with pytest.raises(Exception):
+            with pytest.raises(WebSocketUpgradeError):
                 async for _ in client.tts.stream_websocket(text()):
                     pass
             await client.close()
@@ -343,7 +346,7 @@ class TestWebSockets:
         with refusing_ws_server() as server:
             own = httpx.Client(base_url=server.url, headers={"User-Agent": "app/2"})
             client = FishAudio(api_key="test-key", httpx_client=own)
-            with pytest.raises(Exception):
+            with pytest.raises(AuthenticationError):
                 for _ in client.asr.stream_websocket(iter([b"\x00\x00"])):
                     pass
             own.close()
@@ -358,7 +361,7 @@ class TestWebSockets:
             async def audio():
                 yield b"\x00\x00"
 
-            with pytest.raises(Exception):
+            with pytest.raises(AuthenticationError):
                 async for _ in client.asr.stream_websocket(audio()):
                     pass
             await client.close()
