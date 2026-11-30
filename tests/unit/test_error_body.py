@@ -4,15 +4,23 @@ The body may be anything a gateway or proxy sends: not an object, not JSON, not
 valid text.
 """
 
+import encodings
+import encodings.aliases
+import pkgutil
+import random
 from typing import Optional
 
 import httpx
 import pytest
 
 from fishaudio.core import AsyncClientWrapper, ClientWrapper
+from fishaudio.core.client_wrapper import _raise_for_status
 from fishaudio.exceptions import APIError, ServerError
 
 UTF16_NO_BOM = '{"message": "bad"}'.encode("utf-16-be")
+CAFE_UTF16_NO_BOM = "caf\u00e9".encode("utf-16-be")
+CAFE_UTF32_NO_BOM = "caf\u00e9".encode("utf-32-be")
+NESTED = b"[" * 2000 + b"0" + b"]" * 2000
 
 # (body, content type, expected message, expected body text)
 BODIES = [
@@ -51,6 +59,35 @@ BODIES = [
         "bad",
         UTF16_NO_BOM.decode("utf-8", errors="replace"),
         id="utf16-without-bom",
+    ),
+    # Declared UTF-16 without a byte order mark, with bytes that are not valid
+    # UTF-8 either: the fallback must replace them, not fail.
+    pytest.param(
+        CAFE_UTF16_NO_BOM,
+        "text/plain; charset=utf-16",
+        CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace"),
+        CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace"),
+        id="utf16-without-bom-non-ascii",
+    ),
+    pytest.param(
+        CAFE_UTF32_NO_BOM,
+        "text/plain; charset=utf-32",
+        CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace"),
+        CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace"),
+        id="utf32-without-bom",
+    ),
+    # Codecs that are not text encodings: decoding raises TypeError or
+    # AssertionError inside httpx.
+    pytest.param(b"bad", "text/plain; charset=rot_13", "bad", "bad", id="rot13"),
+    pytest.param(b"bad", "text/plain; charset=base64_codec", "bad", "bad", id="base64"),
+    pytest.param(b"bad", "text/plain; charset=zlib_codec", "bad", "bad", id="zlib"),
+    pytest.param(b"bad", "text/plain; charset=hex_codec", "bad", "bad", id="hex"),
+    # JSON nested deeper than the parser's recursion limit: RecursionError.
+    pytest.param(
+        NESTED, "application/json", NESTED.decode(), NESTED.decode(), id="nested"
+    ),
+    pytest.param(
+        b"[" * 2000, "application/json", "[" * 2000, "[" * 2000, id="nested-open"
     ),
     # Empty body: the status phrase.
     pytest.param(b"", "text/plain", None, "", id="empty"),
@@ -139,3 +176,64 @@ def test_object_body_message_then_detail(obj, message, stream):
     body = httpx.Response(400, json=obj).content
     error = _sync_error(400, body, "application/json", stream)
     _check(error, APIError, 400, message, body.decode())
+
+
+# Every stdlib codec name, a name that is no codec, and no charset at all.
+CHARSETS = sorted(
+    set(encodings.aliases.aliases.values())
+    | {m.name for m in pkgutil.iter_modules(encodings.__path__)} - {"aliases"}
+) + ["no-such-codec", None]
+
+
+def _random_bodies(seed: int, count: int) -> list:
+    rng = random.Random(seed)
+    makers = [
+        lambda: bytes(rng.randrange(256) for _ in range(rng.randrange(65))),
+        lambda: b"[" * rng.randrange(5000) + b"0" + b"]" * rng.randrange(5000),
+        lambda: (
+            rng.choice([b"null", b"true", b"1e999", b'"x"', b"{}", b"[]"])
+            + bytes(rng.randrange(256) for _ in range(rng.randrange(4)))
+        ),
+        lambda: rng.choice(["caf\u00e9", "\u4f60\u597d", "\U0001f41f"]).encode(
+            rng.choice(["utf-8", "utf-16-le", "utf-16-be", "utf-32-be", "latin-1"]),
+            errors="replace",
+        ),
+    ]
+    return [
+        (rng.choice(makers)(), rng.choice(CHARSETS), rng.choice([400, 404, 429, 503]))
+        for _ in range(count)
+    ]
+
+
+def _content_type(charset: Optional[str]) -> str:
+    return "application/json" if charset is None else f"text/plain; charset={charset}"
+
+
+# Random bytes decoded as unicode_escape make the stdlib warn about escapes.
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize("stream", [False, True])
+def test_sync_random_bodies_only_raise_api_error(stream):
+    for body, charset, status in _random_bodies(seed=196, count=300):
+        error = _sync_error(status, body, _content_type(charset), stream)
+        assert error.status == status
+        assert isinstance(error.body, str)
+
+
+# Random bytes decoded as unicode_escape make the stdlib warn about escapes.
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize("stream", [False, True])
+async def test_async_random_bodies_only_raise_api_error(stream):
+    for body, charset, status in _random_bodies(seed=197, count=300):
+        error = await _async_error(status, body, _content_type(charset), stream)
+        assert error.status == status
+        assert isinstance(error.body, str)
+
+
+def test_unread_body_still_raises_api_error():
+    # A streamed body that was never read: even response.content raises.
+    response = httpx.Response(
+        502, stream=httpx.ByteStream(b"never read"), request=httpx.Request("GET", "/")
+    )
+    with pytest.raises(ServerError) as exc:
+        _raise_for_status(response)
+    _check(exc.value, ServerError, 502, None, "")

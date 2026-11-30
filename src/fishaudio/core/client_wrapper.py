@@ -36,37 +36,40 @@ def _api_error(status: int, message: str, body: Optional[str] = None) -> APIErro
     return APIError(status, message, body)
 
 
-def _response_text(response: httpx.Response) -> str:
-    """The body as text, even when it cannot be decoded as its charset says.
+def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
+    """The parsed JSON and the text of an error response's body. Never raises.
 
-    httpx replaces bytes that are invalid in the charset, but Python's UTF-16 and
-    UTF-32 decoders still raise when a body declared as ``charset=utf-16`` has no
-    byte order mark. Such a body is decoded as UTF-8 with replacement instead.
+    The text is decoded with the response's charset; if that fails in any way,
+    the body is decoded as UTF-8 with replacement characters. The JSON is None
+    when the body cannot be parsed for any reason.
     """
     try:
-        return response.text
-    except UnicodeError:
-        return response.content.decode("utf-8", errors="replace")
+        text = response.text
+    except Exception:
+        try:
+            text = response.content.decode("utf-8", errors="replace")
+        except Exception:
+            text = ""
+    try:
+        data = response.json()
+    except Exception:
+        data = None
+    return data, text
 
 
 def _raise_for_status(response: httpx.Response) -> None:
-    """Raise the APIError subclass for the response's status.
+    """Raise the APIError subclass for the response's status, whatever the body is.
 
-    The message is the ``message`` or else ``detail`` field of a JSON object body.
-    For any other body (not JSON, not valid text, or JSON that is not an object,
-    such as null, a number, a boolean, a string or a list) it is the body text,
-    or the status phrase when the body is empty.
+    If the body is a JSON object with a truthy ``message`` field, that is the
+    message; otherwise its truthy ``detail`` field. In every other case the
+    message is the body text, or the status phrase when the text is empty.
     """
     status = response.status_code
-    text = _response_text(response)
+    data, text = _read_error_body(response)
 
-    try:
-        error_data = response.json()
-    except ValueError:  # not JSON, or bytes that are not valid text
-        error_data = None
     message = None
-    if isinstance(error_data, dict):
-        message = error_data.get("message") or error_data.get("detail")
+    if isinstance(data, dict):
+        message = data.get("message") or data.get("detail")
 
     raise _api_error(
         status, message or text or httpx.codes.get_reason_phrase(status), text
