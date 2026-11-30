@@ -4,7 +4,12 @@
       "release-type": "python",
       "package-name": "fish-audio-sdk",
       "extra-files": [
-        "src/fishaudio/_version.py"
+        "src/fishaudio/_version.py",
+        {
+          "type": "toml",
+          "path": "uv.lock",
+          "jsonpath": "$.package[?(@.name.value=='fish-audio-sdk' && @.source.editable && @.source.editable.value=='.')].version"
+        }
       ]
     }
   }
