@@ -23,7 +23,11 @@ from fishaudio.types import (
     ASRTurnDetection,
     TurnDetectionMode,
 )
-from fishaudio.types.shared import DEPRECATED_ASR_MODELS, warn_if_deprecated_model
+from fishaudio.types.shared import (
+    DEPRECATED_ASR_MODELS,
+    _set_response_headers,
+    warn_if_deprecated_model,
+)
 
 from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStream
 
@@ -150,7 +154,9 @@ class ASRClient:
         )
 
         # Parse and return response
-        return ASRResponse.model_validate(response.json())
+        result = ASRResponse.model_validate(response.json())
+        _set_response_headers(result, response.headers)
+        return result
 
     def stream_websocket(
         self,
@@ -345,7 +351,9 @@ class AsyncASRClient:
         )
 
         # Parse and return response
-        return ASRResponse.model_validate(response.json())
+        result = ASRResponse.model_validate(response.json())
+        _set_response_headers(result, response.headers)
+        return result
 
     def stream_websocket(
         self,
