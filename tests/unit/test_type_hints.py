@@ -1,4 +1,4 @@
-"""Annotations that use names imported for typing still resolve at runtime."""
+"""Annotations on the public stream classes resolve at runtime."""
 
 import typing
 
@@ -12,6 +12,35 @@ from fishaudio.core.iterators import (
     TTSTimestampStream,
 )
 from fishaudio.resources.asr_realtime import ASRRealtimeStream, AsyncASRRealtimeStream
+
+STREAM_CLASSES = [
+    AudioStream,
+    AsyncAudioStream,
+    TTSTimestampStream,
+    AsyncTTSTimestampStream,
+    ASRRealtimeStream,
+    AsyncASRRealtimeStream,
+]
+
+
+def _methods(cls):
+    for name, member in vars(cls).items():
+        if isinstance(member, property):
+            yield f"{cls.__name__}.{name}", member.fget
+        elif callable(member):
+            yield f"{cls.__name__}.{name}", member
+
+
+STREAM_METHODS = [m for cls in STREAM_CLASSES for m in _methods(cls)]
+
+
+@pytest.mark.parametrize(
+    "method",
+    [method for _, method in STREAM_METHODS],
+    ids=[name for name, _ in STREAM_METHODS],
+)
+def test_stream_method_annotations_resolve(method):
+    typing.get_type_hints(method)
 
 
 @pytest.mark.parametrize(

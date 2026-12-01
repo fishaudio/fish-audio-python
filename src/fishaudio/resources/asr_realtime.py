@@ -9,8 +9,14 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
+    AsyncIterable,
+    Generator,
+    Iterable,
+    Iterator,
+)
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import (
-    TYPE_CHECKING,
     Callable,
     Optional,
     Union,
@@ -18,7 +24,13 @@ from typing import (
 
 import httpx
 import ormsgpack
-from httpx_ws import HTTPXWSException, WebSocketDisconnect, WebSocketUpgradeError
+from httpx_ws import (
+    AsyncWebSocketSession,
+    HTTPXWSException,
+    WebSocketDisconnect,
+    WebSocketSession,
+    WebSocketUpgradeError,
+)
 from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type_hints
 
 from fishaudio.core._ws_utils import drain_reader, interrupt_writes
@@ -52,12 +64,6 @@ from fishaudio.types.asr_realtime import (
     ASRUserTurnTakenEvent,
     ASRVadEvent,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncIterable, Generator, Iterable, Iterator
-    from contextlib import AbstractAsyncContextManager, AbstractContextManager
-
-    from httpx_ws import AsyncWebSocketSession, WebSocketSession
 
 logger = logging.getLogger(__name__)
 
