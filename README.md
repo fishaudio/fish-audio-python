@@ -333,8 +333,12 @@ HTTPXClientInstrumentor().instrument()
 from fishaudio.core import RequestOptions, WebSocketOptions
 
 headers = {"traceparent": traceparent}
-audio = client.tts.convert(text="Hello!", request_options=RequestOptions(additional_headers=headers))
-stream = client.tts.stream_websocket(text_chunks(), ws_options=WebSocketOptions(additional_headers=headers))
+audio = client.tts.convert(
+    text="Hello!", request_options=RequestOptions(additional_headers=headers)
+)
+stream = client.tts.stream_websocket(
+    text_chunks(), ws_options=WebSocketOptions(additional_headers=headers)
+)
 ```
 
 Or give the client an `httpx_client` with a request event hook, which runs for HTTP calls and WebSocket handshakes alike (with `AsyncFishAudio`, use an `httpx.AsyncClient` and an async hook). A client you pass in keeps its own settings, so set its `timeout`: httpx's default is 5 seconds.
@@ -342,8 +346,10 @@ Or give the client an `httpx_client` with a request event hook, which runs for H
 ```python
 import httpx
 
+
 def add_traceparent(request):
     request.headers["traceparent"] = current_traceparent()
+
 
 http_client = httpx.Client(
     base_url="https://api.fish.audio",
