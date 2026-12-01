@@ -166,3 +166,16 @@ def test_every_error_class_carries_the_headers(status, error_class):
 
     assert type(caught.value) is error_class
     assert caught.value.headers["x-fish-trace-id"] == "trace-123"
+
+
+@pytest.mark.parametrize("body", [b"null", b"[]", b"not json"])
+def test_an_error_whose_body_is_not_an_object_carries_the_headers(body):
+    response = httpx.Response(
+        500,
+        headers={"x-fish-trace-id": "trace-123"},
+        content=body,
+        request=httpx.Request("POST", "https://api.fish.audio/v1/tts"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    assert caught.value.headers["x-fish-trace-id"] == "trace-123"
