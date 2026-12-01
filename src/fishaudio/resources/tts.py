@@ -746,9 +746,23 @@ class TTSClient:
                     # cannot read from a reused fd belonging to the next connection.
                     drain_reader(ws)
         finally:
-            # A sender that never ran cannot close text_stream itself.
+            # A sender that never ran cannot close text_stream itself. A
+            # generator the caller had already started runs cleanup code when
+            # closed, so that is done on a thread of its own: the stream (for
+            # example a failed connection's error) does not wait for it.
             if sender_future is None or sender_future.cancel():
-                _close_text_stream(text_stream)
+                if (
+                    inspect.isgenerator(text_stream)
+                    and inspect.getgeneratorstate(text_stream) == inspect.GEN_SUSPENDED
+                ):
+                    threading.Thread(
+                        target=_close_text_stream,
+                        args=(text_stream,),
+                        name="fishaudio-tts-text-stream-close",
+                        daemon=True,
+                    ).start()
+                else:
+                    _close_text_stream(text_stream)
             executor.shutdown(wait=False)
 
 
@@ -1270,6 +1284,9 @@ class AsyncTTSClient:
 
                 receiver_task = asyncio.create_task(receiver())
 
+                # Set once the sender is closing text_stream.
+                sender_closing = asyncio.Event()
+
                 def text_stream_failed(error: BaseException) -> None:
                     if not stopped.is_set() and not failure:
                         failure.append(error)
@@ -1284,15 +1301,18 @@ class AsyncTTSClient:
                                 StartEvent(request=tts_request).model_dump()
                             )
                         )
-                        try:
-                            items = text_stream.__aiter__()
-                        except AttributeError:
+                        if not hasattr(type(text_stream), "__aiter__"):
                             text_stream_failed(
                                 TypeError(
                                     "text_stream must be an async iterable, got "
                                     f"{type(text_stream).__name__}"
                                 )
                             )
+                            return
+                        try:
+                            items = text_stream.__aiter__()
+                        except Exception as e:
+                            text_stream_failed(e)
                             return
                         while True:
                             try:
@@ -1314,12 +1334,16 @@ class AsyncTTSClient:
                     finally:
                         # Inside the bounded wait below when the stream ends
                         # first, so a cleanup that does not finish cannot hold
-                        # the connection open.
+                        # the connection open. The cleanup below does not
+                        # cancel a sender that has got here: that would cut
+                        # text_stream's own cleanup short.
+                        sender_closing.set()
                         await _aclose_text_stream(text_stream)
 
                 def sender_done(task: asyncio.Task[None]) -> None:
                     # Only the cleanup below cancels the sender, after setting
-                    # stopped: a cancellation before that came from text_stream.
+                    # stopped: a cancellation before that is not ours (for
+                    # example text_stream awaited something that was cancelled).
                     if task.cancelled():
                         text_stream_failed(
                             WebSocketError(
@@ -1363,6 +1387,8 @@ class AsyncTTSClient:
                         task for task in (sender_task, receiver_task) if not task.done()
                     }
                     for task in pending:
+                        if task is sender_task and sender_closing.is_set():
+                            continue  # closing text_stream: waited for, not cut
                         task.cancel()
                     for task in (sender_task, receiver_task):
                         task.add_done_callback(_retrieve_exception)
