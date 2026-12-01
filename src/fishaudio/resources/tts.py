@@ -639,7 +639,11 @@ class TTSClient:
                         try:
                             item = next(items)
                         except StopIteration:
-                            ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
+                            # text_stream can end after the stream has.
+                            if not stopped.is_set():
+                                ws.send_bytes(
+                                    ormsgpack.packb(CloseEvent().model_dump())
+                                )
                             return
                         if stopped.is_set():
                             return

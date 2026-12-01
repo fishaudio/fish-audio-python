@@ -374,3 +374,48 @@ class TestClosingTheStream:
             await asyncio.sleep(0.3)
             server.stop()
         assert len(sent) == sent_at_close
+
+
+def _record_sends(monkeypatch, session_class, is_async=False):
+    """Record every message the SDK tries to send, before it is sent."""
+    attempted = []
+    real_send = session_class.send_bytes
+
+    if is_async:
+
+        async def recording_send(self, data):
+            attempted.append(ormsgpack.unpackb(data))
+            return await real_send(self, data)
+
+    else:
+
+        def recording_send(self, data):
+            attempted.append(ormsgpack.unpackb(data))
+            return real_send(self, data)
+
+    monkeypatch.setattr(session_class, "send_bytes", recording_send)
+    return attempted
+
+
+class TestTextStreamOutlivesTheStream:
+    def test_text_stream_ending_after_an_error_sends_no_stop(self, monkeypatch):
+        """text_stream ends only after the stream raised: no stop on a closed socket."""
+        attempted = _record_sends(monkeypatch, WebSocketSession)
+        gate = threading.Event()
+        ended = threading.Event()
+
+        def text_stream():
+            try:
+                yield "Hola"
+                gate.wait(5)  # still waiting for input when the error comes
+            finally:
+                ended.set()
+
+        with serving(rejecting_after_text_script) as (server, client):
+            with pytest.raises(WebSocketError):
+                list(client.tts.stream_websocket(text_stream(), language="en us"))
+            gate.set()
+            assert ended.wait(5)
+            time.sleep(0.2)  # let the sender return after text_stream ended
+            server.stop()
+        assert [m["event"] for m in attempted] == ["start", "text"]
