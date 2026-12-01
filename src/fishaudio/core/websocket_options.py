@@ -27,8 +27,9 @@ class WebSocketOptions:
             example ``{"traceparent": ...}``. They are merged as
             ``RequestOptions.additional_headers`` are on an HTTP call: an
             ``Authorization`` here replaces the API key and a ``User-Agent`` is
-            appended to the SDK's own, in any casing. ``model`` is always the
-            method's argument. The dict is not modified.
+            appended to the SDK's own, in any casing; each is sent once, and
+            with two spellings the last one given is used. ``model`` is always
+            the method's argument. The dict is not modified.
 
     Note:
         Descriptions of the httpx_ws options adapted from httpx_ws documentation.

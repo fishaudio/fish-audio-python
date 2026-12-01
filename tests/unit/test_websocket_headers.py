@@ -46,6 +46,21 @@ def test_an_authorization_in_additional_headers_replaces_the_key_in_any_casing(
 
 
 @pytest.mark.parametrize("path", WS_PATHS)
+def test_an_authorization_in_two_spellings_is_sent_once_the_last_one_given(path):
+    extra = {"Authorization": "Bearer old", "authorization": "Bearer new"}
+
+    sent = handshake(path, WebSocketOptions(additional_headers=extra))
+
+    assert values(sent, "authorization") == ["Bearer new"]
+    assert extra == {"Authorization": "Bearer old", "authorization": "Bearer new"}
+
+    reversed_order = {"authorization": "Bearer new", "Authorization": "Bearer old"}
+    sent = handshake(path, WebSocketOptions(additional_headers=reversed_order))
+
+    assert values(sent, "authorization") == ["Bearer old"]
+
+
+@pytest.mark.parametrize("path", WS_PATHS)
 def test_model_is_the_methods_argument_whatever_the_additional_headers_say(path):
     default = handshake(path)
 

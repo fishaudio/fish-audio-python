@@ -201,6 +201,33 @@ class TestRequestHeaders:
         wrapper.request("GET", "/x")
         assert seen == [["Bearer other"], [f"Bearer {mock_api_key}"]]
 
+    @pytest.mark.parametrize(
+        ("given", "expected"),
+        [
+            ({"Authorization": "Bearer a", "authorization": "Bearer b"}, "Bearer b"),
+            ({"authorization": "Bearer b", "AUTHORIZATION": "Bearer a"}, "Bearer a"),
+        ],
+    )
+    def test_authorization_in_two_spellings_is_sent_once_the_last_one_given(
+        self, mock_api_key, given, expected
+    ):
+        seen = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers.get_list("authorization"))
+            return httpx.Response(200, json={})
+
+        http = httpx.Client(
+            base_url="https://api.test", transport=httpx.MockTransport(handler)
+        )
+        wrapper = ClientWrapper(api_key=mock_api_key, httpx_client=http)
+        before = dict(given)
+        wrapper.request(
+            "GET", "/x", request_options=RequestOptions(additional_headers=given)
+        )
+        assert seen == [[expected]]
+        assert given == before
+
     def test_additional_user_agent_is_sent_once_after_the_sdk_one(self, mock_api_key):
         wrapper = ClientWrapper(api_key=mock_api_key)
         headers = wrapper.get_headers({"user-agent": "mine"})

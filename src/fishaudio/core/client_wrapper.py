@@ -191,7 +191,8 @@ class BaseClientWrapper:
         name whatever its case, so the two are never sent side by side. The
         exception is ``User-Agent``: one in ``additional_headers`` (any
         casing), or else one set on a user-supplied httpx client, is appended
-        to the SDK's own.
+        to the SDK's own. ``Authorization`` and ``User-Agent`` are each sent
+        once: given in two spellings, the last one given is used.
         """
         headers: dict[str, str] = {"Authorization": f"Bearer {self.api_key}"}
         # Read from the client on every call, so a User-Agent changed on a
@@ -200,10 +201,16 @@ class BaseClientWrapper:
         caller = _caller_user_agent(getattr(self, "_client", None))
         extra = {}
         for name, value in (additional_headers or {}).items():
-            if name.lower() == "user-agent":
+            lowered = name.lower()
+            if lowered == "user-agent":
                 caller = value
-            else:
-                extra[name] = value
+                continue
+            if lowered == "authorization":
+                # Sent once: with two spellings, the last one given wins,
+                # as for User-Agent.
+                for given in [k for k in extra if k.lower() == lowered]:
+                    del extra[given]
+            extra[name] = value
         replaced = {name.lower() for name in extra}
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
         headers.update(extra)
