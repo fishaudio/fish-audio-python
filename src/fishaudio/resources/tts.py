@@ -110,11 +110,15 @@ class _Raise:
 
 
 def _close_text_stream(text_stream: object) -> None:
-    """Close a generator text_stream. Other iterables are left alone."""
+    """Close a generator text_stream. Other iterables are left alone.
+
+    Runs as cleanup, on the sender's own thread: whatever the close raises is
+    logged, never raised. It is not how the stream ended.
+    """
     if inspect.isgenerator(text_stream):
         try:
             text_stream.close()
-        except Exception:
+        except BaseException:
             logger.debug("Closing text_stream failed", exc_info=True)
 
 
@@ -125,16 +129,23 @@ def _from_text_stream(error: BaseException) -> BaseException:
     is, it would look like a cancellation of the caller's own task.
     """
     if isinstance(error, asyncio.CancelledError):
-        return WebSocketError("text_stream was cancelled before the stream ended")
+        reported = WebSocketError("text_stream was cancelled before the stream ended")
+        reported.__cause__ = error
+        return reported
     return error
 
 
 async def _aclose_text_stream(text_stream: object) -> None:
-    """Close an async-generator text_stream. Other iterables are left alone."""
+    """Close an async-generator text_stream. Other iterables are left alone.
+
+    Runs as cleanup, in the SDK's own sender task: what the close raises,
+    a cancellation included, is logged, never raised. It is not how the
+    stream ended.
+    """
     if inspect.isasyncgen(text_stream):
         try:
             await text_stream.aclose()
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             logger.debug("Closing text_stream failed", exc_info=True)
 
 
@@ -668,6 +679,10 @@ class TTSClient:
         if language is not None:
             tts_request.language = language
 
+        # Encoded before connecting: a request that cannot be encoded raises
+        # here instead of leaving the server waiting for it.
+        start_message = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
+
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
 
@@ -686,17 +701,14 @@ class TTSClient:
                 # Why text_stream failed, set by the sender; the receive loop
                 # raises it instead of waiting for audio that will not come.
                 failure: list[BaseException] = []
-                # Any other error of the sender (a send).
+                # Any other error of the sender (a send). The receive loop
+                # raises it once the server has nothing more to say.
                 sender_error: list[BaseException] = []
                 read_from = [False]  # whether the SDK has read text_stream
 
                 def sender():
                     try:
-                        ws.send_bytes(
-                            ormsgpack.packb(
-                                StartEvent(request=tts_request).model_dump()
-                            )
-                        )
+                        ws.send_bytes(start_message)
                         # Check before each read as well as after it: once the
                         # stream is over, text_stream is not read again.
                         # Errors of text_stream itself, and of turning its
@@ -736,8 +748,8 @@ class TTSClient:
                             ws.send_bytes(message)
                     except BaseException as e:
                         # A send error. Recorded before the cleanup below,
-                        # which can take a while: the stream must not end as a
-                        # success meanwhile.
+                        # which can take a while, so the receive loop sees it
+                        # at once.
                         if not stopped.is_set():
                             sender_error.append(e)
                     finally:
@@ -756,18 +768,16 @@ class TTSClient:
                         ws,
                         failure=lambda: failure[0] if failure else None,
                         poll_seconds=_POLL_SECONDS,
+                        send_failed=lambda: sender_error[0] if sender_error else None,
                     )
 
-                    # The server can finish while text_stream is still waiting
-                    # for input. Do not wait for it then; a sender that has
-                    # already ended reports its error here.
+                    # The server finished. It can do that while text_stream is
+                    # still waiting for input: do not wait for it then. A
+                    # failed text_stream still fails the stream; a failed send
+                    # does not, once the server has finished.
                     stopped.set()
                     if failure:
                         raise failure[0]
-                    if sender_error:
-                        raise sender_error[0]
-                    if sender_future.done():
-                        sender_future.result()  # anything not recorded above
                 finally:
                     # Runs when the stream ends: it finished, it raised (an error
                     # event, a disconnect, a failed text_stream), or the caller
@@ -1260,6 +1270,10 @@ class AsyncTTSClient:
         if language is not None:
             tts_request.language = language
 
+        # Encoded before connecting: a request that cannot be encoded raises
+        # here instead of leaving the server waiting for it.
+        start_message = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
+
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
 
@@ -1277,13 +1291,20 @@ class AsyncTTSClient:
             # Why text_stream failed; raised to the caller in place of
             # audio that will not come.
             failure: list[BaseException] = []
+            # Any other error of the sender (a send). The receiver raises it
+            # once the server has nothing more to say.
+            sender_error: list[BaseException] = []
             # Audio chunks, then _END (or the server's error), handed from
             # the receiver task to this generator one at a time.
             chunks: asyncio.Queue[Any] = asyncio.Queue()
 
             async def receiver() -> None:
                 try:
-                    async for audio_chunk in aiter_websocket_audio(ws):
+                    async for audio_chunk in aiter_websocket_audio(
+                        ws,
+                        send_failed=lambda: sender_error[0] if sender_error else None,
+                        poll_seconds=_POLL_SECONDS,
+                    ):
                         chunks.put_nowait(audio_chunk)
                         await chunks.join()  # until it has been taken
                     chunks.put_nowait(_END)
@@ -1310,8 +1331,6 @@ class AsyncTTSClient:
 
             # Set once the sender is closing text_stream.
             sender_closing = asyncio.Event()
-            # Any other error of the sender (a send).
-            sender_error: list[BaseException] = []
 
             def text_stream_failed(error: BaseException) -> None:
                 if not stopped.is_set() and not failure:
@@ -1321,9 +1340,7 @@ class AsyncTTSClient:
             async def sender() -> None:
                 read_from = False  # whether the SDK has read text_stream
                 try:
-                    await ws.send_bytes(
-                        ormsgpack.packb(StartEvent(request=tts_request).model_dump())
-                    )
+                    await ws.send_bytes(start_message)
                     if not hasattr(type(text_stream), "__aiter__"):
                         text_stream_failed(
                             TypeError(
@@ -1363,8 +1380,8 @@ class AsyncTTSClient:
                         await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
                 except Exception as e:
                     # A send error. Recorded before the cleanup below,
-                    # which can take a while: the stream must not end as a
-                    # success meanwhile.
+                    # which can take a while, so the receiver sees it at
+                    # once.
                     if not stopped.is_set():
                         sender_error.append(e)
                 finally:
@@ -1399,14 +1416,13 @@ class AsyncTTSClient:
                         raise item.error
                     yield item
 
+                # The server finished. It can do that while text_stream is
+                # still waiting for input: do not wait for it then (it is
+                # cancelled below). A failed text_stream still fails the
+                # stream; a failed send does not, once the server has
+                # finished.
                 if failure:
                     raise failure[0]
-                # The server can finish while text_stream is still waiting
-                # for input. Do not wait for it then (it is cancelled
-                # below); a sender that has already failed reports its
-                # error here.
-                if sender_error:
-                    raise sender_error[0]
                 if sender_task.done():
                     # Checked here, not only in sender_done: that callback
                     # may not have run yet.

@@ -1124,3 +1124,173 @@ def audio_then_finish_after_text_script(conn):
         pass
     conn.send({"event": "audio", "audio": b"audio"})
     conn.send({"event": "finish", "reason": "stop"})
+
+
+def finish_and_close_when(closed):
+    """Finishes after the first text and closes the connection (code 1000)
+    without waiting for the client's stop, as a server may; sets ``closed``."""
+
+    def script(conn):
+        while conn.recv().get("event") != "text":
+            pass
+        conn.send({"event": "audio", "audio": b"audio"})
+        conn.send({"event": "finish", "reason": "stop"})
+        conn.close(1000)
+        closed.set()
+
+    return script
+
+
+def _fail_text_sends(monkeypatch, session_class, is_async=False):
+    """Make every send of a text event fail; return the error it raises."""
+    error = RuntimeError("send failed")
+    real_send = session_class.send_bytes
+
+    if is_async:
+
+        async def send(self, data):
+            if ormsgpack.unpackb(data).get("event") == "text":
+                raise error
+            return await real_send(self, data)
+
+    else:
+
+        def send(self, data):
+            if ormsgpack.unpackb(data).get("event") == "text":
+                raise error
+            return real_send(self, data)
+
+    monkeypatch.setattr(session_class, "send_bytes", send)
+    return error
+
+
+class TestWhichOutcomeWins:
+    """The server's finish decides over a failed send of ours; a failed send
+    decides only when the server says nothing more; an error while the SDK
+    cleans up never decides; a request that cannot be encoded fails at once."""
+
+    def test_sync_send_after_the_server_finished_and_closed_is_not_an_error(self):
+        closed = threading.Event()
+        ended = threading.Event()
+
+        def text_stream():
+            try:
+                yield "first"
+                assert closed.wait(5)
+                time.sleep(0.1)  # the client has read the close by now
+            finally:
+                ended.set()  # its stop is sent next, on a closed connection
+
+        with serving(finish_and_close_when(closed)) as (server, client):
+            stream = client.tts.stream_websocket(text_stream())
+            first = next(stream)
+            assert ended.wait(5)
+            time.sleep(0.2)  # the stop has been tried by now
+            rest = list(stream)
+            server.stop()
+        assert [first, *rest] == [b"audio"]
+
+    async def test_async_send_after_the_server_finished_and_closed_is_not_an_error(
+        self,
+    ):
+        closed = threading.Event()
+        ended = asyncio.Event()
+
+        async def text_stream():
+            try:
+                yield "first"
+                loop = asyncio.get_running_loop()
+                assert await loop.run_in_executor(None, closed.wait, 5)
+                await asyncio.sleep(0.1)  # the client has read the close by now
+            finally:
+                ended.set()  # its stop is sent next, on a closed connection
+
+        async def consume(client):
+            stream = client.tts.stream_websocket(text_stream())
+            first = await stream.__anext__()
+            await ended.wait()
+            await asyncio.sleep(0.2)  # the stop has been tried by now
+            return [first] + [c async for c in stream]
+
+        async with aserving(finish_and_close_when(closed)) as (server, client):
+            assert await asyncio.wait_for(consume(client), 5) == [b"audio"]
+            server.stop()
+
+    def test_sync_failed_send_is_raised_when_the_server_says_nothing(self, monkeypatch):
+        error = _fail_text_sends(monkeypatch, WebSocketSession)
+        with serving(waiting_script) as (server, client):
+            thread, result = _consume_in_thread(client, iter(["hello"]))
+            thread.join(3)
+            assert not thread.is_alive(), "a failed send left the stream waiting"
+            server.stop()
+        assert result.get("error") is error
+
+    async def test_async_failed_send_is_raised_when_the_server_says_nothing(
+        self, monkeypatch
+    ):
+        error = _fail_text_sends(monkeypatch, AsyncWebSocketSession, is_async=True)
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(_aiter("hello"))]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(RuntimeError) as raised:
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+        assert raised.value is error
+
+    async def test_async_cancellation_in_cleanup_does_not_hide_a_failed_send(
+        self, monkeypatch
+    ):
+        error = _fail_text_sends(monkeypatch, AsyncWebSocketSession, is_async=True)
+
+        async def text_stream():
+            try:
+                yield "hello"
+            finally:
+                # Its cleanup awaits something that was cancelled.
+                cancelled = asyncio.get_running_loop().create_future()
+                cancelled.cancel()
+                await cancelled
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(RuntimeError) as raised:
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+        assert raised.value is error
+
+    def test_sync_request_that_cannot_be_encoded_is_raised(self):
+        result = {}
+
+        def run():
+            try:
+                result["audio"] = b"".join(
+                    client.tts.stream_websocket(iter(["hello"]), language="\ud800")
+                )
+            except BaseException as e:  # noqa: BLE001 - reported to the test
+                result["error"] = e
+
+        with serving(waiting_script) as (server, client):
+            thread = threading.Thread(target=run, daemon=True)
+            thread.start()
+            thread.join(3)
+            assert not thread.is_alive(), "an unencodable request hung"
+            assert server.connection is None  # raised before connecting
+        assert isinstance(result.get("error"), TypeError)
+
+    async def test_async_request_that_cannot_be_encoded_is_raised(self):
+        async def consume(client):
+            return [
+                c
+                async for c in client.tts.stream_websocket(
+                    _aiter("hello"), language="\ud800"
+                )
+            ]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(TypeError):
+                await asyncio.wait_for(consume(client), 3)
+            assert server.connection is None  # raised before connecting
