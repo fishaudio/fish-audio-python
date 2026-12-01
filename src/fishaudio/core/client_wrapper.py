@@ -4,7 +4,6 @@ import os
 import platform
 import re
 import sys
-from json import JSONDecodeError
 from typing import Any, Optional, Union
 
 import httpx
@@ -37,18 +36,48 @@ def _api_error(status: int, message: str, body: Optional[str] = None) -> APIErro
     return APIError(status, message, body)
 
 
-def _raise_for_status(response: httpx.Response) -> None:
-    """Raise appropriate exception based on status code."""
-    status = response.status_code
+def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
+    """The parsed JSON and the text of an error response's body.
 
-    # Try to extract error message from response
+    The text is decoded with the response's charset; if that raises an
+    exception, the body is decoded as UTF-8 with replacement characters, or is
+    empty if it was never read. The JSON is None if parsing raises an exception.
+    BaseExceptions such as KeyboardInterrupt and cancellation propagate.
+    """
     try:
-        error_data = response.json()
-        message = error_data.get("message") or error_data.get("detail") or response.text
-    except JSONDecodeError:
-        message = response.text or httpx.codes.get_reason_phrase(status)
+        text = response.text
+    except Exception:
+        try:
+            text = response.content.decode("utf-8", errors="replace")
+        except Exception:
+            text = ""
+    try:
+        data = response.json()
+    except Exception:
+        data = None
+    return data, text
 
-    raise _api_error(status, message, response.text)
+
+def _raise_for_status(response: httpx.Response) -> None:
+    """Raise the APIError subclass for the response's status, whatever the body contains.
+
+    Errors while the body is being received, such as a transport error or a body
+    that fails to decompress, happen before this is called and propagate.
+
+    If the body is a JSON object with a truthy ``message`` field, that is the
+    message; otherwise its truthy ``detail`` field. In every other case the
+    message is the body text, or the status phrase when the text is empty.
+    """
+    status = response.status_code
+    data, text = _read_error_body(response)
+
+    message = None
+    if isinstance(data, dict):
+        message = data.get("message") or data.get("detail")
+
+    raise _api_error(
+        status, message or text or httpx.codes.get_reason_phrase(status), text
+    )
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
