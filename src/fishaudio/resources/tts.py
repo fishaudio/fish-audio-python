@@ -547,9 +547,11 @@ class TTSClient:
                 the SDK stops reading it: a read already waiting completes in
                 the worker thread and its text is not sent. When the stream
                 ends, however it ends, the SDK closes a generator text_stream
-                (`close()`) on the worker thread that read it, once its last
-                read has returned, so its `finally` blocks run there; the
-                stream does not wait for that. Other iterables are not closed.
+                it has started reading (`close()`) on the worker thread that
+                read it, once its last read has returned, so its `finally`
+                blocks run there; the stream does not wait for that. One it
+                never read (the connection failed first) and other iterables
+                are not closed.
                 Like a read that never returns, cleanup that never finishes
                 keeps the worker thread, and with it the interpreter's exit.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -675,6 +677,7 @@ class TTSClient:
                 failure: list[BaseException] = []
                 # Any other error of the sender (a send).
                 sender_error: list[BaseException] = []
+                read_from = [False]  # whether the SDK has read text_stream
 
                 def sender():
                     try:
@@ -695,6 +698,8 @@ class TTSClient:
                             failure.append(e)
                             return
                         while not stopped.is_set():
+                            # From the first read on, closing it is the SDK's.
+                            read_from[0] = True
                             try:
                                 item = next(items)
                             except StopIteration:
@@ -728,7 +733,9 @@ class TTSClient:
                         # By this thread, which ran it: a generator cannot be
                         # closed from another thread while it is running, and
                         # what it holds may belong to the thread that made it.
-                        _close_text_stream(text_stream)
+                        # One the SDK never read from is left to the caller.
+                        if read_from[0]:
+                            _close_text_stream(text_stream)
 
                 sender_future = executor.submit(sender)
 
@@ -764,11 +771,10 @@ class TTSClient:
                     # cannot read from a reused fd belonging to the next connection.
                     drain_reader(ws)
         finally:
-            # A sender that never ran cannot close text_stream itself: it is
-            # closed here, on the caller's thread, which is the one that ran it
-            # if anything did.
-            if sender_future is None or sender_future.cancel():
-                _close_text_stream(text_stream)
+            # A sender that never ran has not read text_stream: it stays the
+            # caller's, untouched.
+            if sender_future is not None:
+                sender_future.cancel()
             executor.shutdown(wait=False)
 
 
@@ -1130,13 +1136,16 @@ class AsyncTTSClient:
 
         Args:
             text_stream: Async iterator of text chunks to stream. If it
-                raises, the stream ends and raises that same exception. If the
+                raises, the stream ends and raises that same exception; if it
+                is cancelled, the stream raises WebSocketError instead, so the
+                cancellation is not mistaken for one of your task. If the
                 stream ends first (the server finishes, an error, or you close
                 it), the SDK stops reading it and cancels the task sending it;
                 nothing more is sent. When the stream ends, however it ends,
-                the SDK closes an async-generator text_stream (`aclose()`), so
-                its `finally` blocks run; it waits for that at most one second.
-                Other async iterables are not closed.
+                the SDK closes an async-generator text_stream it has started
+                reading (`aclose()`), so its `finally` blocks run; it waits
+                for that at most one second. One it never read (the connection
+                failed first) and other async iterables are not closed.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -1243,185 +1252,175 @@ class AsyncTTSClient:
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
 
-        sender_started = False
-        try:
-            ws: AsyncWebSocketSession
-            async with aconnect_ws(
-                "/v1/tts/live",
-                client=self._client.client,
-                headers=self._client.get_headers({"model": model}),
-                **ws_kwargs,
-            ) as ws:
-                # Set when the stream ends. Cancelling the sender is not enough
-                # on its own: a text_stream may catch the cancellation and
-                # yield again.
-                stopped = asyncio.Event()
-                # Why text_stream failed; raised to the caller in place of
-                # audio that will not come.
-                failure: list[BaseException] = []
-                # Audio chunks, then _END (or the server's error), handed from
-                # the receiver task to this generator one at a time.
-                chunks: asyncio.Queue[Any] = asyncio.Queue()
+        ws: AsyncWebSocketSession
+        async with aconnect_ws(
+            "/v1/tts/live",
+            client=self._client.client,
+            headers=self._client.get_headers({"model": model}),
+            **ws_kwargs,
+        ) as ws:
+            # Set when the stream ends. Cancelling the sender is not enough
+            # on its own: a text_stream may catch the cancellation and
+            # yield again.
+            stopped = asyncio.Event()
+            # Why text_stream failed; raised to the caller in place of
+            # audio that will not come.
+            failure: list[BaseException] = []
+            # Audio chunks, then _END (or the server's error), handed from
+            # the receiver task to this generator one at a time.
+            chunks: asyncio.Queue[Any] = asyncio.Queue()
 
-                async def receiver() -> None:
-                    try:
-                        async for audio_chunk in aiter_websocket_audio(ws):
-                            chunks.put_nowait(audio_chunk)
-                            await chunks.join()  # until it has been taken
+            async def receiver() -> None:
+                try:
+                    async for audio_chunk in aiter_websocket_audio(ws):
+                        chunks.put_nowait(audio_chunk)
+                        await chunks.join()  # until it has been taken
+                    chunks.put_nowait(_END)
+                except asyncio.CancelledError:
+                    # This task is ours alone: it is cancelled when
+                    # text_stream failed or the stream is being cleaned up.
+                    # Any other cancellation must not end the audio early
+                    # as if it were complete.
+                    if failure or stopped.is_set():
                         chunks.put_nowait(_END)
-                    except asyncio.CancelledError:
-                        # This task is ours alone: it is cancelled when
-                        # text_stream failed or the stream is being cleaned up.
-                        # Any other cancellation must not end the audio early
-                        # as if it were complete.
-                        if failure or stopped.is_set():
-                            chunks.put_nowait(_END)
-                        else:
-                            chunks.put_nowait(
-                                _Raise(
-                                    WebSocketError(
-                                        "Receiving audio was cancelled before "
-                                        "the stream ended"
-                                    )
+                    else:
+                        chunks.put_nowait(
+                            _Raise(
+                                WebSocketError(
+                                    "Receiving audio was cancelled before "
+                                    "the stream ended"
                                 )
-                            )
-                    except BaseException as e:
-                        chunks.put_nowait(_Raise(e))
-
-                receiver_task = asyncio.create_task(receiver())
-
-                # Set once the sender is closing text_stream.
-                sender_closing = asyncio.Event()
-                # Any other error of the sender (a send).
-                sender_error: list[BaseException] = []
-
-                def text_stream_failed(error: BaseException) -> None:
-                    if not stopped.is_set() and not failure:
-                        failure.append(error)
-                        receiver_task.cancel()
-
-                async def sender() -> None:
-                    nonlocal sender_started
-                    sender_started = True
-                    try:
-                        await ws.send_bytes(
-                            ormsgpack.packb(
-                                StartEvent(request=tts_request).model_dump()
                             )
                         )
-                        if not hasattr(type(text_stream), "__aiter__"):
-                            text_stream_failed(
-                                TypeError(
-                                    "text_stream must be an async iterable, got "
-                                    f"{type(text_stream).__name__}"
-                                )
+                except BaseException as e:
+                    chunks.put_nowait(_Raise(e))
+
+            receiver_task = asyncio.create_task(receiver())
+
+            # Set once the sender is closing text_stream.
+            sender_closing = asyncio.Event()
+            # Any other error of the sender (a send).
+            sender_error: list[BaseException] = []
+
+            def text_stream_failed(error: BaseException) -> None:
+                if not stopped.is_set() and not failure:
+                    failure.append(error)
+                    receiver_task.cancel()
+
+            async def sender() -> None:
+                read_from = False  # whether the SDK has read text_stream
+                try:
+                    await ws.send_bytes(
+                        ormsgpack.packb(StartEvent(request=tts_request).model_dump())
+                    )
+                    if not hasattr(type(text_stream), "__aiter__"):
+                        text_stream_failed(
+                            TypeError(
+                                "text_stream must be an async iterable, got "
+                                f"{type(text_stream).__name__}"
                             )
-                            return
+                        )
+                        return
+                    try:
+                        items = text_stream.__aiter__()
+                    except BaseException as e:
+                        text_stream_failed(e)
+                        return
+                    while True:
+                        # From the first read on, closing it is the SDK's.
+                        read_from = True
                         try:
-                            items = text_stream.__aiter__()
+                            item = await items.__anext__()
+                            if stopped.is_set():
+                                return
+                            # Normalize strings to TextEvent; an item
+                            # that cannot be encoded is bad data from the
+                            # caller, like one that is not text.
+                            event = _normalize_to_event(item)
+                            message = ormsgpack.packb(event.model_dump())
+                        except StopAsyncIteration:
+                            break
+                        except asyncio.CancelledError:
+                            raise  # ours, or reported by sender_done
                         except BaseException as e:
+                            # BaseException too (GeneratorExit, ...): an
+                            # interrupted text_stream is not a success.
                             text_stream_failed(e)
                             return
-                        while True:
-                            try:
-                                item = await items.__anext__()
-                                if stopped.is_set():
-                                    return
-                                # Normalize strings to TextEvent; an item
-                                # that cannot be encoded is bad data from the
-                                # caller, like one that is not text.
-                                event = _normalize_to_event(item)
-                                message = ormsgpack.packb(event.model_dump())
-                            except StopAsyncIteration:
-                                break
-                            except asyncio.CancelledError:
-                                raise  # ours, or reported by sender_done
-                            except BaseException as e:
-                                # BaseException too (GeneratorExit, ...): an
-                                # interrupted text_stream is not a success.
-                                text_stream_failed(e)
-                                return
-                            await ws.send_bytes(message)
-                        if not stopped.is_set():
-                            await ws.send_bytes(
-                                ormsgpack.packb(CloseEvent().model_dump())
-                            )
-                    except Exception as e:
-                        # A send error. Recorded before the cleanup below,
-                        # which can take a while: the stream must not end as a
-                        # success meanwhile.
-                        if not stopped.is_set():
-                            sender_error.append(e)
-                    finally:
-                        # Inside the bounded wait below when the stream ends
-                        # first, so a cleanup that does not finish cannot hold
-                        # the connection open. The cleanup below does not
-                        # cancel a sender that has got here: that would cut
-                        # text_stream's own cleanup short.
-                        sender_closing.set()
+                        await ws.send_bytes(message)
+                    if not stopped.is_set():
+                        await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
+                except Exception as e:
+                    # A send error. Recorded before the cleanup below,
+                    # which can take a while: the stream must not end as a
+                    # success meanwhile.
+                    if not stopped.is_set():
+                        sender_error.append(e)
+                finally:
+                    # Inside the bounded wait below when the stream ends
+                    # first, so a cleanup that does not finish cannot hold
+                    # the connection open. The cleanup below does not
+                    # cancel a sender that has got here: that would cut
+                    # text_stream's own cleanup short.
+                    # One the SDK never read from is left to the caller:
+                    # its context and cleanup are the caller's.
+                    sender_closing.set()
+                    if read_from:
                         await _aclose_text_stream(text_stream)
 
-                def sender_done(task: asyncio.Task[None]) -> None:
-                    # Only the cleanup below cancels the sender, after setting
-                    # stopped: a cancellation before that is not ours (for
-                    # example text_stream awaited something that was cancelled).
-                    if task.cancelled():
-                        text_stream_failed(
-                            WebSocketError(
-                                "text_stream was cancelled before the stream ended"
-                            )
+            def sender_done(task: asyncio.Task[None]) -> None:
+                # Only the cleanup below cancels the sender, after setting
+                # stopped: a cancellation before that is not ours (for
+                # example text_stream awaited something that was cancelled).
+                if task.cancelled():
+                    text_stream_failed(
+                        WebSocketError(
+                            "text_stream was cancelled before the stream ended"
                         )
+                    )
 
-                sender_task = asyncio.create_task(sender())
-                sender_task.add_done_callback(sender_done)
+            sender_task = asyncio.create_task(sender())
+            sender_task.add_done_callback(sender_done)
 
-                try:
-                    while True:
-                        item = await chunks.get()
-                        chunks.task_done()
-                        if item is _END:
-                            break
-                        if isinstance(item, _Raise):
-                            raise item.error
-                        yield item
+            try:
+                while True:
+                    item = await chunks.get()
+                    chunks.task_done()
+                    if item is _END:
+                        break
+                    if isinstance(item, _Raise):
+                        raise item.error
+                    yield item
 
-                    if failure:
-                        raise failure[0]
-                    # The server can finish while text_stream is still waiting
-                    # for input. Do not wait for it then (it is cancelled
-                    # below); a sender that has already failed reports its
-                    # error here.
-                    if sender_error:
-                        raise sender_error[0]
-                    if sender_task.done():
-                        await sender_task  # anything not recorded above
-                finally:
-                    # Runs when the stream ends: it finished, it raised (an
-                    # error event, a disconnect, a failed text_stream), or the
-                    # caller closed it with aclose(). A plain `break` does not
-                    # close it. The sender is cancelled and closes text_stream;
-                    # the wait is bounded, like the realtime speech-to-text
-                    # session, so a text_stream whose cleanup never finishes
-                    # cannot hold the connection open. asyncio.wait does not
-                    # raise the tasks' errors, and a cancellation of the
-                    # caller's own task still reaches the caller.
-                    stopped.set()
-                    pending = {
-                        task for task in (sender_task, receiver_task) if not task.done()
-                    }
-                    for task in pending:
-                        if task is sender_task and sender_closing.is_set():
-                            continue  # closing text_stream: waited for, not cut
-                        task.cancel()
-                    for task in (sender_task, receiver_task):
-                        task.add_done_callback(_retrieve_exception)
-                    if pending:
-                        await asyncio.wait(pending, timeout=_SENDER_CLEANUP_SECONDS)
-        finally:
-            # A sender that never ran cannot close text_stream itself. Bounded
-            # too: a text_stream the caller had already started has cleanup
-            # that runs here.
-            if not sender_started:
-                closer = asyncio.ensure_future(_aclose_text_stream(text_stream))
-                closer.add_done_callback(_retrieve_exception)
-                await asyncio.wait({closer}, timeout=_SENDER_CLEANUP_SECONDS)
+                if failure:
+                    raise failure[0]
+                # The server can finish while text_stream is still waiting
+                # for input. Do not wait for it then (it is cancelled
+                # below); a sender that has already failed reports its
+                # error here.
+                if sender_error:
+                    raise sender_error[0]
+                if sender_task.done():
+                    await sender_task  # anything not recorded above
+            finally:
+                # Runs when the stream ends: it finished, it raised (an
+                # error event, a disconnect, a failed text_stream), or the
+                # caller closed it with aclose(). A plain `break` does not
+                # close it. The sender is cancelled and closes text_stream;
+                # the wait is bounded, like the realtime speech-to-text
+                # session, so a text_stream whose cleanup never finishes
+                # cannot hold the connection open. asyncio.wait does not
+                # raise the tasks' errors, and a cancellation of the
+                # caller's own task still reaches the caller.
+                stopped.set()
+                pending = {
+                    task for task in (sender_task, receiver_task) if not task.done()
+                }
+                for task in pending:
+                    if task is sender_task and sender_closing.is_set():
+                        continue  # closing text_stream: waited for, not cut
+                    task.cancel()
+                for task in (sender_task, receiver_task):
+                    task.add_done_callback(_retrieve_exception)
+                if pending:
+                    await asyncio.wait(pending, timeout=_SENDER_CLEANUP_SECONDS)

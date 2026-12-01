@@ -8,6 +8,7 @@ as nil.
 
 import asyncio
 import contextlib
+import inspect
 import threading
 import time
 
@@ -845,20 +846,19 @@ class TestTextStreamThatIsNotIterable:
 
 
 class TestClosingTextStreamEdgeCases:
-    def test_sync_failed_connection_closes_on_the_callers_thread(self):
-        """A generator the caller started, and the SDK never ran, is closed on
-        the caller's thread when the connection fails."""
-        closed_on = []
+    def test_sync_failed_connection_leaves_an_unread_generator_alone(self):
+        """The SDK never read it: its cleanup (and when) stays the caller's."""
+        cleaned = []
 
         def text_stream():
             try:
                 yield "first"
                 yield "second"
             finally:
-                closed_on.append(threading.get_ident())
+                cleaned.append(True)
 
         gen = text_stream()
-        assert next(gen) == "first"  # started by the caller, on this thread
+        assert next(gen) == "first"  # started by the caller
         server = RealtimeServer(lambda conn: None, reject_status=401)
         client = FishAudio(api_key="test-key", base_url=server.url)
         try:
@@ -867,7 +867,36 @@ class TestClosingTextStreamEdgeCases:
         finally:
             client.close()
             server.close()
-        assert closed_on == [threading.get_ident()]
+        assert cleaned == []
+        assert inspect.getgeneratorstate(gen) == inspect.GEN_SUSPENDED
+        gen.close()  # the caller's to close
+        assert cleaned == [True]
+
+    async def test_async_failed_connection_leaves_an_unread_generator_alone(self):
+        """The SDK never read it: its context and cleanup stay the caller's."""
+        cleaned = []
+
+        async def text_stream():
+            try:
+                yield "first"
+                yield "second"
+            finally:
+                cleaned.append(True)
+
+        gen = text_stream()
+        assert await gen.__anext__() == "first"  # started by the caller
+        server = RealtimeServer(lambda conn: None, reject_status=401)
+        client = AsyncFishAudio(api_key="test-key", base_url=server.url)
+        try:
+            with pytest.raises(Exception):  # noqa: B017 - the upgrade error
+                async for _ in client.tts.stream_websocket(gen):
+                    pass
+        finally:
+            await client.close()
+            server.close()
+        assert cleaned == []
+        await gen.aclose()  # the caller's to close
+        assert cleaned == [True]
 
     async def test_async_cleanup_already_started_is_not_cut_short(self):
         """After a bad item the sender closes text_stream; that cleanup completes."""
