@@ -1091,9 +1091,10 @@ class TestAsyncCancellationOfTextStream:
                 await asyncio.wait_for(consume(client), 3)
             server.stop()
 
-    async def test_cancelled_just_before_the_end_is_seen(self):
-        """The sender is cancelled by text_stream and the stream then ends
-        before the sender's done-callback has run."""
+    async def test_cancelled_after_the_finish_is_not_a_cancellation(self):
+        """text_stream is cancelled after the server's finish has been read:
+        the stream had already ended normally (the server decides), and no
+        bare CancelledError reaches the caller's task."""
         awaited = asyncio.get_running_loop().create_future()
 
         async def text_stream():
@@ -1108,8 +1109,8 @@ class TestAsyncCancellationOfTextStream:
                 assert await stream.__anext__() == b"audio"
                 await asyncio.sleep(0.2)  # the finish is read and queued
                 awaited.cancel()
-                await asyncio.sleep(0)  # the sender ends; its callback is pending
-                with pytest.raises(WebSocketError, match="cancelled"):
+                await asyncio.sleep(0)
+                with pytest.raises(StopAsyncIteration):
                     await stream.__anext__()
             finally:
                 await stream.aclose()
@@ -1542,8 +1543,9 @@ class TestRefinedOutcomeRules:
             server.stop()
         assert result.get("error") is error
 
-    async def test_async_text_stream_failure_wins_over_a_queued_server_error(self):
-        """Rule 1, over what the receiver had already queued."""
+    async def test_async_text_stream_failure_wins_over_queued_audio(self):
+        """Rule 1: a failure before the outcome is decided wins over audio
+        still queued, and over the server's error that comes after it."""
         error = ValueError("source failed")
         sent = threading.Event()
         failed = asyncio.Event()
@@ -1553,7 +1555,7 @@ class TestRefinedOutcomeRules:
                 yield "first"
                 loop = asyncio.get_running_loop()
                 assert await loop.run_in_executor(None, sent.wait, 5)
-                await asyncio.sleep(0.1)  # the error event is queued by now
+                await asyncio.sleep(0.1)  # the second chunk is queued by now
                 raise error
             finally:
                 failed.set()
@@ -1561,14 +1563,17 @@ class TestRefinedOutcomeRules:
         def script(conn):
             while conn.recv().get("event") != "text":
                 pass
-            conn.send({"event": "audio", "audio": b"audio"})
+            conn.send({"event": "audio", "audio": b"one"})
+            conn.send({"event": "audio", "audio": b"two"})
             conn.send({"event": "error", "error": "server failed"})
             sent.set()
             conn.wait_gone()
 
         async def consume(client):
             stream = client.tts.stream_websocket(text_stream())
-            assert await stream.__anext__() == b"audio"
+            # Holding the first chunk keeps the second queued and the
+            # server's error unread.
+            assert await stream.__anext__() == b"one"
             await failed.wait()
             await asyncio.sleep(0.05)
             return [c async for c in stream]
@@ -1643,3 +1648,49 @@ class TestIterWebsocketAudioWithOnlySendFailed:
         with pytest.raises(WebSocketError) as raised:
             list(iter_websocket_audio(SilentSession(), send_failed=lambda: error))
         assert raised.value.__cause__ is error
+
+
+class TestConnectionLivesInItsOwnTask:
+    """The async stream's connection is opened and closed by one task of its
+    own, so leaving the stream from another task, or having it finalized by
+    the event loop, does not trip httpx-ws's task group."""
+
+    async def test_wait_for_around_anext_then_aclose(self):
+        async def text_stream():
+            yield "first"
+            await asyncio.sleep(60)
+
+        async with aserving(audio_then_wait_script) as (server, client):
+            stream = client.tts.stream_websocket(text_stream())
+            # wait_for runs __anext__ in a task of its own on Python < 3.12.
+            assert await asyncio.wait_for(stream.__anext__(), 3) == b"audio"
+            await asyncio.wait_for(stream.aclose(), 3)
+            server.stop()
+
+    async def test_error_in_the_loop_body_leaves_the_caller_running(self):
+        import gc
+
+        loop = asyncio.get_running_loop()
+        loop_errors = []
+        previous = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+
+        async def text_stream():
+            yield "first"
+            await asyncio.sleep(60)
+
+        async def caller(client):
+            with contextlib.suppress(OSError):
+                async for _chunk in client.tts.stream_websocket(text_stream()):
+                    raise OSError("disk full")  # no aclose: left to the loop
+            gc.collect()  # the generator is finalized by the event loop
+            await asyncio.sleep(0.3)
+            return "still running"
+
+        try:
+            async with aserving(audio_then_wait_script) as (server, client):
+                assert await asyncio.wait_for(caller(client), 5) == "still running"
+                server.stop()
+        finally:
+            loop.set_exception_handler(previous)
+        assert loop_errors == []

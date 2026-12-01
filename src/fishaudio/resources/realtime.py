@@ -11,7 +11,9 @@ from httpx_ws import HTTPXWSException, WebSocketDisconnect
 from fishaudio.exceptions import WebSocketError
 
 # Which outcome a stream reports:
-# 1. A failure of text_stream (the caller's input) wins, at once.
+# 1. A failure of text_stream (the caller's input) that comes before the
+#    outcome is decided wins, at once: over audio still queued for the
+#    caller, and over anything the server says after it.
 # 2. Otherwise the server's word decides: a finish is success; an error event
 #    or a close is WebSocketError.
 # 3. A failed send of ours decides only when the server stays silent: after
