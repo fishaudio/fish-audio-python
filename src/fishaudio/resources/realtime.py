@@ -18,9 +18,11 @@ from fishaudio.exceptions import WebSocketError
 #    or a close is WebSocketError.
 # 3. A failed send of ours decides only when the server stays silent: after
 #    it, receiving may wait at most _DRAIN_SECONDS in all (time the caller
-#    spends on a chunk does not count), so messages that already arrived are
-#    still read. A send usually fails because the server is ending the
-#    connection, and what the server said is the better answer.
+#    spends on a chunk does not count), so messages httpx-ws has already
+#    received are still read. (On a broken write httpx-ws closes the
+#    connection and reads nothing more.) A send usually fails because the
+#    server is ending the connection, and what the server said is the better
+#    answer.
 # 4. A connection problem is WebSocketError, with the transport's error (a
 #    failed send preferred) as its __cause__.
 # 5. An error while cleaning up is never the outcome.
@@ -175,6 +177,11 @@ def iter_websocket_audio(
                 raise error
             raise _ended(ended, _check(send_failed))
 
+        # text_stream may have failed while this receive waited: that came
+        # first, so it decides over the message (rule 1).
+        error = _check(failure)
+        if error is not None:
+            raise error
         assert message is not None  # None was handled above
         data = ormsgpack.unpackb(message)
         if _should_stop(data):

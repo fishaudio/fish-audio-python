@@ -1694,3 +1694,485 @@ class TestConnectionLivesInItsOwnTask:
         finally:
             loop.set_exception_handler(previous)
         assert loop_errors == []
+
+
+# Faults at the lowest layer: the network stream under httpx-ws. Everything
+# above it (httpx-ws, wsproto, the SDK) is the real code.
+
+
+def _break_writes(monkeypatch):
+    """Once the returned event is set, every write to the network stream
+    fails as a broken connection does (httpcore.WriteError)."""
+    import httpcore
+    from httpcore._backends.anyio import AnyIOStream
+    from httpcore._backends.sync import SyncStream
+
+    broken = threading.Event()
+    real_sync_write = SyncStream.write
+    real_async_write = AnyIOStream.write
+
+    def sync_write(self, buffer, timeout=None):
+        if broken.is_set():
+            raise httpcore.WriteError("Broken pipe")
+        return real_sync_write(self, buffer, timeout)
+
+    async def async_write(self, buffer, timeout=None):
+        if broken.is_set():
+            raise httpcore.WriteError("Broken pipe")
+        return await real_async_write(self, buffer, timeout)
+
+    monkeypatch.setattr(SyncStream, "write", sync_write)
+    monkeypatch.setattr(AnyIOStream, "write", async_write)
+    return broken
+
+
+def _sync_text_breaking_writes(broken, before=None):
+    """Yields "hello" with writes broken, so its send fails. ``before`` runs
+    first (in the sender thread), before writes break."""
+    yield "first"
+    if before is not None:
+        before()
+    broken.set()
+    yield "hello"
+
+
+async def _async_text_breaking_writes(broken, before=None):
+    yield "first"
+    if before is not None:
+        await before()
+    broken.set()
+    yield "hello"
+
+
+def _causes(error):
+    chain = []
+    while error is not None:
+        chain.append(error)
+        error = error.__cause__ or error.__context__
+    return chain
+
+
+def _has_write_error(error):
+    import httpcore
+
+    return any(isinstance(e, httpcore.WriteError) for e in _causes(error))
+
+
+def answer_first_text_script(then):
+    """Answers the first text with audio, then runs ``then(conn)``."""
+
+    def script(conn):
+        with contextlib.suppress(Exception):  # the client may leave first
+            while conn.recv().get("event") != "text":
+                pass
+            conn.send({"event": "audio", "audio": b"audio"})
+            then(conn)
+
+    return script
+
+
+class TestRealWriteFailure:
+    """Rules 3 and 4, with a real broken write under the real httpx-ws."""
+
+    def test_sync_silent_server(self, monkeypatch):
+        broken = _break_writes(monkeypatch)
+        script = answer_first_text_script(lambda conn: conn.wait_gone())
+        with serving(script) as (server, client):
+            started = time.monotonic()
+            thread, result = _consume_in_thread(
+                client, _sync_text_breaking_writes(broken)
+            )
+            thread.join(5)
+            assert not thread.is_alive(), "a broken write left the stream waiting"
+            server.stop()
+        assert time.monotonic() - started < 2
+        assert isinstance(result.get("error"), WebSocketError)
+        assert _has_write_error(result["error"])
+
+    async def test_async_silent_server(self, monkeypatch):
+        broken = _break_writes(monkeypatch)
+        script = answer_first_text_script(lambda conn: conn.wait_gone())
+
+        async def consume(client):
+            return [
+                c
+                async for c in client.tts.stream_websocket(
+                    _async_text_breaking_writes(broken)
+                )
+            ]
+
+        async with aserving(script) as (server, client):
+            with pytest.raises(WebSocketError) as raised:
+                await asyncio.wait_for(consume(client), 5)
+            server.stop()
+        assert _has_write_error(raised.value)
+
+    def test_sync_finish_in_the_same_wait_wins(self, monkeypatch):
+        """The server's finish has been received when the write fails: the
+        server's word decides (rule 2 over rule 3)."""
+        broken = _break_writes(monkeypatch)
+        sent = threading.Event()
+
+        def then(conn):
+            conn.send({"event": "finish", "reason": "stop"})
+            sent.set()
+
+        def before():
+            assert sent.wait(5)
+            time.sleep(0.1)  # httpx-ws has received the finish by now
+
+        with serving(answer_first_text_script(then)) as (server, client):
+            thread, result = _consume_in_thread(
+                client, _sync_text_breaking_writes(broken, before)
+            )
+            thread.join(5)
+            assert not thread.is_alive()
+            server.stop()
+        assert result.get("audio") == b"audio", result.get("error")
+
+    async def test_async_finish_in_the_same_wait_wins(self, monkeypatch):
+        broken = _break_writes(monkeypatch)
+        sent = threading.Event()
+
+        def then(conn):
+            conn.send({"event": "finish", "reason": "stop"})
+            sent.set()
+
+        async def before():
+            loop = asyncio.get_running_loop()
+            assert await loop.run_in_executor(None, sent.wait, 5)
+            await asyncio.sleep(0.1)  # httpx-ws has received the finish by now
+
+        async def consume(client):
+            return [
+                c
+                async for c in client.tts.stream_websocket(
+                    _async_text_breaking_writes(broken, before)
+                )
+            ]
+
+        async with aserving(answer_first_text_script(then)) as (server, client):
+            assert await asyncio.wait_for(consume(client), 5) == [b"audio"]
+            server.stop()
+
+    def test_sync_drain_has_one_budget(self, monkeypatch):
+        """A broken write, while unknown events keep arriving every 20 ms."""
+        broken = _break_writes(monkeypatch)
+
+        def then(conn):
+            for _ in range(150):
+                conn.send({"event": "log"})
+                time.sleep(0.02)
+
+        with serving(answer_first_text_script(then)) as (server, client):
+            started = time.monotonic()
+            thread, result = _consume_in_thread(
+                client, _sync_text_breaking_writes(broken)
+            )
+            thread.join(5)
+            elapsed = time.monotonic() - started
+            assert not thread.is_alive()
+            server.stop()
+        assert isinstance(result.get("error"), WebSocketError)
+        assert elapsed < 1.5, f"the broken write waited {elapsed:.2f} s"
+
+    async def test_async_drain_has_one_budget(self, monkeypatch):
+        broken = _break_writes(monkeypatch)
+
+        def then(conn):
+            for _ in range(150):
+                conn.send({"event": "log"})
+                time.sleep(0.02)
+
+        async def consume(client):
+            return [
+                c
+                async for c in client.tts.stream_websocket(
+                    _async_text_breaking_writes(broken)
+                )
+            ]
+
+        async with aserving(answer_first_text_script(then)) as (server, client):
+            started = time.monotonic()
+            with pytest.raises(WebSocketError):
+                await asyncio.wait_for(consume(client), 5)
+            elapsed = time.monotonic() - started
+            server.stop()
+        assert elapsed < 1.5, f"the broken write waited {elapsed:.2f} s"
+
+
+class TestPairsOfFaultsInOneWait:
+    """Two faults arrive while the receive is waiting; the written rules say
+    which one decides."""
+
+    def test_sync_text_stream_fails_then_server_error_event(self, monkeypatch):
+        """Rule 1: the failure came first, so it wins over the server's error."""
+        monkeypatch.setattr(tts_module, "_POLL_SECONDS", 30)
+        error = ValueError("source failed")
+        failed = threading.Event()
+
+        def text_stream():
+            yield "first"
+            time.sleep(0.2)  # the receive is waiting by now
+            failed.set()
+            raise error
+
+        def script(conn):
+            while conn.recv().get("event") != "text":
+                pass
+            assert failed.wait(5)
+            time.sleep(0.1)
+            conn.send({"event": "error", "error": "server failed"})
+            conn.wait_gone()
+
+        with serving(script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(5)
+            assert not thread.is_alive()
+            server.stop()
+        assert result.get("error") is error
+
+    def test_sync_text_stream_fails_then_server_finish(self, monkeypatch):
+        """Rule 1: a failed text_stream is not taken for success."""
+        monkeypatch.setattr(tts_module, "_POLL_SECONDS", 30)
+        error = ValueError("source failed")
+        failed = threading.Event()
+
+        def text_stream():
+            yield "first"
+            time.sleep(0.2)
+            failed.set()
+            raise error
+
+        def script(conn):
+            while conn.recv().get("event") != "text":
+                pass
+            assert failed.wait(5)
+            time.sleep(0.1)
+            conn.send({"event": "finish", "reason": "stop"})
+            conn.wait_gone()
+
+        with serving(script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(5)
+            assert not thread.is_alive()
+            server.stop()
+        assert result.get("error") is error
+
+    async def test_async_text_stream_fails_then_server_error_event(self):
+        error = ValueError("source failed")
+        failed = threading.Event()
+
+        async def text_stream():
+            yield "first"
+            await asyncio.sleep(0.2)
+            failed.set()
+            raise error
+
+        def script(conn):
+            while conn.recv().get("event") != "text":
+                pass
+            assert failed.wait(5)
+            time.sleep(0.1)
+            conn.send({"event": "error", "error": "server failed"})
+            conn.wait_gone()
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(script) as (server, client):
+            with pytest.raises(ValueError) as raised:
+                await asyncio.wait_for(consume(client), 5)
+            server.stop()
+        assert raised.value is error
+
+    def test_sync_sender_stops_at_a_broken_write(self, monkeypatch):
+        """The sender stops at a failed send: text_stream is not read again."""
+        broken = _break_writes(monkeypatch)
+        error = ValueError("source failed")
+
+        def text_stream():
+            yield "first"
+            broken.set()
+            yield "hello"  # this send fails
+            raise error  # never reached: the sender stops at the failed send
+
+        script = answer_first_text_script(lambda conn: conn.wait_gone())
+        with serving(script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(5)
+            assert not thread.is_alive()
+            server.stop()
+        # The sender stops at the failed send, so text_stream never fails:
+        # the broken write is the outcome.
+        assert isinstance(result.get("error"), WebSocketError)
+        assert _has_write_error(result["error"])
+
+    async def test_async_write_breaks_and_server_closes_in_one_wait(self, monkeypatch):
+        """Rule 2: the server's close decides; the broken write is its cause."""
+        broken = _break_writes(monkeypatch)
+        closed = threading.Event()
+
+        def then(conn):
+            conn.close(1011)
+            closed.set()
+
+        async def before():
+            loop = asyncio.get_running_loop()
+            assert await loop.run_in_executor(None, closed.wait, 5)
+            await asyncio.sleep(0.1)  # httpx-ws has received the close
+
+        async def consume(client):
+            return [
+                c
+                async for c in client.tts.stream_websocket(
+                    _async_text_breaking_writes(broken, before)
+                )
+            ]
+
+        async with aserving(answer_first_text_script(then)) as (server, client):
+            with pytest.raises(WebSocketError):
+                await asyncio.wait_for(consume(client), 5)
+            server.stop()
+
+
+class TestCleanupNeverDecidesThroughTheStream:
+    async def test_async_cleanup_error_after_a_finish(self):
+        """Rule 5 through the public API: text_stream's cleanup raises after
+        the server has finished; the stream still succeeds."""
+
+        async def text_stream():
+            try:
+                yield "first"
+                await asyncio.sleep(60)
+            finally:
+                raise _CleanupAbort
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(audio_then_finish_after_text_script) as (server, client):
+            assert await asyncio.wait_for(consume(client), 5) == [b"audio"]
+            server.stop()
+
+    def test_sync_cleanup_error_after_a_finish(self):
+        """The SDK's close() of a generator suspended at a yield after the
+        finish runs its cleanup, which raises: logged, not the outcome."""
+        finished = threading.Event()
+        cleaned = threading.Event()
+
+        def text_stream():
+            try:
+                yield "first"
+                assert finished.wait(5)
+                time.sleep(0.2)  # the caller has read the finish by now
+                yield "second"  # not sent: the stream is over; closed here
+            finally:
+                cleaned.set()
+                raise _CleanupAbort
+
+        def script(conn):
+            while conn.recv().get("event") != "text":
+                pass
+            conn.send({"event": "audio", "audio": b"audio"})
+            conn.send({"event": "finish", "reason": "stop"})
+            finished.set()
+
+        with serving(script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(5)
+            assert not thread.is_alive()
+            assert cleaned.wait(5)
+            server.stop()
+        assert result.get("audio") == b"audio", result.get("error")
+
+
+def _all_answers_then_signal(sent):
+    """Sends three audio chunks and a finish as soon as the start arrives,
+    then sets ``sent``."""
+
+    def script(conn):
+        with contextlib.suppress(Exception):
+            conn.recv()  # start
+            for _ in range(3):
+                conn.send({"event": "audio", "audio": b"audio"})
+            conn.send({"event": "finish", "reason": "stop"})
+            sent.set()
+            conn.wait_gone()
+
+    return script
+
+
+class TestSlowCallerAfterAFailedSend:
+    """Rule 3: time the caller spends on a chunk is not taken from the
+    waiting budget, so a finish already received still decides."""
+
+    def test_sync(self, monkeypatch):
+        _fail_text_sends(monkeypatch, WebSocketSession)
+        sent = threading.Event()
+
+        def text_stream():
+            assert sent.wait(5)
+            time.sleep(0.1)  # let httpx-ws take the messages in
+            yield "hello"  # this send fails
+
+        with serving(_all_answers_then_signal(sent)) as (server, client):
+            chunks = []
+            for chunk in client.tts.stream_websocket(text_stream()):
+                chunks.append(chunk)
+                time.sleep(0.1)  # longer than the whole budget
+            server.stop()
+        assert chunks == [b"audio"] * 3
+
+    async def test_async(self, monkeypatch):
+        _fail_text_sends(monkeypatch, AsyncWebSocketSession, is_async=True)
+        sent = threading.Event()
+
+        async def text_stream():
+            loop = asyncio.get_running_loop()
+            assert await loop.run_in_executor(None, sent.wait, 5)
+            await asyncio.sleep(0.1)
+            yield "hello"
+
+        async def consume(client):
+            chunks = []
+            async for chunk in client.tts.stream_websocket(text_stream()):
+                chunks.append(chunk)
+                await asyncio.sleep(0.1)
+            return chunks
+
+        async with aserving(_all_answers_then_signal(sent)) as (server, client):
+            assert await asyncio.wait_for(consume(client), 5) == [b"audio"] * 3
+            server.stop()
+
+
+class TestAsyncTextStreamFailsThenServerFinish:
+    async def test_failure_is_not_taken_for_success(self):
+        """Rule 1, async: the failure came first, so a later finish does not
+        turn it into success."""
+        error = ValueError("source failed")
+        failed = threading.Event()
+
+        async def text_stream():
+            yield "first"
+            await asyncio.sleep(0.2)
+            failed.set()
+            raise error
+
+        def script(conn):
+            with contextlib.suppress(Exception):
+                while conn.recv().get("event") != "text":
+                    pass
+                assert failed.wait(5)
+                time.sleep(0.1)
+                conn.send({"event": "finish", "reason": "stop"})
+                conn.wait_gone()
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(script) as (server, client):
+            with pytest.raises(ValueError) as raised:
+                await asyncio.wait_for(consume(client), 5)
+            server.stop()
+        assert raised.value is error
