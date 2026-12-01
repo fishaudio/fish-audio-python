@@ -177,12 +177,15 @@ with client.tts.stream_with_timestamps(text="Long content...", format="opus") as
 
 Text without words (only punctuation, or a sound tag such as `[sigh]`) still produces audio, but the API has no timings for it: `segments` is then empty and `result.duration` is `None`.
 
+`s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s2.1-pro` and `transcribe-1-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
+
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/text-to-speech)
 
 ### Speech-to-Text
 
 ```python
-# transcribe-1-pro is the recommended model; without model, the request runs on transcribe-1.
+# transcribe-1-pro is the recommended model; without model, the request runs on transcribe-1,
+# which is deprecated and will be retired on December 31, 2026.
 with open("meeting.wav", "rb") as f:
     result = client.asr.transcribe(audio=f.read(), model="transcribe-1-pro")
 
@@ -333,6 +336,20 @@ except ValidationError as e:
 except FishAudioError as e:
     print(f"API error: {e}")
 ```
+
+### Trace IDs
+
+Responses to speech and transcription requests carry an `x-fish-trace-id` header. Include it when you contact support about a request, also one that succeeded but sounds wrong. The stream that `tts.stream()` returns has the response headers:
+
+```python
+stream = client.tts.stream(text="Hello!")
+try:
+    audio = stream.collect()
+finally:
+    trace_id = stream.headers.get("x-fish-trace-id")  # None if not sent
+```
+
+The same `headers` attribute is on the streams of `tts.stream_with_timestamps()` and `asr.stream_websocket()` (empty until the connection opens on the first iteration), and on the results of `tts.convert_with_timestamps()` and `asr.transcribe()` (the latter also has `request_id`). `tts.convert()` returns only the audio; use `tts.stream()` as above when you need the headers. `tts.stream_websocket()` does not expose them yet.
 
 ## Resources
 
