@@ -397,6 +397,14 @@ def _record_sends(monkeypatch, session_class, is_async=False):
     return attempted
 
 
+def early_finish_script(conn):
+    """Finishes after the first text, without waiting for the client's stop."""
+    while conn.recv().get("event") != "text":
+        pass
+    conn.send({"event": "audio", "audio": b"audio"})
+    conn.send({"event": "finish", "reason": "stop"})
+
+
 class TestTextStreamOutlivesTheStream:
     def test_text_stream_ending_after_an_error_sends_no_stop(self, monkeypatch):
         """text_stream ends only after the stream raised: no stop on a closed socket."""
@@ -419,3 +427,58 @@ class TestTextStreamOutlivesTheStream:
             time.sleep(0.2)  # let the sender return after text_stream ended
             server.stop()
         assert [m["event"] for m in attempted] == ["start", "text"]
+
+    def test_finish_while_text_stream_waits_ends_the_stream(self, monkeypatch):
+        attempted = _record_sends(monkeypatch, WebSocketSession)
+        gate = threading.Event()
+        late_read = threading.Event()
+
+        def text_stream():
+            yield "first"
+            gate.wait(5)
+            late_read.set()
+            yield "late"
+
+        result = {}
+
+        def consume(client):
+            result["audio"] = b"".join(client.tts.stream_websocket(text_stream()))
+
+        with serving(early_finish_script) as (server, client):
+            consumer = threading.Thread(target=consume, args=(client,), daemon=True)
+            consumer.start()
+            consumer.join(2)
+            ended_before_text_stream = not consumer.is_alive()
+            gate.set()
+            consumer.join(5)
+            assert late_read.wait(5)
+            time.sleep(0.2)  # the sender's chance to send "late"
+            server.stop()
+        assert ended_before_text_stream
+        assert result["audio"] == b"audio"
+        assert [m.get("text") for m in attempted if m["event"] == "text"] == ["first"]
+
+    async def test_async_finish_while_text_stream_waits_ends_the_stream(
+        self, monkeypatch
+    ):
+        attempted = _record_sends(monkeypatch, AsyncWebSocketSession, is_async=True)
+        never = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def text_stream():
+            try:
+                yield "first"
+                await never.wait()
+                yield "late"
+            finally:
+                closed.set()
+
+        async def consume(client):
+            return [chunk async for chunk in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(early_finish_script) as (server, client):
+            chunks = await asyncio.wait_for(consume(client), 2)
+            await asyncio.wait_for(closed.wait(), 2)
+            server.stop()
+        assert b"".join(chunks) == b"audio"
+        assert [m.get("text") for m in attempted if m["event"] == "text"] == ["first"]

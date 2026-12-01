@@ -657,13 +657,19 @@ class TTSClient:
                     # Process incoming audio messages
                     yield from iter_websocket_audio(ws)
 
-                    sender_future.result()
+                    # The server can finish while text_stream is still waiting
+                    # for input. Do not wait for it then; a sender that has
+                    # already ended reports its error here.
+                    stopped.set()
+                    if sender_future.done():
+                        sender_future.result()
                 finally:
                     # Runs when the stream ends: it finished, it raised (an error
                     # event, a disconnect), or the caller closed it. A plain
                     # `break` does not close it. The sender then stops before its
                     # next read or send. A thread cannot be interrupted while
-                    # text_stream itself blocks.
+                    # text_stream itself blocks: it returns once text_stream
+                    # yields or ends, without sending anything more.
                     stopped.set()
                     sender_future.cancel()
                     # Stop httpx-ws's reader thread before the socket is closed so it
@@ -1162,7 +1168,11 @@ class AsyncTTSClient:
                 async for audio_chunk in aiter_websocket_audio(ws):
                     yield audio_chunk
 
-                await sender_task
+                # The server can finish while text_stream is still waiting for
+                # input. Do not wait for it then (it is cancelled below); a
+                # sender that has already ended reports its error here.
+                if sender_task.done():
+                    await sender_task
             finally:
                 # Runs when the stream ends: it finished, it raised (an error
                 # event, a disconnect), or the caller closed it with aclose().

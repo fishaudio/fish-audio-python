@@ -1,5 +1,6 @@
 """Tests for TTS realtime streaming."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import ormsgpack
@@ -551,6 +552,9 @@ class TestAsyncTTSRealtimeClient:
         mock_aconnect_ws.return_value = mock_ws
 
         async def mock_audio_receiver(ws):
+            # A server answers only once it has the start event.
+            while not mock_ws.send_bytes.called:
+                await asyncio.sleep(0)
             yield b"audio"
 
         with patch(
@@ -588,6 +592,9 @@ class TestAsyncTTSRealtimeClient:
         mock_aconnect_ws.return_value = mock_ws
 
         async def mock_audio_receiver(ws):
+            # A server answers only once it has the start event.
+            while not mock_ws.send_bytes.called:
+                await asyncio.sleep(0)
             yield b"audio"
 
         with patch(
@@ -624,6 +631,9 @@ class TestAsyncTTSRealtimeClient:
         mock_aconnect_ws.return_value = mock_ws
 
         async def mock_audio_receiver(ws):
+            # A server answers only once it has the start event.
+            while not mock_ws.send_bytes.called:
+                await asyncio.sleep(0)
             yield b"audio"
 
         with patch(
@@ -665,6 +675,9 @@ class TestAsyncTTSRealtimeClient:
         mock_aconnect_ws.return_value = mock_ws
 
         async def mock_audio_receiver(ws):
+            # A server answers only once it has the start event.
+            while not mock_ws.send_bytes.called:
+                await asyncio.sleep(0)
             yield b"audio"
 
         with patch(
