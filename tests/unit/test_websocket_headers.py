@@ -1,7 +1,9 @@
 """WebSocketOptions.additional_headers, checked on the handshake each path sends."""
 
+import httpx
 import pytest
 
+from fishaudio import AsyncFishAudio, FishAudio
 from fishaudio.core import WebSocketOptions
 from fishaudio.core.client_wrapper import USER_AGENT
 
@@ -33,19 +35,41 @@ def test_additional_headers_are_sent_on_the_handshake(path):
 
 
 @pytest.mark.parametrize("path", WS_PATHS)
-def test_sdk_headers_win_over_additional_headers_in_any_casing(path):
-    default = handshake(path)
-
+def test_an_authorization_in_additional_headers_replaces_the_key_in_any_casing(
+    path,
+):
     sent = handshake(
-        path,
-        WebSocketOptions(
-            additional_headers={"AUTHORIZATION": "Bearer other", "Model": "other"}
-        ),
+        path, WebSocketOptions(additional_headers={"AUTHORIZATION": "Bearer other"})
     )
 
-    for name in ("authorization", "model"):
-        assert values(sent, name) == values(default, name)
-    assert values(sent, "authorization") == ["Bearer test-key"]
+    assert values(sent, "authorization") == ["Bearer other"]
+
+
+@pytest.mark.parametrize("path", WS_PATHS)
+def test_model_is_the_methods_argument_whatever_the_additional_headers_say(path):
+    default = handshake(path)
+
+    sent = handshake(path, WebSocketOptions(additional_headers={"Model": "other"}))
+
+    assert values(sent, "model") == values(default, "model")
+
+
+@pytest.mark.parametrize("path", WS_PATHS)
+def test_an_authorization_on_a_supplied_httpx_client_does_not_replace_the_key(
+    path,
+):
+    def make_client(url, is_async):
+        headers = {"Authorization": "Bearer client"}
+        if is_async:
+            http = httpx.AsyncClient(base_url=url, headers=headers)
+            return AsyncFishAudio(api_key="test-key", httpx_client=http)
+        http = httpx.Client(base_url=url, headers=headers)
+        return FishAudio(api_key="test-key", httpx_client=http)
+
+    with ws_server(path, make_client) as (server, client):
+        consume(open_stream(client, path))
+
+    assert values(server.stop().header_list, "authorization") == ["Bearer test-key"]
 
 
 @pytest.mark.parametrize("path", WS_PATHS)

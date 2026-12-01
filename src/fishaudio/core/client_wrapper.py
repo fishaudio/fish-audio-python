@@ -244,21 +244,22 @@ def _handshake_headers(
     model: str,
     ws_options: Optional[WebSocketOptions],
 ) -> httpx.Headers:
-    """Build the headers of a WebSocket handshake.
+    """Build the headers of a WebSocket handshake, as for an HTTP call.
 
-    ``ws_options.additional_headers`` come first; the SDK's own headers replace
-    any spelling of the same name. The exception is ``User-Agent``, which is
-    appended to the SDK's own, as on HTTP calls.
+    ``ws_options.additional_headers`` go through ``get_headers()``: an
+    ``Authorization`` there replaces the API key and a ``User-Agent`` is
+    appended to the SDK's own, in any casing. ``model`` is the method's
+    argument, whatever the additional headers say.
     """
-    additional = dict((ws_options.additional_headers if ws_options else None) or {})
-    own = {"model": model}
-    for name in list(additional):
-        if name.lower() == "user-agent":
-            # The last spelling wins, as in get_headers().
-            own["User-Agent"] = additional.pop(name)
-    headers = httpx.Headers(additional)
-    headers.update(client_wrapper.get_headers(own))
-    return headers
+    additional = {
+        name: value
+        for name, value in (
+            (ws_options.additional_headers if ws_options else None) or {}
+        ).items()
+        if name.lower() != "model"
+    }
+    additional["model"] = model
+    return httpx.Headers(client_wrapper.get_headers(additional))
 
 
 class ClientWrapper(BaseClientWrapper):

@@ -24,10 +24,11 @@ class WebSocketOptions:
             are consumed. If the queue is full, the client will stop receiving messages
             from the server until the queue has room available. Default: 512.
         additional_headers: Extra headers to send on the WebSocket handshake, for
-            example ``{"traceparent": ...}``. The headers the SDK sets itself
-            (``Authorization``, ``model``) are kept, whatever the casing of a
-            name given here; a ``User-Agent`` given here is appended to the
-            SDK's own. The dict is not modified.
+            example ``{"traceparent": ...}``. They are merged as
+            ``RequestOptions.additional_headers`` are on an HTTP call: an
+            ``Authorization`` here replaces the API key and a ``User-Agent`` is
+            appended to the SDK's own, in any casing. ``model`` is always the
+            method's argument. The dict is not modified.
 
     Note:
         Descriptions of the httpx_ws options adapted from httpx_ws documentation.
