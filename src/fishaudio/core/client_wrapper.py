@@ -53,14 +53,14 @@ def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
     """
     try:
         text = response.text
-    except Exception:
+    except Exception:  # noqa: BLE001 - an unreadable body becomes an empty text
         try:
             text = response.content.decode("utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: BLE001 - an unreadable body becomes an empty text
             text = ""
     try:
         data = response.json()
-    except Exception:
+    except Exception:  # noqa: BLE001 - a body that is not JSON becomes None
         data = None
     return data, text
 

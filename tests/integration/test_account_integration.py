@@ -2,8 +2,10 @@
 
 from decimal import Decimal
 
+import pydantic
 import pytest
 
+from fishaudio.exceptions import APIError
 from fishaudio.types import Credits, Package
 
 
@@ -23,14 +25,14 @@ class TestAccountIntegration:
         """Test getting package information."""
         try:
             package = client.account.get_package()
-
-            assert isinstance(package, Package)
-            assert package.total >= 0
-            assert package.balance >= 0
-            assert package.user_id
-        except Exception:
+        except (APIError, pydantic.ValidationError):
             # User might not have a package
             pytest.skip("No package available for this account")
+
+        assert isinstance(package, Package)
+        assert package.total >= 0
+        assert package.balance >= 0
+        assert package.user_id
 
 
 class TestAsyncAccountIntegration:
@@ -50,9 +52,9 @@ class TestAsyncAccountIntegration:
         """Test getting package async."""
         try:
             package = await async_client.account.get_package()
-
-            assert isinstance(package, Package)
-            assert package.total >= 0
-            assert package.balance >= 0
-        except Exception:
+        except (APIError, pydantic.ValidationError):
             pytest.skip("No package available for this account")
+
+        assert isinstance(package, Package)
+        assert package.total >= 0
+        assert package.balance >= 0

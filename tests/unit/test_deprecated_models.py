@@ -534,7 +534,7 @@ def test_caller_without_a_str_module_name_does_not_raise(module_name, shown):
     a frame whose __name__ is None, as for any warnings.warn call."""
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        exec(
+        exec(  # noqa: S102 - the case needs a caller whose __name__ is not a str
             "warn_if_deprecated_model('s1')",
             {
                 "__name__": module_name,
