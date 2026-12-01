@@ -45,6 +45,10 @@ class ClientGone(Exception):
     """The client closed the connection."""
 
 
+# Sent with every accepted handshake, as the API does.
+ACCEPT_HEADERS = [(b"x-fish-trace-id", b"trace-123")]
+
+
 class Connection:
     """One client connection, as seen by a server script."""
 
@@ -83,7 +87,7 @@ class Connection:
                         )
                     )
                     raise ClientGone
-                self._write(AcceptConnection())
+                self._write(AcceptConnection(extra_headers=ACCEPT_HEADERS))
             elif isinstance(event, BytesMessage):
                 self._partial += bytes(event.data)
                 if event.message_finished:
