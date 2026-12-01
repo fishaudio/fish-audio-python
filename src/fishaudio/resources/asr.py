@@ -13,6 +13,7 @@ from fishaudio.core import (
     RequestOptions,
     WebSocketOptions,
 )
+from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.types import (
     ASRContext,
     ASRRealtimeConfig,
@@ -255,7 +256,7 @@ class ASRClient:
             ```
         """
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = self._client.get_headers({"model": model})
+        headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client
 
         return ASRRealtimeStream(
@@ -452,7 +453,7 @@ class AsyncASRClient:
             ```
         """
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = self._client.get_headers({"model": model})
+        headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client
 
         return AsyncASRRealtimeStream(
