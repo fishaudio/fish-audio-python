@@ -14,7 +14,7 @@ import time
 import httpx
 import ormsgpack
 import pytest
-from httpx_ws import WebSocketSession
+from httpx_ws import AsyncWebSocketSession, WebSocketSession
 
 from fishaudio import AsyncFishAudio, FishAudio, TTSConfig
 from fishaudio.core import AsyncClientWrapper, ClientWrapper
@@ -259,40 +259,39 @@ class TestWebSocket:
                     pass
             server.stop()
 
-    def test_rejected_start_event_stops_the_sender(self, monkeypatch):
-        """After the error the sender must not read on from text_stream or send more."""
+    def test_error_after_text_stops_the_sender_before_its_next_read(self, monkeypatch):
+        """Once the stream has raised, the sender neither reads text_stream again nor sends."""
+        release = threading.Event()
         attempted = []
         real_send = WebSocketSession.send_bytes
 
-        def recording_send(self, data):
-            attempted.append(ormsgpack.unpackb(data))
-            return real_send(self, data)
+        def held_send(self, data):
+            message = ormsgpack.unpackb(data)
+            attempted.append(message)
+            result = real_send(self, data)
+            if message.get("text") == "Hola":
+                release.wait(5)  # hold the sender here until the stream has ended
+            return result
 
-        monkeypatch.setattr(WebSocketSession, "send_bytes", recording_send)
-        gate = threading.Event()
-        pulled_second = threading.Event()
-        resumed = []
+        monkeypatch.setattr(WebSocketSession, "send_bytes", held_send)
+        reads = []
 
         def text_stream():
+            reads.append("Hola")
             yield "Hola"
-            gate.wait(5)
-            pulled_second.set()
+            reads.append("late")
             yield "late"
-            resumed.append(True)
-            yield "later"
 
         with serving(rejecting_after_text_script) as (server, client):
             with pytest.raises(WebSocketError):
                 list(client.tts.stream_websocket(text_stream(), language="en us"))
-            gate.set()
-            assert pulled_second.wait(5)
-            time.sleep(0.2)
-            conn = server.stop()
-        assert resumed == []
+            release.set()
+            time.sleep(0.3)
+            server.stop()
+        assert reads == ["Hola"]
         assert [m.get("text") for m in attempted if m["event"] == "text"] == ["Hola"]
-        assert all(m.get("text") not in ("late", "later") for m in conn.received)
 
-    async def test_async_rejected_start_event_cancels_the_sender(self):
+    async def test_async_error_after_text_cancels_the_sender(self):
         """After the error the sender task is cancelled, not left pending."""
         never = asyncio.Event()
         cancelled = asyncio.Event()
@@ -313,3 +312,65 @@ class TestWebSocket:
                     pass
             assert cancelled.is_set()
             server.stop()
+
+
+def endless_listener_script(conn):
+    """Answers the first text with audio, then reads until the client leaves."""
+    while conn.recv().get("event") != "text":
+        pass
+    conn.send({"event": "audio", "audio": b"audio"})
+
+
+class TestClosingTheStream:
+    def test_closing_stops_the_sender(self, monkeypatch):
+        sent = []
+        real_send = WebSocketSession.send_bytes
+
+        def recording_send(self, data):
+            sent.append(ormsgpack.unpackb(data))
+            return real_send(self, data)
+
+        monkeypatch.setattr(WebSocketSession, "send_bytes", recording_send)
+
+        def text_stream():
+            for i in range(200):
+                time.sleep(0.01)
+                yield f"chunk {i}"
+
+        with serving(endless_listener_script) as (server, client):
+            with contextlib.closing(
+                client.tts.stream_websocket(text_stream())
+            ) as stream:
+                for _ in stream:
+                    break
+            sent_at_close = len(sent)
+            time.sleep(0.3)
+            server.stop()
+        assert len(sent) == sent_at_close
+
+    async def test_aclose_cancels_the_sender(self, monkeypatch):
+        sent = []
+        real_send = AsyncWebSocketSession.send_bytes
+
+        async def recording_send(self, data):
+            sent.append(ormsgpack.unpackb(data))
+            return await real_send(self, data)
+
+        monkeypatch.setattr(AsyncWebSocketSession, "send_bytes", recording_send)
+
+        async def text_stream():
+            for i in range(200):
+                await asyncio.sleep(0.01)
+                yield f"chunk {i}"
+
+        async with aserving(endless_listener_script) as (server, client):
+            stream = client.tts.stream_websocket(text_stream())
+            try:
+                async for _ in stream:
+                    break
+            finally:
+                await stream.aclose()
+            sent_at_close = len(sent)
+            await asyncio.sleep(0.3)
+            server.stop()
+        assert len(sent) == sent_at_close

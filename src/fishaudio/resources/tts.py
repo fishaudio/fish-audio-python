@@ -491,7 +491,9 @@ class TTSClient:
                 See WebSocketOptions class for available parameters.
 
         Returns:
-            Iterator of audio bytes
+            Iterator of audio bytes. To stop reading early, close it (for
+            example with `contextlib.closing`): a plain `break` leaves the
+            connection open and the text sender running until it is closed.
 
         Example:
             ```python
@@ -597,14 +599,20 @@ class TTSClient:
                     ws.send_bytes(
                         ormsgpack.packb(StartEvent(request=tts_request).model_dump())
                     )
-                    # Normalize strings to TextEvent
-                    for item in text_stream:
+                    # Check before each read as well as after it: once the
+                    # stream is over, text_stream is not read again.
+                    items = iter(text_stream)
+                    while not stopped.is_set():
+                        try:
+                            item = next(items)
+                        except StopIteration:
+                            ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
+                            return
                         if stopped.is_set():
                             return
+                        # Normalize strings to TextEvent
                         event = _normalize_to_event(item)
                         ws.send_bytes(ormsgpack.packb(event.model_dump()))
-                    if not stopped.is_set():
-                        ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
 
                 sender_future = executor.submit(sender)
 
@@ -614,11 +622,11 @@ class TTSClient:
 
                     sender_future.result()
                 finally:
-                    # If the stream ended early (an error event, a disconnect, or
-                    # the caller stopped reading), stop the sender at its next
-                    # text chunk instead of letting it keep reading text_stream
-                    # and writing to a closed socket. A thread cannot be
-                    # interrupted while text_stream itself blocks.
+                    # Runs when the stream ends: it finished, it raised (an error
+                    # event, a disconnect), or the caller closed it. A plain
+                    # `break` does not close it. The sender then stops before its
+                    # next read or send. A thread cannot be interrupted while
+                    # text_stream itself blocks.
                     stopped.set()
                     sender_future.cancel()
                     # Stop httpx-ws's reader thread before the socket is closed so it
@@ -986,7 +994,10 @@ class AsyncTTSClient:
                 See WebSocketOptions class for available parameters.
 
         Returns:
-            Async iterator of audio bytes
+            Async iterator of audio bytes. To stop reading early, close it with
+            `await stream.aclose()` (or `contextlib.aclosing` on Python 3.10+):
+            a plain `break` leaves the connection open and the text sender
+            running until it is closed.
 
         Example:
             ```python
@@ -1103,11 +1114,12 @@ class AsyncTTSClient:
 
                 await sender_task
             finally:
-                # If the stream ended early (an error event, a disconnect, or the
-                # caller stopped reading), cancel the sender so it does not keep
-                # reading text_stream or write to the closed socket. Bounded, like
-                # the realtime speech-to-text session, so a text_stream whose
-                # cleanup never finishes cannot hold the connection open.
+                # Runs when the stream ends: it finished, it raised (an error
+                # event, a disconnect), or the caller closed it with aclose().
+                # A plain `break` does not close it. The sender is cancelled;
+                # the wait is bounded, like the realtime speech-to-text session,
+                # so a text_stream whose cleanup never finishes cannot hold the
+                # connection open.
                 if not sender_task.done():
                     sender_task.cancel()
                     await asyncio.wait({sender_task}, timeout=_SENDER_CLEANUP_SECONDS)
