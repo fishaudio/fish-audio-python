@@ -338,6 +338,19 @@ except FishAudioError as e:
     print(f"API error: {e}")
 ```
 
+Every `APIError` carries the headers of the error response. When you contact support, include the trace id and the error code. Either can be absent.
+
+```python
+from fishaudio.exceptions import APIError
+
+try:
+    audio = client.tts.convert(text="Hello!")
+except APIError as e:
+    print(e.headers.get("x-fish-trace-id"), e.headers.get("x-fish-error-code"))
+```
+
+A `tts.stream_websocket` handshake that the server refuses raises `httpx_ws.WebSocketUpgradeError`; read the same headers from `e.response.headers`.
+
 ### Trace IDs
 
 Responses to speech and transcription requests carry an `x-fish-trace-id` header. Include it when you contact support about a request, also one that succeeded but sounds wrong. The stream that `tts.stream()` returns has the response headers:
@@ -351,6 +364,7 @@ finally:
 ```
 
 The same `headers` attribute is on the streams of `tts.stream_with_timestamps()` and `asr.stream_websocket()` (empty until the connection opens on the first iteration), and on the results of `tts.convert_with_timestamps()` and `asr.transcribe()` (the latter also has `request_id`). `tts.convert()` returns only the audio; use `tts.stream()` as above when you need the headers. `tts.stream_websocket()` does not expose them yet.
+
 
 ## Resources
 
