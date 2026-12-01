@@ -671,6 +671,8 @@ class TTSClient:
                 # Why text_stream failed, set by the sender; the receive loop
                 # raises it instead of waiting for audio that will not come.
                 failure: list[BaseException] = []
+                # Any other error of the sender (a send, an encoding).
+                sender_error: list[BaseException] = []
 
                 def sender():
                     try:
@@ -709,6 +711,12 @@ class TTSClient:
                                 failure.append(e)
                                 return
                             ws.send_bytes(ormsgpack.packb(event.model_dump()))
+                    except Exception as e:
+                        # A send or encoding error. Recorded before the
+                        # cleanup below, which can take a while: the stream
+                        # must not end as a success meanwhile.
+                        if not stopped.is_set():
+                            sender_error.append(e)
                     finally:
                         # By this thread: a generator cannot be closed from
                         # another thread while it is running.
@@ -730,8 +738,8 @@ class TTSClient:
                     stopped.set()
                     if failure:
                         raise failure[0]
-                    if sender_future.done():
-                        sender_future.result()
+                    if sender_error:
+                        raise sender_error[0]
                 finally:
                     # Runs when the stream ends: it finished, it raised (an error
                     # event, a disconnect, a failed text_stream), or the caller
@@ -1286,6 +1294,8 @@ class AsyncTTSClient:
 
                 # Set once the sender is closing text_stream.
                 sender_closing = asyncio.Event()
+                # Any other error of the sender (a send, an encoding).
+                sender_error: list[BaseException] = []
 
                 def text_stream_failed(error: BaseException) -> None:
                     if not stopped.is_set() and not failure:
@@ -1331,6 +1341,12 @@ class AsyncTTSClient:
                             await ws.send_bytes(
                                 ormsgpack.packb(CloseEvent().model_dump())
                             )
+                    except Exception as e:
+                        # A send or encoding error. Recorded before the
+                        # cleanup below, which can take a while: the stream
+                        # must not end as a success meanwhile.
+                        if not stopped.is_set():
+                            sender_error.append(e)
                     finally:
                         # Inside the bounded wait below when the stream ends
                         # first, so a cleanup that does not finish cannot hold
@@ -1368,10 +1384,10 @@ class AsyncTTSClient:
                         raise failure[0]
                     # The server can finish while text_stream is still waiting
                     # for input. Do not wait for it then (it is cancelled
-                    # below); a sender that has already ended reports its
+                    # below); a sender that has already failed reports its
                     # error here.
-                    if sender_task.done():
-                        await sender_task
+                    if sender_error:
+                        raise sender_error[0]
                 finally:
                     # Runs when the stream ends: it finished, it raised (an
                     # error event, a disconnect, a failed text_stream), or the

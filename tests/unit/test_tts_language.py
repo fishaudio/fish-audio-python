@@ -909,3 +909,47 @@ class TestClosingTextStreamEdgeCases:
                 await asyncio.wait_for(consume(client), 3)
             server.stop()
         assert raised.value is error
+
+
+def finish_soon_after_text_script(conn):
+    """Finishes shortly after the first text, without waiting for the stop."""
+    while conn.recv().get("event") != "text":
+        pass
+    time.sleep(0.05)
+    conn.send({"event": "audio", "audio": b"audio"})
+    conn.send({"event": "finish", "reason": "stop"})
+
+
+class TestSenderErrorDuringSlowCleanup:
+    """A send or encoding error is not lost while text_stream's cleanup runs."""
+
+    def test_sync(self):
+        def text_stream():
+            try:
+                yield "first"
+                yield "\ud800"  # a lone surrogate: cannot be encoded
+            finally:
+                time.sleep(0.2)  # cleanup that takes a while
+
+        with serving(finish_soon_after_text_script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(3)
+            assert not thread.is_alive()
+            server.stop()
+        assert "error" in result, "a failed send ended as a success"
+
+    async def test_async(self):
+        async def text_stream():
+            try:
+                yield "first"
+                yield "\ud800"  # a lone surrogate: cannot be encoded
+            finally:
+                await asyncio.sleep(0.2)  # cleanup that takes a while
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(finish_soon_after_text_script) as (server, client):
+            with pytest.raises(Exception):  # noqa: B017 - the encoder's own error
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
