@@ -3,10 +3,12 @@
 import asyncio
 import base64
 import binascii
+import functools
+import inspect
 import json
 from collections.abc import AsyncIterable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional, Union
+from typing import Any, Callable, Optional, TypeVar, Union, cast
 
 import ormsgpack
 from httpx_ws import AsyncWebSocketSession, WebSocketSession, aconnect_ws, connect_ws
@@ -44,6 +46,26 @@ from fishaudio.types import (
 from fishaudio.types.shared import warn_if_deprecated_model
 
 from .realtime import aiter_websocket_audio, iter_websocket_audio
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _warns_when_called(stream_function: _F) -> _F:
+    """Check the model when the method is called, not when its stream is used.
+
+    The body of a generator function runs only when its stream is first
+    iterated, so a check inside it would warn at the consumer's line, or never.
+    """
+    signature = inspect.signature(stream_function)
+
+    @functools.wraps(stream_function)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        warn_if_deprecated_model(bound.arguments["model"])
+        return stream_function(*args, **kwargs)
+
+    return cast("_F", call)
 
 
 def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
@@ -159,7 +181,9 @@ class TTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -251,7 +275,9 @@ class TTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -315,7 +341,9 @@ class TTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -400,7 +428,9 @@ class TTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -435,6 +465,7 @@ class TTSClient:
             request_options=request_options,
         ).collect()
 
+    @_warns_when_called
     def stream_websocket(
         self,
         text_stream: Iterable[Union[str, TextEvent, FlushEvent]],
@@ -462,7 +493,9 @@ class TTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             max_workers: ThreadPoolExecutor workers for concurrent sender
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 Useful for long-running generations that may exceed default timeout values.
@@ -530,8 +563,6 @@ class TTSClient:
                     f.write(audio_chunk)
             ```
         """
-        warn_if_deprecated_model(model)
-
         # Build TTSRequest from config
         tts_request = _config_to_tts_request(config, text="")
 
@@ -622,7 +653,9 @@ class AsyncTTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -715,7 +748,9 @@ class AsyncTTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -780,7 +815,9 @@ class AsyncTTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -866,7 +903,9 @@ class AsyncTTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -902,6 +941,7 @@ class AsyncTTSClient:
         )
         return await stream.collect()
 
+    @_warns_when_called
     async def stream_websocket(
         self,
         text_stream: AsyncIterable[Union[str, TextEvent, FlushEvent]],
@@ -928,7 +968,9 @@ class AsyncTTSClient:
             latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 Useful for long-running generations that may exceed default timeout values.
                 See WebSocketOptions class for available parameters.
@@ -995,8 +1037,6 @@ class AsyncTTSClient:
                     await f.write(audio_chunk)
             ```
         """
-        warn_if_deprecated_model(model)
-
         # Build TTSRequest from config
         tts_request = _config_to_tts_request(config, text="")
 
