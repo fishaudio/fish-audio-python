@@ -237,6 +237,39 @@ class TestRequestHeaders:
         assert sent["User-Agent"].endswith(" mine")
 
 
+class TestRequestQueryParams:
+    """RequestOptions.additional_query_params reach the request URL."""
+
+    @pytest.mark.parametrize(
+        ("method_params", "expected"),
+        [
+            (None, {"extra": "1"}),
+            ({"page_size": "10"}, {"page_size": "10", "extra": "1"}),
+        ],
+    )
+    def test_additional_query_params_are_sent(
+        self, mock_api_key, method_params, expected
+    ):
+        seen = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(dict(request.url.params))
+            return httpx.Response(200, json={})
+
+        http = httpx.Client(
+            base_url="https://api.test", transport=httpx.MockTransport(handler)
+        )
+        wrapper = ClientWrapper(api_key=mock_api_key, httpx_client=http)
+        kwargs = {} if method_params is None else {"params": method_params}
+        wrapper.request(
+            "GET",
+            "/x",
+            request_options=RequestOptions(additional_query_params={"extra": "1"}),
+            **kwargs,
+        )
+        assert seen == [expected]
+
+
 class TestAsyncClientWrapper:
     """Test async AsyncClientWrapper."""
 
