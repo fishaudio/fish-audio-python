@@ -118,6 +118,26 @@ def _close_text_stream(text_stream: object) -> None:
             logger.debug("Closing text_stream failed", exc_info=True)
 
 
+def _close_text_stream_in_background(text_stream: object) -> None:
+    """Close a generator text_stream without waiting for its cleanup.
+
+    A generator that has not started, or has ended, runs no code when closed:
+    that is done here. One suspended at a yield runs its ``finally`` blocks, so
+    it is closed on a daemon thread. The caller must not be running it.
+    """
+    if not inspect.isgenerator(text_stream):
+        return
+    if inspect.getgeneratorstate(text_stream) != inspect.GEN_SUSPENDED:
+        _close_text_stream(text_stream)
+        return
+    threading.Thread(
+        target=_close_text_stream,
+        args=(text_stream,),
+        name="fishaudio-tts-text-stream-close",
+        daemon=True,
+    ).start()
+
+
 async def _aclose_text_stream(text_stream: object) -> None:
     """Close an async-generator text_stream. Other iterables are left alone."""
     if inspect.isasyncgen(text_stream):
@@ -671,7 +691,7 @@ class TTSClient:
                 # Why text_stream failed, set by the sender; the receive loop
                 # raises it instead of waiting for audio that will not come.
                 failure: list[BaseException] = []
-                # Any other error of the sender (a send, an encoding).
+                # Any other error of the sender (a send).
                 sender_error: list[BaseException] = []
 
                 def sender():
@@ -683,9 +703,13 @@ class TTSClient:
                         )
                         # Check before each read as well as after it: once the
                         # stream is over, text_stream is not read again.
+                        # Errors of text_stream itself, and of turning its
+                        # items into messages (bad data from the caller), end
+                        # the stream: BaseException too, so that one such as
+                        # CancelledError is not taken for success.
                         try:
                             items = iter(text_stream)
-                        except Exception as e:
+                        except BaseException as e:
                             failure.append(e)
                             return
                         while not stopped.is_set():
@@ -698,29 +722,33 @@ class TTSClient:
                                         ormsgpack.packb(CloseEvent().model_dump())
                                     )
                                 return
-                            except Exception as e:
+                            except BaseException as e:
                                 if not stopped.is_set():
                                     failure.append(e)
                                 return
                             if stopped.is_set():
                                 return
-                            # Normalize strings to TextEvent
                             try:
+                                # Normalize strings to TextEvent
                                 event = _normalize_to_event(item)
-                            except Exception as e:
+                                message = ormsgpack.packb(event.model_dump())
+                            except BaseException as e:
                                 failure.append(e)
                                 return
-                            ws.send_bytes(ormsgpack.packb(event.model_dump()))
-                    except Exception as e:
-                        # A send or encoding error. Recorded before the
-                        # cleanup below, which can take a while: the stream
-                        # must not end as a success meanwhile.
+                            ws.send_bytes(message)
+                    except BaseException as e:
+                        # A send error. Recorded before the cleanup below,
+                        # which can take a while: the stream must not end as a
+                        # success meanwhile.
                         if not stopped.is_set():
                             sender_error.append(e)
                     finally:
-                        # By this thread: a generator cannot be closed from
-                        # another thread while it is running.
-                        _close_text_stream(text_stream)
+                        # Once the last read has returned, text_stream is not
+                        # running, so another thread may close it: one of its
+                        # own, so that cleanup which does not finish holds
+                        # neither the stream nor the interpreter's exit (which
+                        # joins the executor's threads).
+                        _close_text_stream_in_background(text_stream)
 
                 sender_future = executor.submit(sender)
 
@@ -740,6 +768,8 @@ class TTSClient:
                         raise failure[0]
                     if sender_error:
                         raise sender_error[0]
+                    if sender_future.done():
+                        sender_future.result()  # anything not recorded above
                 finally:
                     # Runs when the stream ends: it finished, it raised (an error
                     # event, a disconnect, a failed text_stream), or the caller
@@ -756,21 +786,10 @@ class TTSClient:
         finally:
             # A sender that never ran cannot close text_stream itself. A
             # generator the caller had already started runs cleanup code when
-            # closed, so that is done on a thread of its own: the stream (for
-            # example a failed connection's error) does not wait for it.
+            # closed: the stream (for example a failed connection's error)
+            # does not wait for it.
             if sender_future is None or sender_future.cancel():
-                if (
-                    inspect.isgenerator(text_stream)
-                    and inspect.getgeneratorstate(text_stream) == inspect.GEN_SUSPENDED
-                ):
-                    threading.Thread(
-                        target=_close_text_stream,
-                        args=(text_stream,),
-                        name="fishaudio-tts-text-stream-close",
-                        daemon=True,
-                    ).start()
-                else:
-                    _close_text_stream(text_stream)
+                _close_text_stream_in_background(text_stream)
             executor.shutdown(wait=False)
 
 
@@ -1294,7 +1313,7 @@ class AsyncTTSClient:
 
                 # Set once the sender is closing text_stream.
                 sender_closing = asyncio.Event()
-                # Any other error of the sender (a send, an encoding).
+                # Any other error of the sender (a send).
                 sender_error: list[BaseException] = []
 
                 def text_stream_failed(error: BaseException) -> None:
@@ -1329,22 +1348,25 @@ class AsyncTTSClient:
                                 item = await items.__anext__()
                                 if stopped.is_set():
                                     return
-                                # Normalize strings to TextEvent
+                                # Normalize strings to TextEvent; an item
+                                # that cannot be encoded is bad data from the
+                                # caller, like one that is not text.
                                 event = _normalize_to_event(item)
+                                message = ormsgpack.packb(event.model_dump())
                             except StopAsyncIteration:
                                 break
                             except Exception as e:
                                 text_stream_failed(e)
                                 return
-                            await ws.send_bytes(ormsgpack.packb(event.model_dump()))
+                            await ws.send_bytes(message)
                         if not stopped.is_set():
                             await ws.send_bytes(
                                 ormsgpack.packb(CloseEvent().model_dump())
                             )
                     except Exception as e:
-                        # A send or encoding error. Recorded before the
-                        # cleanup below, which can take a while: the stream
-                        # must not end as a success meanwhile.
+                        # A send error. Recorded before the cleanup below,
+                        # which can take a while: the stream must not end as a
+                        # success meanwhile.
                         if not stopped.is_set():
                             sender_error.append(e)
                     finally:

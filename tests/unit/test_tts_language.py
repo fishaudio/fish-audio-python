@@ -950,6 +950,71 @@ class TestSenderErrorDuringSlowCleanup:
             return [c async for c in client.tts.stream_websocket(text_stream())]
 
         async with aserving(finish_soon_after_text_script) as (server, client):
-            with pytest.raises(Exception):  # noqa: B017 - the encoder's own error
+            with pytest.raises(TypeError):  # the encoder's own error, not a timeout
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+
+
+class TestRoundThreeEdgeCases:
+    def test_sync_cleanup_runs_on_a_daemon_thread(self):
+        """Cleanup that does not finish must not hold the interpreter's exit,
+        which joins the executor's (non-daemon) threads."""
+        gate = threading.Event()
+        cleanup_thread = {}
+        closed = threading.Event()
+
+        def text_stream():
+            try:
+                yield "first"
+                gate.wait(5)
+                yield "late"
+            finally:
+                cleanup_thread["name"] = threading.current_thread().name
+                cleanup_thread["daemon"] = threading.current_thread().daemon
+                closed.set()
+
+        gen = text_stream()
+        with serving(early_finish_script) as (server, client):
+            thread, result = _consume_in_thread(client, gen)
+            thread.join(3)
+            assert not thread.is_alive()
+            gate.set()
+            assert closed.wait(3)
+            server.stop()
+        assert cleanup_thread["daemon"] is True, cleanup_thread
+        assert cleanup_thread["name"] == "fishaudio-tts-text-stream-close"
+
+    def test_sync_base_exception_from_text_stream_is_raised(self):
+        error = asyncio.CancelledError("source cancelled")
+
+        def text_stream():
+            yield "first"
+            raise error
+
+        with serving(finish_soon_after_text_script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(3)
+            assert not thread.is_alive()
+            server.stop()
+        assert result.get("error") is error
+
+    def test_sync_item_that_cannot_be_encoded_is_raised(self):
+        with serving(waiting_script) as (server, client):
+            thread, result = _consume_in_thread(client, iter(["hello", "\ud800"]))
+            thread.join(3)
+            hung = thread.is_alive()
+            if not hung:
+                server.stop()
+        assert not hung, "still waiting for audio after an item failed to encode"
+        assert isinstance(result.get("error"), TypeError)
+
+    async def test_async_item_that_cannot_be_encoded_is_raised(self):
+        async def consume(client):
+            return [
+                c async for c in client.tts.stream_websocket(_aiter("hello", "\ud800"))
+            ]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(TypeError):  # the encoder's own error, not a timeout
                 await asyncio.wait_for(consume(client), 3)
             server.stop()

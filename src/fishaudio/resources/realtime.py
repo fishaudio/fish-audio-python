@@ -84,7 +84,7 @@ def iter_websocket_audio(
             else:
                 try:
                     message = ws.receive_bytes(timeout=poll_seconds)
-                except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                except (queue.Empty, TimeoutError):  # no message in time
                     continue
             data = ormsgpack.unpackb(message)
 
