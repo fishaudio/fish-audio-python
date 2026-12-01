@@ -482,3 +482,30 @@ class TestTextStreamOutlivesTheStream:
             server.stop()
         assert b"".join(chunks) == b"audio"
         assert [m.get("text") for m in attempted if m["event"] == "text"] == ["first"]
+
+    async def test_async_text_stream_that_ignores_cancellation_sends_nothing_more(
+        self, monkeypatch
+    ):
+        """A text_stream may catch the cancellation and yield again: not sent."""
+        attempted = _record_sends(monkeypatch, AsyncWebSocketSession, is_async=True)
+        never = asyncio.Event()
+        late_yielded = asyncio.Event()
+
+        async def text_stream():
+            yield "first"
+            try:
+                await never.wait()
+            except asyncio.CancelledError:
+                late_yielded.set()
+                yield "late"
+
+        async def consume(client):
+            return [chunk async for chunk in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(early_finish_script) as (server, client):
+            chunks = await asyncio.wait_for(consume(client), 2)
+            await asyncio.wait_for(late_yielded.wait(), 2)
+            await asyncio.sleep(0.2)  # the sender's chance to send "late"
+            server.stop()
+        assert b"".join(chunks) == b"audio"
+        assert [m["event"] for m in attempted] == ["start", "text"]

@@ -1150,16 +1150,22 @@ class AsyncTTSClient:
             headers=self._client.get_headers({"model": model}),
             **ws_kwargs,
         ) as ws:
+            # Set when the stream ends. Cancelling the sender is not enough on
+            # its own: a text_stream may catch the cancellation and yield again.
+            stopped = asyncio.Event()
 
             async def sender():
                 await ws.send_bytes(
                     ormsgpack.packb(StartEvent(request=tts_request).model_dump())
                 )
-                # Normalize strings to TextEvent
                 async for item in text_stream:
+                    if stopped.is_set():
+                        return
+                    # Normalize strings to TextEvent
                     event = _normalize_to_event(item)
                     await ws.send_bytes(ormsgpack.packb(event.model_dump()))
-                await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
+                if not stopped.is_set():
+                    await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
 
             sender_task = asyncio.create_task(sender())
 
@@ -1180,6 +1186,7 @@ class AsyncTTSClient:
                 # the wait is bounded, like the realtime speech-to-text session,
                 # so a text_stream whose cleanup never finishes cannot hold the
                 # connection open.
+                stopped.set()
                 if not sender_task.done():
                     sender_task.cancel()
                     await asyncio.wait({sender_task}, timeout=_SENDER_CLEANUP_SECONDS)
