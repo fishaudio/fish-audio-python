@@ -1371,8 +1371,15 @@ class AsyncTTSClient:
                             message = ormsgpack.packb(event.model_dump())
                         except StopAsyncIteration:
                             break
-                        except asyncio.CancelledError:
-                            raise  # ours, or reported by sender_done
+                        except asyncio.CancelledError as e:
+                            # The cleanup below cancels the sender only
+                            # after setting stopped: one before that came
+                            # from text_stream, and is reported with the
+                            # original as its cause.
+                            if stopped.is_set():
+                                raise
+                            text_stream_failed(e)
+                            return
                         except BaseException as e:
                             # BaseException too (GeneratorExit, ...): an
                             # interrupted text_stream is not a success.
@@ -1413,6 +1420,10 @@ class AsyncTTSClient:
                 while True:
                     item = await chunks.get()
                     chunks.task_done()
+                    # A failed text_stream wins over what was already
+                    # queued: audio, or the server's own error.
+                    if failure:
+                        raise failure[0]
                     if item is _END:
                         break
                     if isinstance(item, _Raise):

@@ -1224,7 +1224,8 @@ class TestWhichOutcomeWins:
             thread.join(3)
             assert not thread.is_alive(), "a failed send left the stream waiting"
             server.stop()
-        assert result.get("error") is error
+        assert isinstance(result.get("error"), WebSocketError)
+        assert result["error"].__cause__ is error
 
     async def test_async_failed_send_is_raised_when_the_server_says_nothing(
         self, monkeypatch
@@ -1235,10 +1236,10 @@ class TestWhichOutcomeWins:
             return [c async for c in client.tts.stream_websocket(_aiter("hello"))]
 
         async with aserving(waiting_script) as (server, client):
-            with pytest.raises(RuntimeError) as raised:
+            with pytest.raises(WebSocketError) as raised:
                 await asyncio.wait_for(consume(client), 3)
             server.stop()
-        assert raised.value is error
+        assert raised.value.__cause__ is error
 
     async def test_async_cancellation_in_cleanup_does_not_hide_a_failed_send(
         self, monkeypatch
@@ -1258,10 +1259,10 @@ class TestWhichOutcomeWins:
             return [c async for c in client.tts.stream_websocket(text_stream())]
 
         async with aserving(waiting_script) as (server, client):
-            with pytest.raises(RuntimeError) as raised:
+            with pytest.raises(WebSocketError) as raised:
                 await asyncio.wait_for(consume(client), 3)
             server.stop()
-        assert raised.value is error
+        assert raised.value.__cause__ is error
 
     def test_sync_request_that_cannot_be_encoded_is_raised(self):
         result = {}
@@ -1368,7 +1369,8 @@ class TestFailedSendWhileReceiving:
             thread.join(5)
             assert not thread.is_alive()
             server.stop()
-        assert result.get("error") is error
+        assert isinstance(result.get("error"), WebSocketError)
+        assert result["error"].__cause__ is error
 
     async def test_async(self, monkeypatch):
         monkeypatch.setattr(tts_module, "_POLL_SECONDS", 30)
@@ -1380,10 +1382,10 @@ class TestFailedSendWhileReceiving:
             return [c async for c in client.tts.stream_websocket(_aiter("hello"))]
 
         async with aserving(close_once(sent_failed)) as (server, client):
-            with pytest.raises(RuntimeError) as raised:
+            with pytest.raises(WebSocketError) as raised:
                 await asyncio.wait_for(consume(client), 5)
             server.stop()
-        assert raised.value is error
+        assert raised.value.__cause__ is error
 
 
 class TestCleanupNeverDecides:
@@ -1427,3 +1429,217 @@ class TestCleanupNeverDecides:
         items = text_stream()
         await items.__anext__()
         await tts_module._aclose_text_stream(items)  # does not raise
+
+
+def audio_then_close_when(closed, code, chunks=1):
+    """Sends ``chunks`` audio messages after the first text, then closes with
+    ``code`` and no finish; sets ``closed``."""
+
+    def script(conn):
+        while conn.recv().get("event") != "text":
+            pass
+        for _ in range(chunks):
+            conn.send({"event": "audio", "audio": b"audio"})
+        conn.close(code)
+        closed.set()
+
+    return script
+
+
+def chatter_script(conn):
+    """Never finishes: sends an unknown event every 20 ms for 3 s."""
+    with contextlib.suppress(Exception):  # the client may leave first
+        conn.recv()  # start
+        for _ in range(150):
+            conn.send({"event": "log"})
+            time.sleep(0.02)
+
+
+class TestRefinedOutcomeRules:
+    """Rules at the top of fishaudio/resources/realtime.py."""
+
+    def test_sync_server_close_after_a_failed_send_is_a_websocket_error(self):
+        """Rule 2: the server's close decides; the failed send is the cause."""
+        closed = threading.Event()
+        ended = threading.Event()
+
+        def text_stream():
+            try:
+                yield "first"
+                assert closed.wait(5)
+                time.sleep(0.1)  # the client has read the close by now
+                yield "second"  # its send fails: the server is closing
+            finally:
+                ended.set()
+
+        with serving(audio_then_close_when(closed, 1011)) as (server, client):
+            stream = client.tts.stream_websocket(text_stream())
+            assert next(stream) == b"audio"
+            assert ended.wait(5)
+            with pytest.raises(WebSocketError) as raised:
+                list(stream)
+            server.stop()
+        assert raised.value.__cause__ is not None
+        assert "Event" in str(raised.value.__cause__)  # the failed send
+
+    async def test_async_server_close_after_a_failed_send_is_a_websocket_error(
+        self,
+    ):
+        closed = threading.Event()
+        ended = asyncio.Event()
+
+        async def text_stream():
+            try:
+                yield "first"
+                loop = asyncio.get_running_loop()
+                assert await loop.run_in_executor(None, closed.wait, 5)
+                await asyncio.sleep(0.1)  # the client has read the close by now
+                yield "second"  # its send fails: the server is closing
+            finally:
+                ended.set()
+
+        async def consume(client):
+            stream = client.tts.stream_websocket(text_stream())
+            assert await stream.__anext__() == b"audio"
+            await ended.wait()
+            await asyncio.sleep(0.1)
+            return [c async for c in stream]
+
+        # Two chunks: the receiver holds the second until the caller takes
+        # it, so it reads the close only after the send has failed.
+        script = audio_then_close_when(closed, 1011, chunks=2)
+        async with aserving(script) as (server, client):
+            with pytest.raises(WebSocketError) as raised:
+                await asyncio.wait_for(consume(client), 5)
+            server.stop()
+        assert "Event" in str(raised.value.__cause__)  # the failed send
+
+    def test_sync_text_stream_failing_during_a_wait_wins_over_the_close(
+        self, monkeypatch
+    ):
+        """Rule 1, checked when the connection ends, not before the wait."""
+        monkeypatch.setattr(tts_module, "_POLL_SECONDS", 30)
+        error = ValueError("source failed")
+        failed = threading.Event()
+
+        def text_stream():
+            yield "first"
+            time.sleep(0.2)  # the receive is waiting by now
+            failed.set()
+            raise error
+
+        def script(conn):
+            while conn.recv().get("event") != "text":
+                pass
+            assert failed.wait(5)
+            time.sleep(0.1)
+            conn.close(1000)
+
+        with serving(script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(5)
+            assert not thread.is_alive()
+            server.stop()
+        assert result.get("error") is error
+
+    async def test_async_text_stream_failure_wins_over_a_queued_server_error(self):
+        """Rule 1, over what the receiver had already queued."""
+        error = ValueError("source failed")
+        sent = threading.Event()
+        failed = asyncio.Event()
+
+        async def text_stream():
+            try:
+                yield "first"
+                loop = asyncio.get_running_loop()
+                assert await loop.run_in_executor(None, sent.wait, 5)
+                await asyncio.sleep(0.1)  # the error event is queued by now
+                raise error
+            finally:
+                failed.set()
+
+        def script(conn):
+            while conn.recv().get("event") != "text":
+                pass
+            conn.send({"event": "audio", "audio": b"audio"})
+            conn.send({"event": "error", "error": "server failed"})
+            sent.set()
+            conn.wait_gone()
+
+        async def consume(client):
+            stream = client.tts.stream_websocket(text_stream())
+            assert await stream.__anext__() == b"audio"
+            await failed.wait()
+            await asyncio.sleep(0.05)
+            return [c async for c in stream]
+
+        async with aserving(script) as (server, client):
+            with pytest.raises(ValueError) as raised:
+                await asyncio.wait_for(consume(client), 5)
+            server.stop()
+        assert raised.value is error
+
+    def test_sync_drain_has_one_budget(self, monkeypatch):
+        """Rule 3: messages that keep arriving do not postpone a failed send."""
+        error = _fail_text_sends(monkeypatch, WebSocketSession)
+        with serving(chatter_script) as (server, client):
+            started = time.monotonic()
+            thread, result = _consume_in_thread(client, iter(["hello"]))
+            thread.join(5)
+            elapsed = time.monotonic() - started
+            assert not thread.is_alive()
+            server.stop()
+        assert result["error"].__cause__ is error
+        assert elapsed < 1.5, f"the failed send waited {elapsed:.2f} s"
+
+    async def test_async_drain_has_one_budget(self, monkeypatch):
+        error = _fail_text_sends(monkeypatch, AsyncWebSocketSession, is_async=True)
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(_aiter("hello"))]
+
+        async with aserving(chatter_script) as (server, client):
+            started = time.monotonic()
+            with pytest.raises(WebSocketError) as raised:
+                await asyncio.wait_for(consume(client), 5)
+            elapsed = time.monotonic() - started
+            server.stop()
+        assert raised.value.__cause__ is error
+        assert elapsed < 1.5, f"the failed send waited {elapsed:.2f} s"
+
+    async def test_async_cancellation_keeps_the_original_as_cause(self):
+        error = asyncio.CancelledError("source cancelled")
+
+        async def text_stream():
+            yield "first"
+            raise error
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(WebSocketError) as raised:
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+        assert raised.value.__cause__ is error
+
+
+class TestIterWebsocketAudioWithOnlySendFailed:
+    def test_does_not_wait_forever(self):
+        """send_failed alone also bounds the wait (no failure check given)."""
+        import queue
+
+        from fishaudio.resources.realtime import iter_websocket_audio
+
+        error = RuntimeError("send failed")
+
+        class SilentSession:
+            def receive_bytes(self, timeout=None):
+                if timeout is None:
+                    raise AssertionError("an unbounded receive")
+                time.sleep(timeout)
+                raise queue.Empty
+
+        with pytest.raises(WebSocketError) as raised:
+            list(iter_websocket_audio(SilentSession(), send_failed=lambda: error))
+        assert raised.value.__cause__ is error
