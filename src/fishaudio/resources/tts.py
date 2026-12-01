@@ -509,7 +509,11 @@ class TTSClient:
         Perfect for conversational AI, live captioning, and streaming applications.
 
         Args:
-            text_stream: Iterator of text chunks to stream
+            text_stream: Iterator of text chunks to stream. If the stream
+                ends first (the server finishes, an error, or you close it),
+                the SDK stops reading it: a read already waiting completes in
+                the worker thread and its text is not sent. The SDK does not
+                close text_stream; close it yourself if it holds resources.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -1036,7 +1040,12 @@ class AsyncTTSClient:
         Perfect for conversational AI, live captioning, and streaming applications.
 
         Args:
-            text_stream: Async iterator of text chunks to stream
+            text_stream: Async iterator of text chunks to stream. If the
+                stream ends first (the server finishes, an error, or you close
+                it), the SDK stops reading it and cancels the task sending it;
+                nothing more is sent. The SDK does not close text_stream: an
+                async generator can stay suspended, so close it yourself
+                (`aclose()` or `contextlib.aclosing`) if it holds resources.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
