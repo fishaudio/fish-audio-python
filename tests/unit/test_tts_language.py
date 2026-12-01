@@ -937,12 +937,17 @@ class TestClosingTextStreamEdgeCases:
 
 
 def finish_soon_after_text_script(conn):
-    """Finishes shortly after the first text, without waiting for the stop."""
+    """Finishes shortly after the first text, without waiting for the stop.
+
+    The client may already have raised and left by then (that is what some
+    tests check), so a write to a closed connection is not an error here.
+    """
     while conn.recv().get("event") != "text":
         pass
     time.sleep(0.05)
-    conn.send({"event": "audio", "audio": b"audio"})
-    conn.send({"event": "finish", "reason": "stop"})
+    with contextlib.suppress(OSError):
+        conn.send({"event": "audio", "audio": b"audio"})
+        conn.send({"event": "finish", "reason": "stop"})
 
 
 class TestSenderErrorDuringSlowCleanup:
