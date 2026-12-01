@@ -509,3 +509,316 @@ class TestTextStreamOutlivesTheStream:
             server.stop()
         assert b"".join(chunks) == b"audio"
         assert [m["event"] for m in attempted] == ["start", "text"]
+
+
+def waiting_script(conn):
+    """Answers every text with audio and waits for the client's stop."""
+    conn.recv()  # start
+    while conn.recv().get("event") != "stop":
+        conn.send({"event": "audio", "audio": b"audio"})
+    conn.send({"event": "finish", "reason": "stop"})
+
+
+def audio_then_wait_script(conn):
+    """Sends audio right after the start event, then waits until the client leaves."""
+    conn.recv()  # start
+    conn.send({"event": "audio", "audio": b"audio"})
+    conn.wait_gone()
+
+
+def audio_then_finish_script(conn):
+    """Sends audio and finishes right after the start event."""
+    conn.recv()  # start
+    conn.send({"event": "audio", "audio": b"audio"})
+    conn.send({"event": "finish", "reason": "stop"})
+
+
+def _consume_in_thread(client, text_stream, mode="all"):
+    """Read the stream in a thread; return (thread, result dict)."""
+    result = {}
+
+    def run():
+        try:
+            it = client.tts.stream_websocket(text_stream)
+            if mode == "close_after_first":
+                result["audio"] = next(it)
+                it.close()
+            else:
+                result["audio"] = b"".join(it)
+        except BaseException as e:  # noqa: BLE001 - reported to the test
+            result["error"] = e
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, result
+
+
+def _block_text_sends(monkeypatch):
+    """Make the async SDK's sends of text events block, as on a server that stopped reading."""
+    real_send = AsyncWebSocketSession.send_bytes
+    never = asyncio.Event()
+
+    async def send(self, data):
+        if ormsgpack.unpackb(data).get("event") == "text":
+            await never.wait()
+        return await real_send(self, data)
+
+    monkeypatch.setattr(AsyncWebSocketSession, "send_bytes", send)
+
+
+class TestTextStreamErrorsReachTheCaller:
+    """An error in text_stream ends the stream with that error, not a hang."""
+
+    def test_sync_text_stream_error_is_raised(self):
+        error = ValueError("text stream failed")
+
+        def text_stream():
+            yield "hello"
+            raise error
+
+        with serving(waiting_script) as (server, client):
+            thread, result = _consume_in_thread(client, text_stream())
+            thread.join(3)
+            hung = thread.is_alive()
+            if not hung:
+                server.stop()
+        assert not hung, "still waiting for audio after text_stream raised"
+        assert result["error"] is error
+
+    def test_sync_item_that_is_not_text_is_raised(self):
+        with serving(waiting_script) as (server, client):
+            thread, result = _consume_in_thread(client, iter(["hello", None]))
+            thread.join(3)
+            hung = thread.is_alive()
+            if not hung:
+                server.stop()
+        assert not hung
+        assert "text" in str(result["error"])
+
+    async def test_async_text_stream_error_is_raised(self):
+        error = ValueError("text stream failed")
+
+        async def text_stream():
+            yield "hello"
+            await asyncio.sleep(0.02)
+            raise error
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(ValueError) as raised:
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+        assert raised.value is error
+
+    async def test_async_item_that_is_not_text_is_raised(self):
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(_aiter("hello", None))]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(Exception, match="text"):
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+
+    async def test_async_caller_cancellation_is_not_swallowed(self):
+        """Cancelling the caller's own task while it waits for audio cancels it."""
+        never = asyncio.Event()
+
+        async def text_stream():
+            yield "hello"
+            await never.wait()
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(waiting_script) as (server, client):
+            task = asyncio.ensure_future(consume(client))
+            await asyncio.sleep(0.3)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 3)
+            server.stop()
+
+
+class TestTextStreamIsClosed:
+    """The SDK closes a generator text_stream when the stream ends, however it ends."""
+
+    @staticmethod
+    def _sync_generator(gate, closed):
+        def text_stream():
+            try:
+                yield "first"
+                gate.wait(5)  # the stream ends while this read waits
+                yield "late"  # the sender takes it and stops: suspended here
+                yield "never"
+            finally:
+                closed.set()
+
+        return text_stream()
+
+    @pytest.mark.parametrize(
+        ("script", "mode", "expect_error"),
+        [
+            (rejecting_after_text_script, "all", WebSocketError),
+            (None, "close_after_first", None),
+            (early_finish_script, "all", None),
+        ],
+        ids=["server_error", "early_close", "normal_end"],
+    )
+    def test_sync_generator_is_closed(self, script, mode, expect_error):
+        if script is None:
+
+            def script(conn):
+                while conn.recv().get("event") != "text":
+                    pass
+                conn.send({"event": "audio", "audio": b"audio"})
+                conn.wait_gone()
+
+        gate, closed = threading.Event(), threading.Event()
+        gen = self._sync_generator(gate, closed)  # held: not closed by GC
+        with serving(script) as (server, client):
+            thread, result = _consume_in_thread(client, gen, mode)
+            thread.join(3)
+            assert not thread.is_alive()
+            gate.set()
+            assert closed.wait(3), "text_stream was left open"
+            server.stop()
+        if expect_error:
+            assert isinstance(result.get("error"), expect_error)
+        else:
+            assert result["audio"] == b"audio"
+
+    def test_sync_generator_cleanup_that_hangs_does_not_hold_the_stream(self):
+        gate, entered, hang = threading.Event(), threading.Event(), threading.Event()
+
+        def text_stream():
+            try:
+                yield "first"
+                gate.wait(5)
+                yield "late"
+            finally:
+                entered.set()
+                hang.wait(5)  # cleanup that does not finish
+
+        gen = text_stream()
+        with serving(early_finish_script) as (server, client):
+            thread, result = _consume_in_thread(client, gen)
+            thread.join(3)
+            assert not thread.is_alive()
+            gate.set()
+            assert entered.wait(3), "text_stream was not closed"
+            server.stop()
+        hang.set()
+        assert result["audio"] == b"audio"
+
+    def test_iterable_that_is_not_a_generator_is_left_alone(self):
+        """Guard: only generators are closed; this passes before the change too."""
+
+        class Texts:
+            closed = False
+
+            def __iter__(self):
+                return iter(["hello"])
+
+            def close(self):
+                Texts.closed = True
+
+        with serving(tts_script) as (server, client):
+            audio = b"".join(client.tts.stream_websocket(Texts()))
+            server.stop()
+        assert audio == b"audio"
+        assert Texts.closed is False
+
+    @pytest.mark.parametrize(
+        ("script", "mode", "expect_error"),
+        [
+            (rejecting_script, "all", WebSocketError),
+            (audio_then_wait_script, "close_after_first", None),
+            (audio_then_finish_script, "all", None),
+        ],
+        ids=["server_error", "early_close", "normal_end"],
+    )
+    async def test_async_generator_is_closed(
+        self, monkeypatch, script, mode, expect_error
+    ):
+        _block_text_sends(monkeypatch)  # the generator stays suspended at its yield
+        closed = asyncio.Event()
+
+        async def text_stream():
+            try:
+                yield "first"
+                yield "never"
+            finally:
+                closed.set()
+
+        gen = text_stream()  # held: not closed by GC
+
+        async def consume(client):
+            stream = client.tts.stream_websocket(gen)
+            if mode == "close_after_first":
+                try:
+                    return await stream.__anext__()
+                finally:
+                    await stream.aclose()
+            return b"".join([c async for c in stream])
+
+        async with aserving(script) as (server, client):
+            if expect_error:
+                with pytest.raises(expect_error):
+                    await asyncio.wait_for(consume(client), 3)
+            else:
+                assert await asyncio.wait_for(consume(client), 3) == b"audio"
+            assert closed.is_set(), "text_stream was left open"
+            server.stop()
+
+    async def test_async_generator_cleanup_that_hangs_is_bounded(self, monkeypatch):
+        _block_text_sends(monkeypatch)
+        entered = asyncio.Event()
+        never = asyncio.Event()
+
+        async def text_stream():
+            try:
+                yield "first"
+            finally:
+                entered.set()
+                await never.wait()  # cleanup that does not finish
+
+        gen = text_stream()
+
+        async def consume(client):
+            return b"".join([c async for c in client.tts.stream_websocket(gen)])
+
+        try:
+            async with aserving(audio_then_finish_script) as (server, client):
+                loop = asyncio.get_running_loop()
+                started = loop.time()
+                assert await asyncio.wait_for(consume(client), 3) == b"audio"
+                elapsed = loop.time() - started
+                assert entered.is_set(), "text_stream was not closed"
+                server.stop()
+        finally:
+            never.set()  # let the cleanup end before the event loop closes
+            await asyncio.sleep(0.05)
+        assert elapsed < 2.5
+
+
+class TestTextStreamThatIsNotIterable:
+    def test_sync(self):
+        with serving(waiting_script) as (server, client):
+            thread, result = _consume_in_thread(client, 42)
+            thread.join(3)
+            hung = thread.is_alive()
+            if not hung:
+                server.stop()
+        assert not hung
+        assert isinstance(result["error"], TypeError)
+
+    async def test_async(self):
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(["hello"])]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(TypeError, match="async iterable"):
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()

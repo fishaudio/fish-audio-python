@@ -1,7 +1,8 @@
 """Real-time WebSocket streaming helpers."""
 
+import queue
 from collections.abc import AsyncIterator, Iterator
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import ormsgpack
 from httpx_ws import WebSocketDisconnect
@@ -48,7 +49,11 @@ def _process_audio_event(data: dict[str, Any]) -> Optional[bytes]:
     return None  # Ignore unknown events
 
 
-def iter_websocket_audio(ws) -> Iterator[bytes]:
+def iter_websocket_audio(
+    ws,
+    failure: Optional[Callable[[], Optional[BaseException]]] = None,
+    poll_seconds: float = 0.25,
+) -> Iterator[bytes]:
     """
     Process WebSocket audio messages (sync).
 
@@ -57,6 +62,11 @@ def iter_websocket_audio(ws) -> Iterator[bytes]:
 
     Args:
         ws: WebSocket connection from httpx_ws.connect_ws
+        failure: Returns why the text sender failed, or None. When given, a
+            receive waits at most ``poll_seconds`` before checking it again,
+            and a failure is raised as it is, instead of waiting for audio
+            that will not come.
+        poll_seconds: How often a waiting receive checks ``failure``.
 
     Yields:
         Audio bytes
@@ -65,8 +75,17 @@ def iter_websocket_audio(ws) -> Iterator[bytes]:
         WebSocketError: On disconnect or error finish event
     """
     while True:
+        error = failure() if failure is not None else None
+        if error is not None:
+            raise error
         try:
-            message = ws.receive_bytes()
+            if failure is None:
+                message = ws.receive_bytes()
+            else:
+                try:
+                    message = ws.receive_bytes(timeout=poll_seconds)
+                except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                    continue
             data = ormsgpack.unpackb(message)
 
             if _should_stop(data):
