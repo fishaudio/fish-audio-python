@@ -112,15 +112,13 @@ class _Raise:
 def _close_text_stream(text_stream: object) -> None:
     """Close a generator text_stream. Other iterables are left alone.
 
-    Runs as cleanup, on the sender's own thread: whatever the close raises is
-    logged, never raised. It is not how the stream ended. KeyboardInterrupt
-    and SystemExit still propagate.
+    Runs as cleanup, on the sender's own worker thread: whatever the close
+    raises is logged, never raised. It is not how the stream ended, and
+    raised in a worker thread it would reach no one.
     """
     if inspect.isgenerator(text_stream):
         try:
             text_stream.close()
-        except (KeyboardInterrupt, SystemExit):
-            raise
         except BaseException:
             logger.debug("Closing text_stream failed", exc_info=True)
 

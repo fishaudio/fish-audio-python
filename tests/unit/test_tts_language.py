@@ -1311,27 +1311,42 @@ def close_once(sent_failed):
 
 
 def _fail_text_sends_and_signal(monkeypatch, session_class, is_async=False):
-    """Like _fail_text_sends; also sets the returned event when one fails."""
+    """Like _fail_text_sends, but a send fails only once the client is
+    already waiting in a receive; sets the returned event when it fails."""
     error = RuntimeError("send failed")
     sent_failed = threading.Event()
+    receiving = threading.Event()
     real_send = session_class.send_bytes
+    real_receive = session_class.receive_bytes
 
     if is_async:
 
+        async def receive(self, *args, **kwargs):
+            receiving.set()
+            return await real_receive(self, *args, **kwargs)
+
         async def send(self, data):
             if ormsgpack.unpackb(data).get("event") == "text":
+                loop = asyncio.get_running_loop()
+                assert await loop.run_in_executor(None, receiving.wait, 5)
                 sent_failed.set()
                 raise error
             return await real_send(self, data)
 
     else:
 
+        def receive(self, *args, **kwargs):
+            receiving.set()
+            return real_receive(self, *args, **kwargs)
+
         def send(self, data):
             if ormsgpack.unpackb(data).get("event") == "text":
+                assert receiving.wait(5)
                 sent_failed.set()
                 raise error
             return real_send(self, data)
 
+    monkeypatch.setattr(session_class, "receive_bytes", receive)
     monkeypatch.setattr(session_class, "send_bytes", send)
     return error, sent_failed
 
@@ -1373,7 +1388,8 @@ class TestFailedSendWhileReceiving:
 
 class TestCleanupNeverDecides:
     """What closing text_stream raises is logged, not raised: it is not how
-    the stream ended. KeyboardInterrupt and SystemExit still propagate."""
+    the stream ended. (Async: KeyboardInterrupt and SystemExit still
+    propagate.)"""
 
     def test_sync_close(self):
         def text_stream():
@@ -1386,7 +1402,9 @@ class TestCleanupNeverDecides:
         next(items)
         tts_module._close_text_stream(items)  # does not raise
 
-    def test_sync_close_keyboard_interrupt_propagates(self):
+    def test_sync_close_logs_even_keyboard_interrupt(self, caplog):
+        """It runs on a worker thread, where a raise would reach no one."""
+
         def text_stream():
             try:
                 yield "first"
@@ -1395,8 +1413,9 @@ class TestCleanupNeverDecides:
 
         items = text_stream()
         next(items)
-        with pytest.raises(KeyboardInterrupt):
-            tts_module._close_text_stream(items)
+        with caplog.at_level("DEBUG", logger=tts_module.logger.name):
+            tts_module._close_text_stream(items)  # does not raise
+        assert "Closing text_stream failed" in caplog.text
 
     async def test_async_close(self):
         async def text_stream():
