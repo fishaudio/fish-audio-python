@@ -118,26 +118,6 @@ def _close_text_stream(text_stream: object) -> None:
             logger.debug("Closing text_stream failed", exc_info=True)
 
 
-def _close_text_stream_in_background(text_stream: object) -> None:
-    """Close a generator text_stream without waiting for its cleanup.
-
-    A generator that has not started, or has ended, runs no code when closed:
-    that is done here. One suspended at a yield runs its ``finally`` blocks, so
-    it is closed on a daemon thread. The caller must not be running it.
-    """
-    if not inspect.isgenerator(text_stream):
-        return
-    if inspect.getgeneratorstate(text_stream) != inspect.GEN_SUSPENDED:
-        _close_text_stream(text_stream)
-        return
-    threading.Thread(
-        target=_close_text_stream,
-        args=(text_stream,),
-        name="fishaudio-tts-text-stream-close",
-        daemon=True,
-    ).start()
-
-
 async def _aclose_text_stream(text_stream: object) -> None:
     """Close an async-generator text_stream. Other iterables are left alone."""
     if inspect.isasyncgen(text_stream):
@@ -567,10 +547,11 @@ class TTSClient:
                 the SDK stops reading it: a read already waiting completes in
                 the worker thread and its text is not sent. When the stream
                 ends, however it ends, the SDK closes a generator text_stream
-                (`close()`) on a background thread once its last read has
-                returned, so its `finally` blocks run; neither the stream nor
-                the interpreter's exit waits for that. Other iterables are
-                not closed.
+                (`close()`) on the worker thread that read it, once its last
+                read has returned, so its `finally` blocks run there; the
+                stream does not wait for that. Other iterables are not closed.
+                Like a read that never returns, cleanup that never finishes
+                keeps the worker thread, and with it the interpreter's exit.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -744,12 +725,10 @@ class TTSClient:
                         if not stopped.is_set():
                             sender_error.append(e)
                     finally:
-                        # Once the last read has returned, text_stream is not
-                        # running, so another thread may close it: one of its
-                        # own, so that cleanup which does not finish holds
-                        # neither the stream nor the interpreter's exit (which
-                        # joins the executor's threads).
-                        _close_text_stream_in_background(text_stream)
+                        # By this thread, which ran it: a generator cannot be
+                        # closed from another thread while it is running, and
+                        # what it holds may belong to the thread that made it.
+                        _close_text_stream(text_stream)
 
                 sender_future = executor.submit(sender)
 
@@ -785,12 +764,11 @@ class TTSClient:
                     # cannot read from a reused fd belonging to the next connection.
                     drain_reader(ws)
         finally:
-            # A sender that never ran cannot close text_stream itself. A
-            # generator the caller had already started runs cleanup code when
-            # closed: the stream (for example a failed connection's error)
-            # does not wait for it.
+            # A sender that never ran cannot close text_stream itself: it is
+            # closed here, on the caller's thread, which is the one that ran it
+            # if anything did.
             if sender_future is None or sender_future.cancel():
-                _close_text_stream_in_background(text_stream)
+                _close_text_stream(text_stream)
             executor.shutdown(wait=False)
 
 
@@ -1341,7 +1319,7 @@ class AsyncTTSClient:
                             return
                         try:
                             items = text_stream.__aiter__()
-                        except Exception as e:
+                        except BaseException as e:
                             text_stream_failed(e)
                             return
                         while True:
@@ -1356,7 +1334,11 @@ class AsyncTTSClient:
                                 message = ormsgpack.packb(event.model_dump())
                             except StopAsyncIteration:
                                 break
-                            except Exception as e:
+                            except asyncio.CancelledError:
+                                raise  # ours, or reported by sender_done
+                            except BaseException as e:
+                                # BaseException too (GeneratorExit, ...): an
+                                # interrupted text_stream is not a success.
                                 text_stream_failed(e)
                                 return
                             await ws.send_bytes(message)
@@ -1411,6 +1393,8 @@ class AsyncTTSClient:
                     # error here.
                     if sender_error:
                         raise sender_error[0]
+                    if sender_task.done():
+                        await sender_task  # anything not recorded above
                 finally:
                     # Runs when the stream ends: it finished, it raised (an
                     # error event, a disconnect, a failed text_stream), or the

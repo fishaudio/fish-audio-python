@@ -845,33 +845,29 @@ class TestTextStreamThatIsNotIterable:
 
 
 class TestClosingTextStreamEdgeCases:
-    def test_sync_failed_connection_does_not_wait_for_started_generator(self):
-        """A generator the caller already started is closed off the caller's thread."""
-        hang, entered = threading.Event(), threading.Event()
+    def test_sync_failed_connection_closes_on_the_callers_thread(self):
+        """A generator the caller started, and the SDK never ran, is closed on
+        the caller's thread when the connection fails."""
+        closed_on = []
 
         def text_stream():
             try:
                 yield "first"
                 yield "second"
             finally:
-                entered.set()
-                hang.wait(5)  # cleanup that does not finish
+                closed_on.append(threading.get_ident())
 
         gen = text_stream()
-        assert next(gen) == "first"  # started by the caller
+        assert next(gen) == "first"  # started by the caller, on this thread
         server = RealtimeServer(lambda conn: None, reject_status=401)
         client = FishAudio(api_key="test-key", base_url=server.url)
         try:
-            started = time.monotonic()
-            with pytest.raises(Exception):
+            with pytest.raises(Exception):  # noqa: B017 - the upgrade error
                 list(client.tts.stream_websocket(gen))
-            elapsed = time.monotonic() - started
-            assert entered.wait(3), "text_stream was not closed"
         finally:
-            hang.set()
             client.close()
             server.close()
-        assert elapsed < 1
+        assert closed_on == [threading.get_ident()]
 
     async def test_async_cleanup_already_started_is_not_cut_short(self):
         """After a bad item the sender closes text_stream; that cleanup completes."""
@@ -956,21 +952,21 @@ class TestSenderErrorDuringSlowCleanup:
 
 
 class TestRoundThreeEdgeCases:
-    def test_sync_cleanup_runs_on_a_daemon_thread(self):
-        """Cleanup that does not finish must not hold the interpreter's exit,
-        which joins the executor's (non-daemon) threads."""
+    def test_sync_generator_is_closed_on_the_thread_that_ran_it(self):
+        """What a generator holds may belong to the thread that made it (an
+        sqlite3 connection, for example): it is closed on that thread."""
         gate = threading.Event()
-        cleanup_thread = {}
+        threads = {}
         closed = threading.Event()
 
         def text_stream():
             try:
+                threads["ran"] = threading.get_ident()
                 yield "first"
                 gate.wait(5)
                 yield "late"
             finally:
-                cleanup_thread["name"] = threading.current_thread().name
-                cleanup_thread["daemon"] = threading.current_thread().daemon
+                threads["closed"] = threading.get_ident()
                 closed.set()
 
         gen = text_stream()
@@ -981,8 +977,7 @@ class TestRoundThreeEdgeCases:
             gate.set()
             assert closed.wait(3)
             server.stop()
-        assert cleanup_thread["daemon"] is True, cleanup_thread
-        assert cleanup_thread["name"] == "fishaudio-tts-text-stream-close"
+        assert threads["closed"] == threads["ran"]
 
     def test_sync_base_exception_from_text_stream_is_raised(self):
         error = asyncio.CancelledError("source cancelled")
@@ -1018,3 +1013,25 @@ class TestRoundThreeEdgeCases:
             with pytest.raises(TypeError):  # the encoder's own error, not a timeout
                 await asyncio.wait_for(consume(client), 3)
             server.stop()
+
+
+class _SourceInterrupted(BaseException):
+    pass
+
+
+class TestAsyncBaseExceptionFromTextStream:
+    async def test_is_raised_not_taken_for_success(self):
+        error = _SourceInterrupted("interrupted")
+
+        async def text_stream():
+            yield "first"
+            raise error
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(text_stream())]
+
+        async with aserving(finish_soon_after_text_script) as (server, client):
+            with pytest.raises(_SourceInterrupted) as raised:
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+        assert raised.value is error
