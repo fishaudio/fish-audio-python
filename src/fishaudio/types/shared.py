@@ -56,7 +56,10 @@ DEPRECATED_MODELS = frozenset(DEPRECATED_TTS_MODELS) | frozenset(DEPRECATED_ASR_
 def _in_package(frame: FrameType) -> bool:
     # By module name, not file path: a path such as "src//fishaudio" or a
     # symlink would not match a file path prefix.
-    name = frame.f_globals.get("__name__", "")
+    name = frame.f_globals.get("__name__")
+    # exec() with other globals, or interpreter shutdown, can leave no str name.
+    if not isinstance(name, str):
+        return False
     return name == "fishaudio" or name.startswith("fishaudio.")
 
 

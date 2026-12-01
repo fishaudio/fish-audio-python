@@ -524,3 +524,22 @@ class TestWarningPointsAtTheCall:
             _run_sync(_tts_stream, "s1")
 
         assert len(_deprecation_warnings(record)) == 1
+
+
+@pytest.mark.parametrize("module_name,shown", [(None, 0), (123, 1)])
+def test_caller_without_a_str_module_name_does_not_raise(module_name, shown):
+    """Code run by exec() with its own globals, or during interpreter shutdown,
+    can have a __name__ that is not a str; the check must not raise. Whether the
+    warning is shown is then Python's decision: it drops a warning attributed to
+    a frame whose __name__ is None, as for any warnings.warn call."""
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        exec(
+            "warn_if_deprecated_model('s1')",
+            {
+                "__name__": module_name,
+                "warn_if_deprecated_model": warn_if_deprecated_model,
+            },
+        )
+
+    assert len(_deprecation_warnings(record)) == shown
