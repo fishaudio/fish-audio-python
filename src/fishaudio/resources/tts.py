@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import binascii
+import contextlib
 import functools
 import inspect
 import json
@@ -1076,19 +1077,64 @@ class AsyncTTSClient:
         ) as ws:
 
             async def sender():
-                await ws.send_bytes(
-                    ormsgpack.packb(StartEvent(request=tts_request).model_dump())
-                )
-                # Normalize strings to TextEvent
-                async for item in text_stream:
-                    event = _normalize_to_event(item)
-                    await ws.send_bytes(ormsgpack.packb(event.model_dump()))
-                await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
+                try:
+                    await ws.send_bytes(
+                        ormsgpack.packb(StartEvent(request=tts_request).model_dump())
+                    )
+                    # Normalize strings to TextEvent
+                    async for item in text_stream:
+                        event = _normalize_to_event(item)
+                        await ws.send_bytes(ormsgpack.packb(event.model_dump()))
+                    await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
+                finally:
+                    if inspect.isasyncgen(text_stream):
+                        with contextlib.suppress(Exception):
+                            await text_stream.aclose()
 
             sender_task = asyncio.create_task(sender())
+            audio_iter = aiter_websocket_audio(ws)
+            next_chunk: Optional[asyncio.Task[bytes]] = None
 
-            # Process incoming audio messages
-            async for audio_chunk in aiter_websocket_audio(ws):
-                yield audio_chunk
+            async def _next_audio() -> bytes:
+                return await audio_iter.__anext__()
 
-            await sender_task
+            try:
+                # Process incoming audio messages
+                while True:
+                    if sender_task.done():
+                        await sender_task
+                        async for audio_chunk in audio_iter:
+                            yield audio_chunk
+                        break
+                    next_chunk = asyncio.create_task(_next_audio())
+                    done, _ = await asyncio.wait(
+                        {next_chunk, sender_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if next_chunk not in done:
+                        await sender_task
+                    try:
+                        audio_chunk = await next_chunk
+                    except StopAsyncIteration:
+                        break
+                    finally:
+                        next_chunk = None
+                    yield audio_chunk
+                await sender_task
+            finally:
+                if next_chunk is not None:
+                    if not next_chunk.done():
+                        next_chunk.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await next_chunk
+                    elif not next_chunk.cancelled():
+                        next_chunk.exception()
+                if inspect.isasyncgen(audio_iter):
+                    with contextlib.suppress(Exception):
+                        await audio_iter.aclose()
+                if not sender_task.done():
+                    sender_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await sender_task
+                elif not sender_task.cancelled():
+                    sender_task.exception()

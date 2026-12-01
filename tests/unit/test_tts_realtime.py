@@ -1,13 +1,19 @@
 """Tests for TTS realtime streaming."""
 
+import asyncio
+import gc
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import ormsgpack
 import pytest
 
+from fishaudio import AsyncFishAudio
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, WebSocketOptions
+from fishaudio.exceptions import WebSocketError
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import FlushEvent, Prosody, ReferenceAudio, TextEvent, TTSConfig
+
+from .realtime_server import RealtimeServer
 
 
 @pytest.fixture
@@ -722,3 +728,145 @@ class TestAsyncTTSRealtimeClient:
             assert (
                 mock_aconnect_ws.call_args[1]["keepalive_ping_timeout_seconds"] == 60.0
             )
+
+
+class TestAsyncTTSRealtimeCleanup:
+    """Real-transport cleanup tests for AsyncTTSClient.stream_websocket."""
+
+    @pytest.mark.asyncio
+    async def test_stream_websocket_cancels_sender_on_server_error(self):
+        unhandled = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+
+        def error_script(conn):
+            start = conn.recv()
+            assert start["event"] == "start"
+            conn.send({"event": "audio", "audio": b"chunk1"})
+            conn.send({"event": "finish", "reason": "error"})
+
+        server = RealtimeServer(error_script)
+        stream_closed = False
+
+        async def slow_text_stream():
+            nonlocal stream_closed
+            try:
+                for i in range(5):
+                    yield f"word {i}"
+                    await asyncio.sleep(0.05)
+            finally:
+                stream_closed = True
+
+        try:
+            async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+                received = []
+                with pytest.raises(WebSocketError):
+                    async for chunk in client.tts.stream_websocket(slow_text_stream()):
+                        received.append(chunk)
+
+            await asyncio.sleep(0.15)
+            gc.collect()
+            await asyncio.sleep(0)
+            await asyncio.to_thread(server.stop)
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert received == [b"chunk1"]
+        assert stream_closed is True
+        assert unhandled == []
+
+    @pytest.mark.asyncio
+    async def test_stream_websocket_cancels_sender_on_early_close(self):
+        unhandled = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+
+        def streaming_script(conn):
+            start = conn.recv()
+            assert start["event"] == "start"
+            conn.send({"event": "audio", "audio": b"chunk1"})
+            conn.send({"event": "audio", "audio": b"chunk2"})
+            conn.wait_gone()
+
+        server = RealtimeServer(streaming_script)
+        stream_closed = False
+
+        async def slow_text_stream():
+            nonlocal stream_closed
+            try:
+                for i in range(10):
+                    yield f"word {i}"
+                    await asyncio.sleep(0.05)
+            finally:
+                stream_closed = True
+
+        try:
+            async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+                gen = client.tts.stream_websocket(slow_text_stream())
+                try:
+                    received = []
+                    async for chunk in gen:
+                        received.append(chunk)
+                        break
+                finally:
+                    await gen.aclose()
+
+            await asyncio.sleep(0.15)
+            gc.collect()
+            await asyncio.sleep(0)
+            await asyncio.to_thread(server.stop)
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert received == [b"chunk1"]
+        assert stream_closed is True
+        assert unhandled == []
+
+    @pytest.mark.asyncio
+    async def test_stream_websocket_propagates_sender_error_without_hanging(self):
+        unhandled = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+
+        def wait_for_stop(conn):
+            start = conn.recv()
+            assert start["event"] == "start"
+            while True:
+                msg = conn.recv()
+                if msg["event"] == "stop":
+                    conn.send({"event": "finish", "reason": "stop"})
+                    break
+                conn.send({"event": "audio", "audio": b"chunk1"})
+
+        server = RealtimeServer(wait_for_stop)
+
+        async def failing_text_stream():
+            yield "hello"
+            await asyncio.sleep(0.02)
+            raise ValueError("text stream failed")
+
+        try:
+            async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+
+                async def consume():
+                    chunks = []
+                    async for chunk in client.tts.stream_websocket(
+                        failing_text_stream()
+                    ):
+                        chunks.append(chunk)
+                    return chunks
+
+                with pytest.raises(ValueError, match="text stream failed"):
+                    await asyncio.wait_for(consume(), timeout=2.0)
+
+            await asyncio.sleep(0.05)
+            gc.collect()
+            await asyncio.sleep(0)
+            await asyncio.to_thread(server.stop)
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert unhandled == []
