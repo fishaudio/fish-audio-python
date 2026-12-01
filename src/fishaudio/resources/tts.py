@@ -567,8 +567,9 @@ class TTSClient:
                 the SDK stops reading it: a read already waiting completes in
                 the worker thread and its text is not sent. When the stream
                 ends, however it ends, the SDK closes a generator text_stream
-                (`close()`) from the worker thread, so its `finally` blocks
-                run; the stream does not wait for that. Other iterables are
+                (`close()`) on a background thread once its last read has
+                returned, so its `finally` blocks run; neither the stream nor
+                the interpreter's exit waits for that. Other iterables are
                 not closed.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
