@@ -337,7 +337,7 @@ except FishAudioError as e:
 
 ### Trace IDs
 
-Responses to speech and transcription requests carry an `x-fish-trace-id` header. Include it when you contact support about a request, also one that succeeded but sounds wrong. What a call returns has the response headers:
+Responses to speech and transcription requests carry an `x-fish-trace-id` header. Include it when you contact support about a request, also one that succeeded but sounds wrong. The stream that `tts.stream()` returns has the response headers:
 
 ```python
 stream = client.tts.stream(text="Hello!")
