@@ -78,8 +78,8 @@ def iter_websocket_audio(
         send_failed: Returns the error of a failed send, or None. Once it
             returns one, messages that already arrived are still read (a
             finish among them ends the stream normally); when none arrives
-            within ``_DRAIN_SECONDS``, or the connection closes, that error
-            is raised. Needs ``failure``.
+            within ``_DRAIN_SECONDS``, or the connection closes or fails,
+            that error is raised. Needs ``failure``.
 
     Yields:
         Audio bytes
@@ -104,6 +104,14 @@ def iter_websocket_audio(
                     if send_error is not None:
                         raise send_error
                     continue
+                except Exception:
+                    # The connection failed or closed while receiving. A send
+                    # that failed meanwhile says why: checked now, not before
+                    # the wait.
+                    send_error = send_failed() if send_failed is not None else None
+                    if send_error is not None:
+                        raise send_error from None
+                    raise
             data = ormsgpack.unpackb(message)
 
             if _should_stop(data):
@@ -114,8 +122,6 @@ def iter_websocket_audio(
                 yield audio
 
         except WebSocketDisconnect:
-            if send_error is not None:
-                raise send_error from None
             raise WebSocketError("WebSocket disconnected unexpectedly")
 
 
@@ -137,7 +143,7 @@ async def aiter_websocket_audio(
             again. Once it returns one, messages that already arrived are
             still read (a finish among them ends the stream normally); when
             none arrives within ``_DRAIN_SECONDS``, or the connection
-            closes, that error is raised.
+            closes or fails, that error is raised.
         poll_seconds: How often a waiting receive checks ``send_failed``.
 
     Yields:
@@ -160,6 +166,14 @@ async def aiter_websocket_audio(
                     if send_error is not None:
                         raise send_error
                     continue
+                except Exception:
+                    # The connection failed or closed while receiving. A send
+                    # that failed meanwhile says why: checked now, not before
+                    # the wait.
+                    send_error = send_failed() if send_failed is not None else None
+                    if send_error is not None:
+                        raise send_error from None
+                    raise
             data = ormsgpack.unpackb(message)
 
             if _should_stop(data):
@@ -170,6 +184,4 @@ async def aiter_websocket_audio(
                 yield audio
 
         except WebSocketDisconnect:
-            if send_error is not None:
-                raise send_error from None
             raise WebSocketError("WebSocket disconnected unexpectedly")

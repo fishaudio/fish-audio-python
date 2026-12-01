@@ -20,6 +20,7 @@ from httpx_ws import AsyncWebSocketSession, WebSocketSession
 from fishaudio import AsyncFishAudio, FishAudio, TTSConfig
 from fishaudio.core import AsyncClientWrapper, ClientWrapper
 from fishaudio.exceptions import WebSocketError
+from fishaudio.resources import tts as tts_module
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import StartEvent, TTSRequest
 
@@ -1294,3 +1295,116 @@ class TestWhichOutcomeWins:
             with pytest.raises(TypeError):
                 await asyncio.wait_for(consume(client), 3)
             assert server.connection is None  # raised before connecting
+
+
+def close_once(sent_failed):
+    """Waits until a send of the client has failed, then closes the
+    connection (code 1000) without a finish."""
+
+    def script(conn):
+        conn.recv()  # start
+        assert sent_failed.wait(5)
+        time.sleep(0.1)  # the client has recorded its send error by now
+        conn.close(1000)
+
+    return script
+
+
+def _fail_text_sends_and_signal(monkeypatch, session_class, is_async=False):
+    """Like _fail_text_sends; also sets the returned event when one fails."""
+    error = RuntimeError("send failed")
+    sent_failed = threading.Event()
+    real_send = session_class.send_bytes
+
+    if is_async:
+
+        async def send(self, data):
+            if ormsgpack.unpackb(data).get("event") == "text":
+                sent_failed.set()
+                raise error
+            return await real_send(self, data)
+
+    else:
+
+        def send(self, data):
+            if ormsgpack.unpackb(data).get("event") == "text":
+                sent_failed.set()
+                raise error
+            return real_send(self, data)
+
+    monkeypatch.setattr(session_class, "send_bytes", send)
+    return error, sent_failed
+
+
+class _CleanupAbort(BaseException):
+    pass
+
+
+class TestFailedSendWhileReceiving:
+    """A send that fails while the receive is already waiting is still the
+    reason given when the connection then closes. The receive does not poll
+    here (_POLL_SECONDS is long), so only the close wakes it."""
+
+    def test_sync(self, monkeypatch):
+        monkeypatch.setattr(tts_module, "_POLL_SECONDS", 30)
+        error, sent_failed = _fail_text_sends_and_signal(monkeypatch, WebSocketSession)
+        with serving(close_once(sent_failed)) as (server, client):
+            thread, result = _consume_in_thread(client, iter(["hello"]))
+            thread.join(5)
+            assert not thread.is_alive()
+            server.stop()
+        assert result.get("error") is error
+
+    async def test_async(self, monkeypatch):
+        monkeypatch.setattr(tts_module, "_POLL_SECONDS", 30)
+        error, sent_failed = _fail_text_sends_and_signal(
+            monkeypatch, AsyncWebSocketSession, is_async=True
+        )
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(_aiter("hello"))]
+
+        async with aserving(close_once(sent_failed)) as (server, client):
+            with pytest.raises(RuntimeError) as raised:
+                await asyncio.wait_for(consume(client), 5)
+            server.stop()
+        assert raised.value is error
+
+
+class TestCleanupNeverDecides:
+    """What closing text_stream raises is logged, not raised: it is not how
+    the stream ended. KeyboardInterrupt and SystemExit still propagate."""
+
+    def test_sync_close(self):
+        def text_stream():
+            try:
+                yield "first"
+            finally:
+                raise _CleanupAbort
+
+        items = text_stream()
+        next(items)
+        tts_module._close_text_stream(items)  # does not raise
+
+    def test_sync_close_keyboard_interrupt_propagates(self):
+        def text_stream():
+            try:
+                yield "first"
+            finally:
+                raise KeyboardInterrupt
+
+        items = text_stream()
+        next(items)
+        with pytest.raises(KeyboardInterrupt):
+            tts_module._close_text_stream(items)
+
+    async def test_async_close(self):
+        async def text_stream():
+            try:
+                yield "first"
+            finally:
+                raise _CleanupAbort
+
+        items = text_stream()
+        await items.__anext__()
+        await tts_module._aclose_text_stream(items)  # does not raise
