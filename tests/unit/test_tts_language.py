@@ -1064,3 +1064,58 @@ class TestAsyncBaseExceptionFromTextStream:
                 await asyncio.wait_for(consume(client), 3)
             server.stop()
         assert raised.value is error
+
+
+class TestAsyncCancellationOfTextStream:
+    """A cancellation from text_stream reaches the caller as WebSocketError,
+    never as a cancellation of the caller's own task."""
+
+    async def test_cancelled_in_aiter(self):
+        class Texts:
+            def __aiter__(self):
+                future = asyncio.get_running_loop().create_future()
+                future.cancel()
+                return future.result()  # raises CancelledError
+
+        async def consume(client):
+            return [c async for c in client.tts.stream_websocket(Texts())]
+
+        async with aserving(waiting_script) as (server, client):
+            with pytest.raises(WebSocketError, match="cancelled"):
+                await asyncio.wait_for(consume(client), 3)
+            server.stop()
+
+    async def test_cancelled_just_before_the_end_is_seen(self):
+        """The sender is cancelled by text_stream and the stream then ends
+        before the sender's done-callback has run."""
+        awaited = asyncio.get_running_loop().create_future()
+
+        async def text_stream():
+            yield "first"
+            await awaited
+
+        async def steps(client):
+            # One task throughout: the stream's connection must be entered
+            # and left in the same task.
+            stream = client.tts.stream_websocket(text_stream())
+            try:
+                assert await stream.__anext__() == b"audio"
+                await asyncio.sleep(0.2)  # the finish is read and queued
+                awaited.cancel()
+                await asyncio.sleep(0)  # the sender ends; its callback is pending
+                with pytest.raises(WebSocketError, match="cancelled"):
+                    await stream.__anext__()
+            finally:
+                await stream.aclose()
+
+        async with aserving(audio_then_finish_after_text_script) as (server, client):
+            await asyncio.wait_for(steps(client), 5)
+            server.stop()
+
+
+def audio_then_finish_after_text_script(conn):
+    """Sends audio and finishes once the first text has arrived."""
+    while conn.recv().get("event") != "text":
+        pass
+    conn.send({"event": "audio", "audio": b"audio"})
+    conn.send({"event": "finish", "reason": "stop"})

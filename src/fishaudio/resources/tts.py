@@ -118,6 +118,17 @@ def _close_text_stream(text_stream: object) -> None:
             logger.debug("Closing text_stream failed", exc_info=True)
 
 
+def _from_text_stream(error: BaseException) -> BaseException:
+    """The error to raise to the caller for one from the async text_stream.
+
+    A cancellation of text_stream is reported as WebSocketError: raised as it
+    is, it would look like a cancellation of the caller's own task.
+    """
+    if isinstance(error, asyncio.CancelledError):
+        return WebSocketError("text_stream was cancelled before the stream ended")
+    return error
+
+
 async def _aclose_text_stream(text_stream: object) -> None:
     """Close an async-generator text_stream. Other iterables are left alone."""
     if inspect.isasyncgen(text_stream):
@@ -1304,7 +1315,7 @@ class AsyncTTSClient:
 
             def text_stream_failed(error: BaseException) -> None:
                 if not stopped.is_set() and not failure:
-                    failure.append(error)
+                    failure.append(_from_text_stream(error))
                     receiver_task.cancel()
 
             async def sender() -> None:
@@ -1373,11 +1384,7 @@ class AsyncTTSClient:
                 # stopped: a cancellation before that is not ours (for
                 # example text_stream awaited something that was cancelled).
                 if task.cancelled():
-                    text_stream_failed(
-                        WebSocketError(
-                            "text_stream was cancelled before the stream ended"
-                        )
-                    )
+                    text_stream_failed(asyncio.CancelledError())
 
             sender_task = asyncio.create_task(sender())
             sender_task.add_done_callback(sender_done)
@@ -1401,6 +1408,10 @@ class AsyncTTSClient:
                 if sender_error:
                     raise sender_error[0]
                 if sender_task.done():
+                    # Checked here, not only in sender_done: that callback
+                    # may not have run yet.
+                    if sender_task.cancelled():
+                        raise _from_text_stream(asyncio.CancelledError())
                     await sender_task  # anything not recorded above
             finally:
                 # Runs when the stream ends: it finished, it raised (an
