@@ -315,6 +315,44 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | `client.voices` | Voice management | `list()`, `get()`, `create()`, `update()`, `delete()` |
 | `client.account` | Account info | `get_credits()`, `get_package()` |
 
+## Tracing
+
+To continue your trace in the Fish Audio API, send a W3C `traceparent` header on each request. Use one of the ways below. A `traceparent` that the OpenTelemetry instrumentation sends replaces one you set yourself.
+
+**With OpenTelemetry**, configure a tracer provider and enable [`opentelemetry-instrumentation-httpx`](https://pypi.org/project/opentelemetry-instrumentation-httpx/). HTTP calls and the WebSocket handshakes of `tts.stream_websocket()` and `asr.stream_websocket()` then carry the current trace: the same trace id, under a client span that the instrumentation creates. A WebSocket stream connects when you first iterate it, so iterate it inside your span.
+
+```python
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+
+HTTPXClientInstrumentor().instrument()
+```
+
+**Without OpenTelemetry**, pass the header with each call:
+
+```python
+from fishaudio.core import RequestOptions, WebSocketOptions
+
+headers = {"traceparent": traceparent}
+audio = client.tts.convert(text="Hello!", request_options=RequestOptions(additional_headers=headers))
+stream = client.tts.stream_websocket(text_chunks(), ws_options=WebSocketOptions(additional_headers=headers))
+```
+
+Or give the client an `httpx_client` with a request event hook, which runs for HTTP calls and WebSocket handshakes alike (with `AsyncFishAudio`, use an `httpx.AsyncClient` and an async hook). A client you pass in keeps its own settings, so set its `timeout`: httpx's default is 5 seconds.
+
+```python
+import httpx
+
+def add_traceparent(request):
+    request.headers["traceparent"] = current_traceparent()
+
+http_client = httpx.Client(
+    base_url="https://api.fish.audio",
+    timeout=240.0,
+    event_hooks={"request": [add_traceparent]},
+)
+client = FishAudio(httpx_client=http_client)
+```
+
 ## Error Handling
 
 ```python
@@ -337,6 +375,19 @@ except FishAudioError as e:
     print(f"API error: {e}")
 ```
 
+Every `APIError` carries the headers of the error response. When you contact support, include the trace id and the error code. Either can be absent.
+
+```python
+from fishaudio.exceptions import APIError
+
+try:
+    audio = client.tts.convert(text="Hello!")
+except APIError as e:
+    print(e.headers.get("x-fish-trace-id"), e.headers.get("x-fish-error-code"))
+```
+
+A `tts.stream_websocket` handshake that the server refuses raises `httpx_ws.WebSocketUpgradeError`; read the same headers from `e.response.headers`.
+
 ### Trace IDs
 
 Responses to speech and transcription requests carry an `x-fish-trace-id` header. Include it when you contact support about a request, also one that succeeded but sounds wrong. The stream that `tts.stream()` returns has the response headers:
@@ -350,6 +401,7 @@ finally:
 ```
 
 The same `headers` attribute is on the streams of `tts.stream_with_timestamps()` and `asr.stream_websocket()` (empty until the connection opens on the first iteration), and on the results of `tts.convert_with_timestamps()` and `asr.transcribe()` (the latter also has `request_id`). `tts.convert()` returns only the audio; use `tts.stream()` as above when you need the headers. `tts.stream_websocket()` does not expose them yet.
+
 
 ## Resources
 

@@ -19,21 +19,28 @@ from fishaudio.exceptions import (
 )
 
 from .request_options import RequestOptions
+from .websocket_options import WebSocketOptions
 
 
-def _api_error(status: int, message: str, body: Optional[str] = None) -> APIError:
+def _api_error(
+    status: int,
+    message: str,
+    body: Optional[str] = None,
+    headers: Optional[httpx.Headers] = None,
+) -> APIError:
     """Build the exception that matches an HTTP error status."""
+    error_class = APIError
     if status == 401:
-        return AuthenticationError(status, message, body)
-    if status == 403:
-        return PermissionError(status, message, body)
-    if status == 404:
-        return NotFoundError(status, message, body)
-    if status == 429:
-        return RateLimitError(status, message, body)
-    if status >= 500:
-        return ServerError(status, message, body)
-    return APIError(status, message, body)
+        error_class = AuthenticationError
+    elif status == 403:
+        error_class = PermissionError
+    elif status == 404:
+        error_class = NotFoundError
+    elif status == 429:
+        error_class = RateLimitError
+    elif status >= 500:
+        error_class = ServerError
+    return error_class(status, message, body, headers)
 
 
 def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
@@ -76,7 +83,10 @@ def _raise_for_status(response: httpx.Response) -> None:
         message = data.get("message") or data.get("detail")
 
     raise _api_error(
-        status, message or text or httpx.codes.get_reason_phrase(status), text
+        status,
+        message or text or httpx.codes.get_reason_phrase(status),
+        text,
+        response.headers,
     )
 
 
@@ -190,7 +200,8 @@ class BaseClientWrapper:
         name whatever its case, so the two are never sent side by side. The
         exception is ``User-Agent``: one in ``additional_headers`` (any
         casing), or else one set on a user-supplied httpx client, is appended
-        to the SDK's own.
+        to the SDK's own. ``Authorization`` and ``User-Agent`` are each sent
+        once: given in two spellings, the last one given is used.
         """
         headers: dict[str, str] = {"Authorization": f"Bearer {self.api_key}"}
         # Read from the client on every call, so a User-Agent changed on a
@@ -199,10 +210,16 @@ class BaseClientWrapper:
         caller = _caller_user_agent(getattr(self, "_client", None))
         extra = {}
         for name, value in (additional_headers or {}).items():
-            if name.lower() == "user-agent":
+            lowered = name.lower()
+            if lowered == "user-agent":
                 caller = value
-            else:
-                extra[name] = value
+                continue
+            if lowered == "authorization":
+                # Sent once: with two spellings, the last one given wins,
+                # as for User-Agent.
+                for given in [k for k in extra if k.lower() == lowered]:
+                    del extra[given]
+            extra[name] = value
         replaced = {name.lower() for name in extra}
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
         headers.update(extra)
@@ -236,6 +253,29 @@ class BaseClientWrapper:
             if isinstance(params, dict):
                 params.update(request_options.additional_query_params)
                 kwargs["params"] = params
+
+
+def _handshake_headers(
+    client_wrapper: BaseClientWrapper,
+    model: str,
+    ws_options: Optional[WebSocketOptions],
+) -> httpx.Headers:
+    """Build the headers of a WebSocket handshake, as for an HTTP call.
+
+    ``ws_options.additional_headers`` go through ``get_headers()``: an
+    ``Authorization`` there replaces the API key and a ``User-Agent`` is
+    appended to the SDK's own, in any casing. ``model`` is the method's
+    argument, whatever the additional headers say.
+    """
+    additional = {
+        name: value
+        for name, value in (
+            (ws_options.additional_headers if ws_options else None) or {}
+        ).items()
+        if name.lower() != "model"
+    }
+    additional["model"] = model
+    return httpx.Headers(client_wrapper.get_headers(additional))
 
 
 class ClientWrapper(BaseClientWrapper):
