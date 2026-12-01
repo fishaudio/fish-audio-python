@@ -1,8 +1,12 @@
 """Shared types used across the SDK."""
 
+import sys
 import warnings
-from typing import Generic, Literal, TypeVar
+from collections.abc import Mapping
+from types import FrameType
+from typing import Generic, Literal, Optional, TypeVar
 
+import httpx
 from pydantic import BaseModel
 
 # Type variable for generic pagination
@@ -21,21 +25,95 @@ class PaginatedResponse(BaseModel, Generic[T]):
     items: list[T]
 
 
+# Response headers of a result model are kept as a plain instance attribute,
+# not as a pydantic field: they are not part of the response body, so they
+# stay out of model_dump(), equality and the model's schema.
+def _set_response_headers(model: BaseModel, headers: httpx.Headers) -> None:
+    object.__setattr__(model, "_response_headers", headers)
+
+
+def _get_response_headers(model: BaseModel) -> httpx.Headers:
+    return model.__dict__.get("_response_headers", httpx.Headers())
+
+
 # Model types
 Model = Literal["s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3"]
 
-# Deprecated models
-DEPRECATED_MODELS = {"speech-1.5", "speech-1.6"}
+# Deprecated models, mapped to the warning shown when one is used.
+_SPEECH_1_MESSAGE = "Model '{model}' is deprecated. Use 's2.1-pro' instead."
+_S1_MESSAGE = (
+    "Model 's1' is deprecated and will be retired on December 31, 2026. "
+    "After that date, requests that specify 's1' are served by 's2.1-pro' "
+    "and billed as 's2.1-pro'. Use 's2.1-pro' instead."
+)
+_TRANSCRIBE_1_MESSAGE = (
+    "Model 'transcribe-1' is deprecated and will be retired on December 31, "
+    "2026. After that date, requests that specify 'transcribe-1' are served "
+    "by 'transcribe-1-pro' and billed as 'transcribe-1-pro'. "
+    "Use 'transcribe-1-pro' instead."
+)
+
+DEPRECATED_TTS_MODELS: dict[str, str] = {
+    "speech-1.5": _SPEECH_1_MESSAGE.format(model="speech-1.5"),
+    "speech-1.6": _SPEECH_1_MESSAGE.format(model="speech-1.6"),
+    "s1": _S1_MESSAGE,
+}
+DEPRECATED_ASR_MODELS: dict[str, str] = {
+    "transcribe-1": _TRANSCRIBE_1_MESSAGE,
+}
+# All deprecated model IDs (TTS and ASR).
+DEPRECATED_MODELS = frozenset(DEPRECATED_TTS_MODELS) | frozenset(DEPRECATED_ASR_MODELS)
 
 
-def warn_if_deprecated_model(model: str) -> None:
-    """Emit a deprecation warning if a legacy model is used."""
-    if model in DEPRECATED_MODELS:
-        warnings.warn(
-            f"Model '{model}' is deprecated. Use 's2.1-pro' instead.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
+def _in_package(frame: FrameType) -> bool:
+    # By module name, not file path: a path such as "src//fishaudio" or a
+    # symlink would not match a file path prefix.
+    name = frame.f_globals.get("__name__")
+    # exec() with other globals, or interpreter shutdown, can leave no str name.
+    if not isinstance(name, str):
+        return False
+    return name == "fishaudio" or name.startswith("fishaudio.")
+
+
+def _stacklevel_outside_package() -> int:
+    """Return the stacklevel of the first frame outside the fishaudio package.
+
+    Counted for a ``warnings.warn`` call made by the caller of this function,
+    so the warning points at the user's code whichever SDK method was called.
+    """
+    getframe = getattr(sys, "_getframe", None)
+    if getframe is None:  # Not CPython: the caller of the SDK method, usually.
+        return 3
+    level = 1
+    frame: Optional[FrameType] = getframe(1)  # The function that calls warnings.warn.
+    while frame is not None and _in_package(frame):
+        frame = frame.f_back
+        level += 1
+    return level
+
+
+def warn_if_deprecated_model(
+    model: Optional[str], deprecated: Mapping[str, str] = DEPRECATED_TTS_MODELS
+) -> None:
+    """Emit a FutureWarning if ``model`` is a key of ``deprecated``.
+
+    ``deprecated`` maps the deprecated models of one API to their messages:
+    DEPRECATED_TTS_MODELS (the default) or DEPRECATED_ASR_MODELS.
+
+    FutureWarning, unlike DeprecationWarning, is shown by default in any
+    module, so applications that call the SDK see it. The warning is
+    attributed to the line that called the SDK method (for an async method,
+    the line that awaited it), so Python's warning filters decide how often it
+    is shown: by default once per such line, so a loop does not repeat it. A
+    coroutine scheduled with asyncio.create_task or gather runs from asyncio's
+    own code, so its warning is attributed there and shown once in all.
+    """
+    if model is None:
+        return
+    message = deprecated.get(model)
+    if message is None:
+        return
+    warnings.warn(message, FutureWarning, stacklevel=_stacklevel_outside_package())
 
 
 # Audio format types
