@@ -102,13 +102,13 @@ class ASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
-            model: ASR model, e.g. "transcribe-1-pro" (recommended). Sent as the
+            model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
                 If not provided and request_options sets no ``model`` header, the
                 request runs on the API's default model, transcribe-1.
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
-                with no ``model`` header, are served by transcribe-1-pro.
+                with no ``model`` header, are served by transcribe-2-pro.
                 Passing "transcribe-1" emits a FutureWarning.
             request_options: Request-level overrides
 
@@ -124,7 +124,7 @@ class ASRClient:
                 audio_bytes = f.read()
 
             result = client.asr.transcribe(
-                audio=audio_bytes, model="transcribe-1-pro"
+                audio=audio_bytes, model="transcribe-2-pro"
             )
             print(result.text)
             for segment in result.segments:
@@ -299,13 +299,13 @@ class AsyncASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
-            model: ASR model, e.g. "transcribe-1-pro" (recommended). Sent as the
+            model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
                 If not provided and request_options sets no ``model`` header, the
                 request runs on the API's default model, transcribe-1.
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
-                with no ``model`` header, are served by transcribe-1-pro.
+                with no ``model`` header, are served by transcribe-2-pro.
                 Passing "transcribe-1" emits a FutureWarning.
             request_options: Request-level overrides
 
@@ -321,7 +321,7 @@ class AsyncASRClient:
                 audio_bytes = await f.read()
 
             result = await client.asr.transcribe(
-                audio=audio_bytes, model="transcribe-1-pro"
+                audio=audio_bytes, model="transcribe-2-pro"
             )
             print(result.text)
             for segment in result.segments:

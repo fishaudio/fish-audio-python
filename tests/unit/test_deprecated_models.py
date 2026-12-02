@@ -21,14 +21,14 @@ from fishaudio.types.shared import warn_if_deprecated_model
 
 S1_MESSAGE = (
     "Model 's1' is deprecated and will be retired on December 31, 2026. "
-    "After that date, requests that specify 's1' are served by 's2.1-pro' "
-    "and billed as 's2.1-pro'. Use 's2.1-pro' instead."
+    "After that date, requests that specify 's1' are served by 's3-pro' "
+    "and billed as 's3-pro'. Use 's3-pro' instead."
 )
 TRANSCRIBE_1_MESSAGE = (
     "Model 'transcribe-1' is deprecated and will be retired on December 31, "
     "2026. After that date, requests that specify 'transcribe-1' are served "
-    "by 'transcribe-1-pro' and billed as 'transcribe-1-pro'. "
-    "Use 'transcribe-1-pro' instead."
+    "by 'transcribe-2-pro' and billed as 'transcribe-2-pro'. "
+    "Use 'transcribe-2-pro' instead."
 )
 
 
@@ -327,7 +327,8 @@ class TestWarningFilters:
 class TestCurrentModelsDoNotWarn:
     @pytest.mark.parametrize("call", SYNC_TTS, ids=_ids)
     @pytest.mark.parametrize(
-        "model", ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"]
+        "model",
+        ["s3-pro", "s3-pro-free", "s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"],
     )
     def test_sync_tts(self, call, model):
         with warnings.catch_warnings():
@@ -337,7 +338,8 @@ class TestCurrentModelsDoNotWarn:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("call", ASYNC_TTS, ids=_ids)
     @pytest.mark.parametrize(
-        "model", ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"]
+        "model",
+        ["s3-pro", "s3-pro-free", "s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"],
     )
     async def test_async_tts(self, call, model):
         with warnings.catch_warnings():

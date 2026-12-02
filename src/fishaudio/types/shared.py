@@ -36,21 +36,25 @@ def _get_response_headers(model: BaseModel) -> httpx.Headers:
     return model.__dict__.get("_response_headers", httpx.Headers())
 
 
-# Model types
-Model = Literal["s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3", "s3-pro"]
+# Model types. "s3-pro-free" is the free tier of S3 Pro (fair-use limits, no
+# latency="low"). "s2.1-pro-free" is its earlier name: the API still accepts it
+# and serves it with s3-pro-free.
+Model = Literal[
+    "s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3", "s3-pro", "s3-pro-free"
+]
 
 # Deprecated models, mapped to the warning shown when one is used.
 _SPEECH_1_MESSAGE = "Model '{model}' is deprecated. Use 's3-pro' instead."
 _S1_MESSAGE = (
     "Model 's1' is deprecated and will be retired on December 31, 2026. "
-    "After that date, requests that specify 's1' are served by 's2.1-pro' "
-    "and billed as 's2.1-pro'. Use 's2.1-pro' instead."
+    "After that date, requests that specify 's1' are served by 's3-pro' "
+    "and billed as 's3-pro'. Use 's3-pro' instead."
 )
 _TRANSCRIBE_1_MESSAGE = (
     "Model 'transcribe-1' is deprecated and will be retired on December 31, "
     "2026. After that date, requests that specify 'transcribe-1' are served "
-    "by 'transcribe-1-pro' and billed as 'transcribe-1-pro'. "
-    "Use 'transcribe-1-pro' instead."
+    "by 'transcribe-2-pro' and billed as 'transcribe-2-pro'. "
+    "Use 'transcribe-2-pro' instead."
 )
 
 DEPRECATED_TTS_MODELS: dict[str, str] = {

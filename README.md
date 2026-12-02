@@ -102,10 +102,12 @@ s21_audio = client.tts.convert(
     model="s2.1-pro",
 )
 
-# Free to use, including on a new account with no API credit
+# S3 Pro Free: the same model at $0 under fair-use limits, for testing and
+# prototyping, including on a $0 API balance. The earlier name "s2.1-pro-free"
+# is still accepted and is served by s3-pro-free.
 free_audio = client.tts.convert(
     text="Free speech",
-    model="s2.1-pro-free",
+    model="s3-pro-free",
 )
 
 # Drama 3: our most expressive model (uses API credit)
@@ -180,26 +182,26 @@ with client.tts.stream_with_timestamps(text="Long content...", format="opus") as
 
 Text without words (only punctuation, or a sound tag such as `[sigh]`) still produces audio, but the API has no timings for it: `segments` is then empty and `result.duration` is `None`.
 
-`s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s2.1-pro` and `transcribe-1-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
+`s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s3-pro` and `transcribe-2-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/text-to-speech)
 
 ### Speech-to-Text
 
 ```python
-# transcribe-1-pro is the recommended model; without model, the request runs on transcribe-1,
-# which is deprecated and will be retired on December 31, 2026.
+# transcribe-2-pro is the recommended model; without model, the request runs on transcribe-1,
+# which is deprecated and will be retired on December 31, 2026 (then served by transcribe-2-pro).
 with open("meeting.wav", "rb") as f:
-    result = client.asr.transcribe(audio=f.read(), model="transcribe-1-pro")
+    result = client.asr.transcribe(audio=f.read(), model="transcribe-2-pro")
 
-# On transcribe-1-pro, text keeps <|speaker:N|> markers; speaker_turns has clean text per speaker.
+# On transcribe-2-pro, text keeps <|speaker:N|> markers; speaker_turns has clean text per speaker.
 print(result.text)
 
 # Word-level timestamps
 for segment in result.segments:
     print(f"[{segment.start:.2f}s - {segment.end:.2f}s] {segment.text}")
 
-# Speaker turns (transcribe-1-pro, returned with timestamps)
+# Speaker turns (transcribe-2-pro, returned with timestamps)
 for turn in result.speaker_turns or []:
     print(f"[{turn.start:.2f}s - {turn.end:.2f}s] {turn.speaker}: {turn.text}")
 
