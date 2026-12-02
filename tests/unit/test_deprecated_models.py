@@ -260,7 +260,7 @@ class TestWarningFilters:
 
         assert [str(w.message) for w in _deprecation_warnings(record)] == [
             S1_MESSAGE,
-            "Model 'speech-1.5' is deprecated. Use 's2.1-pro' instead.",
+            "Model 'speech-1.5' is deprecated. Use 's3-pro' instead.",
         ]
 
     def test_always_filter_shows_every_call(self):

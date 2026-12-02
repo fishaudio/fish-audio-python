@@ -37,10 +37,10 @@ def _get_response_headers(model: BaseModel) -> httpx.Headers:
 
 
 # Model types
-Model = Literal["s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3"]
+Model = Literal["s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3", "s3-pro"]
 
 # Deprecated models, mapped to the warning shown when one is used.
-_SPEECH_1_MESSAGE = "Model '{model}' is deprecated. Use 's2.1-pro' instead."
+_SPEECH_1_MESSAGE = "Model '{model}' is deprecated. Use 's3-pro' instead."
 _S1_MESSAGE = (
     "Model 's1' is deprecated and will be retired on December 31, 2026. "
     "After that date, requests that specify 's1' are served by 's2.1-pro' "

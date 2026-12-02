@@ -168,7 +168,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AudioStream:
         """
@@ -259,7 +259,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> bytes:
         """
@@ -323,7 +323,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampStream:
         """
@@ -412,7 +412,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampResult:
         """
@@ -479,7 +479,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         max_workers: int = 10,
         ws_options: Optional[WebSocketOptions] = None,
     ) -> Iterator[bytes]:
@@ -643,7 +643,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncAudioStream:
         """
@@ -737,7 +737,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> bytes:
         """
@@ -802,7 +802,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncTTSTimestampStream:
         """
@@ -892,7 +892,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampResult:
         """
@@ -960,7 +960,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
-        model: Union[Model, str] = "s2.1-pro",
+        model: Union[Model, str] = "s3-pro",
         ws_options: Optional[WebSocketOptions] = None,
     ):
         """
