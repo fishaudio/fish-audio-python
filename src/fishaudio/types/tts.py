@@ -68,7 +68,8 @@ class TTSConfig(BaseModel):
         normalize: Whether to normalize/clean the input text. Default: True
         chunk_length: Characters per generation chunk. Range: 100-300. Default: 200.
             Lower values = faster initial response, higher values = better quality
-        latency: Generation mode. Options: "normal" (higher quality), "balanced" (faster). Default: "balanced"
+        latency: Generation mode. Options: "normal" (higher quality), "balanced" (faster),
+            "low" (earlier first audio on s3-pro). Default: "balanced"
         reference_id: Voice model ID from fish.audio (e.g., "802e3bc2b27e49c2995d23ef70e6ac89").
             Find IDs in voice URLs or via voices.list()
         references: List of reference audio samples for instant voice cloning. Default: []
@@ -129,6 +130,7 @@ class TTSRequest(BaseModel):
         reference_id: Voice model ID for using a specific voice. Default: None
         normalize: Whether to normalize/clean the input text. Default: True
         latency: Generation mode. Options: "normal", "balanced". Default: "balanced"
+            "low" is also accepted; it gives earlier first audio on s3-pro.
         prosody: Speech speed and volume settings. Default: None
         top_p: Nucleus sampling for token selection. Range: 0.0-1.0. Default: 0.7
         temperature: Randomness in generation. Range: 0.0-1.0. Default: 0.7

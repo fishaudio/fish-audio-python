@@ -132,5 +132,7 @@ TrainMode = Literal["fast"]
 # Model state types
 ModelState = Literal["created", "training", "trained", "failed"]
 
-# Latency modes
-LatencyMode = Literal["normal", "balanced"]
+# Latency modes. "low" gives earlier first audio on s3-pro. It is not available
+# on s3-pro-free, which accepts it without a speed-up; s2.1-pro showed no
+# speed-up either.
+LatencyMode = Literal["low", "normal", "balanced"]

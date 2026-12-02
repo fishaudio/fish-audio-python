@@ -415,6 +415,21 @@ class TestTTSClient:
         payload = ormsgpack.unpackb(call_args[1]["content"])
         assert payload["latency"] == "normal"
 
+    def test_convert_with_low_latency(self, tts_client, mock_client_wrapper):
+        """latency="low", as a parameter or in the config, is sent as "low"."""
+        mock_response = Mock()
+        mock_response.iter_bytes.return_value = iter([b"audio"])
+        mock_client_wrapper.request.return_value = mock_response
+
+        tts_client.convert(text="Hello", latency="low")
+        payload = ormsgpack.unpackb(mock_client_wrapper.request.call_args[1]["content"])
+        assert payload["latency"] == "low"
+
+        mock_response.iter_bytes.return_value = iter([b"audio"])
+        tts_client.convert(text="Hello", config=TTSConfig(latency="low"))
+        payload = ormsgpack.unpackb(mock_client_wrapper.request.call_args[1]["content"])
+        assert payload["latency"] == "low"
+
     def test_convert_with_speed_parameter(self, tts_client, mock_client_wrapper):
         """Test TTS with speed as direct parameter."""
         mock_response = Mock()

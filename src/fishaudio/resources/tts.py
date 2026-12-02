@@ -179,7 +179,7 @@ class TTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -273,7 +273,7 @@ class TTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -339,7 +339,7 @@ class TTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -428,7 +428,7 @@ class TTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -493,7 +493,7 @@ class TTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -654,7 +654,7 @@ class AsyncTTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -751,7 +751,7 @@ class AsyncTTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -818,7 +818,7 @@ class AsyncTTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -908,7 +908,7 @@ class AsyncTTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
@@ -973,7 +973,7 @@ class AsyncTTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
             model: TTS model to use. Deprecated models ("s1", which will be
