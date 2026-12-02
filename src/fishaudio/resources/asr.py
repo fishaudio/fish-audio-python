@@ -13,6 +13,7 @@ from fishaudio.core import (
     RequestOptions,
     WebSocketOptions,
 )
+from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.types import (
     ASRContext,
     ASRRealtimeConfig,
@@ -168,7 +169,7 @@ class ASRClient:
         drafts: Optional[bool] = None,
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
-        config: ASRRealtimeConfig = ASRRealtimeConfig(),
+        config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
     ) -> ASRRealtimeStream:
@@ -255,7 +256,7 @@ class ASRClient:
             ```
         """
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = self._client.get_headers({"model": model})
+        headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client
 
         return ASRRealtimeStream(
@@ -365,7 +366,7 @@ class AsyncASRClient:
         drafts: Optional[bool] = None,
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
-        config: ASRRealtimeConfig = ASRRealtimeConfig(),
+        config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
     ) -> AsyncASRRealtimeStream:
@@ -452,7 +453,7 @@ class AsyncASRClient:
             ```
         """
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = self._client.get_headers({"model": model})
+        headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client
 
         return AsyncASRRealtimeStream(

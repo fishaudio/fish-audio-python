@@ -1,0 +1,59 @@
+"""Annotations on the public stream classes resolve at runtime."""
+
+import typing
+
+import pytest
+from typing_extensions import Self
+
+from fishaudio.core.iterators import (
+    AsyncAudioStream,
+    AsyncTTSTimestampStream,
+    AudioStream,
+    TTSTimestampStream,
+)
+from fishaudio.resources.asr_realtime import ASRRealtimeStream, AsyncASRRealtimeStream
+
+STREAM_CLASSES = [
+    AudioStream,
+    AsyncAudioStream,
+    TTSTimestampStream,
+    AsyncTTSTimestampStream,
+    ASRRealtimeStream,
+    AsyncASRRealtimeStream,
+]
+
+
+def _methods(cls):
+    for name, member in vars(cls).items():
+        if isinstance(member, property):
+            yield f"{cls.__name__}.{name}", member.fget
+        elif callable(member):
+            yield f"{cls.__name__}.{name}", member
+
+
+STREAM_METHODS = [m for cls in STREAM_CLASSES for m in _methods(cls)]
+
+
+@pytest.mark.parametrize(
+    "method",
+    [method for _, method in STREAM_METHODS],
+    ids=[name for name, _ in STREAM_METHODS],
+)
+def test_stream_method_annotations_resolve(method):
+    typing.get_type_hints(method)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        AudioStream.__enter__,
+        AsyncAudioStream.__aenter__,
+        ASRRealtimeStream.__enter__,
+        AsyncASRRealtimeStream.__aenter__,
+        TTSTimestampStream.__enter__,
+        AsyncTTSTimestampStream.__aenter__,
+    ],
+    ids=lambda method: method.__qualname__,
+)
+def test_enter_methods_resolve_to_self(method):
+    assert typing.get_type_hints(method) == {"return": Self}

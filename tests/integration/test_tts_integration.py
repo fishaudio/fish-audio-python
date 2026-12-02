@@ -4,6 +4,7 @@ from typing import get_args
 
 import pytest
 
+from fishaudio.exceptions import APIError
 from fishaudio.types import Prosody, TTSConfig
 from fishaudio.types.shared import AudioFormat, Model
 
@@ -75,11 +76,12 @@ class TestTTSIntegration:
         # This might succeed with silence or fail - test behavior
         try:
             audio = client.tts.convert(text="")
+        except APIError:
+            # If the API refuses it, that's also acceptable
+            pass
+        else:
             # If it succeeds, verify we get something
             assert isinstance(audio, bytes)
-        except Exception:
-            # If it fails, that's also acceptable
-            pass
 
 
 class TestAsyncTTSIntegration:
