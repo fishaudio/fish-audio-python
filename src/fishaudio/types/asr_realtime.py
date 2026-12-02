@@ -46,8 +46,12 @@ class ASRResults(BaseModel):
         tag_audio_events: Sound tags such as ``[laughter]`` in the text. Server default: True
         text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
             and times: "written" (digits and symbols, "$25 at 3:30 pm") or "spoken"
-            (words, "twenty five dollars at three thirty pm"). ``transcribe-stream-1``
-            refuses the field with invalid_config. Server default: "written"
+            (words, "twenty five dollars at three thirty pm"). Server default:
+            "written". ``transcribe-stream-1`` refuses the field: in the session's
+            config, with an invalid_config error that ends the session
+            (ASRRealtimeError); in a mid-session ``configure``, with a configured
+            event whose ok is False, and the session goes on without any of that
+            update applied
         vad_events: Send vad events (voice activity, up to 10 per second). Server default: False
         eot_events: Send eot_prob events (end-of-turn likelihood). Server default: False
     """

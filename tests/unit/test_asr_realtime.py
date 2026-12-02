@@ -287,6 +287,19 @@ class TestEncoding:
             "text_format": "spoken",
         }
 
+    def test_text_format_argument_is_validated_like_the_model_field(self):
+        with pytest.raises(ValueError):
+            _realtime_config(
+                ASRRealtimeConfig(),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                text_format="Written",  # type: ignore[arg-type]
+            )
+
     def test_audio_is_packed_as_msgpack_bin(self):
         packed = encode_message(b"\x01\x02\x03")
         assert ormsgpack.unpackb(packed) == {"type": "audio", "data": b"\x01\x02\x03"}

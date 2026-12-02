@@ -5,6 +5,7 @@ from typing import Optional, Union
 
 import ormsgpack
 from httpx_ws import aconnect_ws, connect_ws
+from pydantic import TypeAdapter
 
 from fishaudio.core import (
     OMIT,
@@ -48,6 +49,11 @@ def _requested_model(
     return None
 
 
+# Checks the direct text_format argument as ASRResults(text_format=...) would,
+# so a typo fails before the connection opens.
+_TEXT_FORMAT = TypeAdapter(ASRTextFormat)
+
+
 def _realtime_config(
     config: ASRRealtimeConfig,
     *,
@@ -76,7 +82,7 @@ def _realtime_config(
         if diarize is not None:
             config.results.diarize = diarize
         if text_format is not None:
-            config.results.text_format = text_format
+            config.results.text_format = _TEXT_FORMAT.validate_python(text_format)
     if terms is not None:
         config.context = config.context or ASRContext()
         config.context.terms = terms
