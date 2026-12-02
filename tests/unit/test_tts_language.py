@@ -1918,12 +1918,14 @@ class TestPairsOfFaultsInOneWait:
             raise error
 
         def script(conn):
-            while conn.recv().get("event") != "text":
-                pass
-            assert failed.wait(5)
-            time.sleep(0.1)
-            conn.send({"event": "error", "error": "server failed"})
-            conn.wait_gone()
+            # The client may have left by the time the server speaks.
+            with contextlib.suppress(Exception):
+                while conn.recv().get("event") != "text":
+                    pass
+                assert failed.wait(5)
+                time.sleep(0.1)
+                conn.send({"event": "error", "error": "server failed"})
+                conn.wait_gone()
 
         with serving(script) as (server, client):
             thread, result = _consume_in_thread(client, text_stream())
@@ -1945,12 +1947,14 @@ class TestPairsOfFaultsInOneWait:
             raise error
 
         def script(conn):
-            while conn.recv().get("event") != "text":
-                pass
-            assert failed.wait(5)
-            time.sleep(0.1)
-            conn.send({"event": "finish", "reason": "stop"})
-            conn.wait_gone()
+            # The client may have left by the time the server speaks.
+            with contextlib.suppress(Exception):
+                while conn.recv().get("event") != "text":
+                    pass
+                assert failed.wait(5)
+                time.sleep(0.1)
+                conn.send({"event": "finish", "reason": "stop"})
+                conn.wait_gone()
 
         with serving(script) as (server, client):
             thread, result = _consume_in_thread(client, text_stream())
@@ -1970,12 +1974,14 @@ class TestPairsOfFaultsInOneWait:
             raise error
 
         def script(conn):
-            while conn.recv().get("event") != "text":
-                pass
-            assert failed.wait(5)
-            time.sleep(0.1)
-            conn.send({"event": "error", "error": "server failed"})
-            conn.wait_gone()
+            # The client may have left by the time the server speaks.
+            with contextlib.suppress(Exception):
+                while conn.recv().get("event") != "text":
+                    pass
+                assert failed.wait(5)
+                time.sleep(0.1)
+                conn.send({"event": "error", "error": "server failed"})
+                conn.wait_gone()
 
         async def consume(client):
             return [c async for c in client.tts.stream_websocket(text_stream())]
@@ -2176,3 +2182,75 @@ class TestAsyncTextStreamFailsThenServerFinish:
                 await asyncio.wait_for(consume(client), 5)
             server.stop()
         assert raised.value is error
+
+
+class TestAsyncSessionEndsWithoutAnOutcome:
+    async def test_cancelled_handshake_is_raised_not_waited_on(self):
+        """A request hook that awaits a cancelled future (a shared token
+        refresh that was cancelled, say) ends the handshake with
+        CancelledError, which is not an Exception: the session task ends
+        without queueing an outcome. The read raises it, as before the
+        session task existed, instead of waiting forever."""
+
+        async def refresh_token(request):
+            future = asyncio.get_running_loop().create_future()
+            future.cancel()
+            await future
+
+        async def text_stream():
+            yield "hello"
+
+        async with httpx.AsyncClient(
+            base_url="https://unit.test", event_hooks={"request": [refresh_token]}
+        ) as http:
+            client = AsyncFishAudio(api_key="test", httpx_client=http)
+            stream = client.tts.stream_websocket(text_stream())
+            read = asyncio.ensure_future(stream.__anext__())
+            done, _ = await asyncio.wait({read}, timeout=2)
+            if not done:
+                read.cancel()
+            await asyncio.gather(read, return_exceptions=True)
+            assert done, "the read waited for an outcome that will not come"
+            assert read.cancelled()
+            await stream.aclose()
+
+
+class TestAsyncSenderAfterTheStreamEnds:
+    async def test_text_stream_is_not_read_again(self, monkeypatch):
+        """aclose() while a write has finished but the sender has not yet
+        resumed: the sender stops before its next read."""
+        reads = []
+        written = asyncio.Event()
+        release = asyncio.Event()
+
+        async def text_stream():
+            reads.append("first")
+            yield "first"
+            reads.append("second")
+            yield "second"
+
+        real_send = AsyncWebSocketSession.send_bytes
+
+        async def send(self, data):
+            await real_send(self, data)
+            if ormsgpack.unpackb(data).get("text") == "first":
+                written.set()
+                await release.wait()
+
+        monkeypatch.setattr(AsyncWebSocketSession, "send_bytes", send)
+
+        def script(conn):
+            with contextlib.suppress(Exception):
+                while conn.recv().get("event") != "text":
+                    pass
+                conn.send({"event": "audio", "audio": b"audio"})
+                conn.wait_gone()
+
+        async with aserving(script) as (server, client):
+            stream = client.tts.stream_websocket(text_stream())
+            assert await asyncio.wait_for(stream.__anext__(), 5) == b"audio"
+            await asyncio.wait_for(written.wait(), 5)
+            release.set()  # the sender can resume, but has not yet
+            await stream.aclose()
+            server.stop()
+        assert reads == ["first"]

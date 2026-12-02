@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import binascii
+import contextlib
 import functools
 import inspect
 import json
@@ -1312,7 +1313,7 @@ class AsyncTTSClient:
         )
         try:
             while True:
-                item = await chunks.get()
+                item = await _next_chunk(chunks, session)
                 chunks.task_done()
                 if failure:
                     raise failure[0]
@@ -1335,6 +1336,34 @@ class AsyncTTSClient:
                     {session}, timeout=_SENDER_CLEANUP_SECONDS + _CLOSE_WRITE_SECONDS
                 )
             session.add_done_callback(_retrieve_exception)
+
+
+async def _next_chunk(
+    chunks: "asyncio.Queue[Any]", session: "asyncio.Task[None]"
+) -> Any:
+    """The next item the session task queued.
+
+    The session queues _End last whenever it ends by itself. One ended by a
+    BaseException that is not an Exception (a handshake whose request hook
+    was cancelled, for example) queues nothing, so waiting on the queue alone
+    would wait forever: wait for the queue and the session together, as
+    asr_realtime.py does, and raise what ended the session.
+    """
+    getter = asyncio.ensure_future(chunks.get())
+    try:
+        await asyncio.wait({getter, session}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        if not getter.done():
+            getter.cancel()
+    if getter.done() and not getter.cancelled():
+        return getter.result()
+    with contextlib.suppress(asyncio.QueueEmpty):
+        return chunks.get_nowait()
+    if session.cancelled():
+        raise asyncio.CancelledError()
+    error = session.exception()
+    assert error is not None  # a session that returns has queued _End
+    raise error
 
 
 async def _run_tts_session(
@@ -1387,7 +1416,9 @@ async def _run_tts_session(
                     except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
                         text_stream_failed(e)
                         return
-                    while True:
+                    # Checked before each read as well as after it: once the
+                    # stream is over, text_stream is not read again.
+                    while not stopped.is_set():
                         # From the first read on, closing it is the SDK's.
                         read_from = True
                         try:
