@@ -30,7 +30,7 @@ The official Python library for the Fish Audio API
 ```bash
 pip install fish-audio-sdk
 
-# With audio playback utilities
+# To play audio without FFmpeg (adds sounddevice and soundfile)
 pip install "fish-audio-sdk[utils]"
 ```
 
@@ -56,15 +56,12 @@ client = FishAudio(api_key="your_api_key")
 
 ```python
 from fishaudio import FishAudio
-from fishaudio.utils import play, save
+from fishaudio.utils import save
 
 client = FishAudio()
 
-# Generate audio
+# Generate audio (MP3 by default) and save it to a file
 audio = client.tts.convert(text="Hello, world!")
-
-# Play or save
-play(audio)
 save(audio, "output.mp3")
 ```
 
@@ -73,17 +70,29 @@ save(audio, "output.mp3")
 ```python
 import asyncio
 from fishaudio import AsyncFishAudio
-from fishaudio.utils import play, save
+from fishaudio.utils import save
 
 
 async def main():
     client = AsyncFishAudio()
     audio = await client.tts.convert(text="Hello, world!")
-    play(audio)
     save(audio, "output.mp3")
 
 
 asyncio.run(main())
+```
+
+**Playing the audio (optional):** `play` runs the `ffplay` program from [FFmpeg](https://ffmpeg.org/download.html), which must be on your `PATH`; without it, `play` raises `DependencyError`. To play without FFmpeg, install the `[utils]` extra (on Linux, `sounddevice` also needs the PortAudio library, such as `libportaudio2`) and pass `use_ffmpeg=False`.
+
+```python
+from fishaudio.utils import play
+
+with open("output.mp3", "rb") as f:
+    audio = f.read()
+
+play(audio)  # needs ffplay on PATH
+# Or, without FFmpeg, after pip install "fish-audio-sdk[utils]":
+# play(audio, use_ffmpeg=False)
 ```
 
 ## Core Features
@@ -144,7 +153,7 @@ config = TTSConfig(
     prosody=Prosody(speed=1.2, volume=-5),
     reference_id="933563129e564b19a115bedd57b7406a",
     format="wav",
-    latency="balanced",
+    latency="balanced",  # or "normal" (quality), "low" (earlier first audio on s3-pro)
 )
 
 # Reuse across generations
