@@ -1,5 +1,6 @@
 """Tests for TTS namespace client."""
 
+import typing
 from unittest.mock import AsyncMock, Mock
 
 import ormsgpack
@@ -8,6 +9,7 @@ import pytest
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import Prosody, ReferenceAudio, TTSConfig
+from fishaudio.types.shared import Model
 
 
 @pytest.fixture
@@ -86,6 +88,12 @@ class TestTTSClient:
         mock_client_wrapper.request.assert_called_once()
         call_args = mock_client_wrapper.request.call_args
         assert call_args[1]["headers"]["model"] == "s3-pro"
+
+    def test_model_type_names_the_free_tier(self):
+        """The Model type names s3-pro-free and keeps its earlier name."""
+        names = typing.get_args(Model)
+        assert "s3-pro-free" in names
+        assert "s2.1-pro-free" in names
 
     @pytest.mark.parametrize("model", ["s3-pro-free", "s2.1-pro-free"])
     def test_convert_with_free_model(self, tts_client, mock_client_wrapper, model):
