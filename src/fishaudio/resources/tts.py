@@ -728,7 +728,7 @@ class TTSClient:
                         # CancelledError is not taken for success.
                         try:
                             items = iter(text_stream)
-                        except BaseException as e:
+                        except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
                             failure.append(e)
                             return
                         while not stopped.is_set():
@@ -743,7 +743,7 @@ class TTSClient:
                                         ormsgpack.packb(CloseEvent().model_dump())
                                     )
                                 return
-                            except BaseException as e:
+                            except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
                                 if not stopped.is_set():
                                     failure.append(e)
                                 return
@@ -753,11 +753,11 @@ class TTSClient:
                                 # Normalize strings to TextEvent
                                 event = _normalize_to_event(item)
                                 message = ormsgpack.packb(event.model_dump())
-                            except BaseException as e:
+                            except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
                                 failure.append(e)
                                 return
                             ws.send_bytes(message)
-                    except BaseException as e:
+                    except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
                         # A send error. Recorded before the cleanup below,
                         # which can take a while, so the receive loop sees it
                         # at once.
@@ -1384,7 +1384,7 @@ async def _run_tts_session(
                         return
                     try:
                         items = text_stream.__aiter__()
-                    except BaseException as e:
+                    except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
                         text_stream_failed(e)
                         return
                     while True:
@@ -1410,7 +1410,7 @@ async def _run_tts_session(
                                 raise
                             text_stream_failed(e)
                             return
-                        except BaseException as e:
+                        except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
                             # BaseException too (GeneratorExit, ...): an
                             # interrupted text_stream is not a success.
                             text_stream_failed(e)
@@ -1418,7 +1418,7 @@ async def _run_tts_session(
                         await ws.send_bytes(message)
                     if not stopped.is_set():
                         await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - re-raised to the consumer
                     # A send error. Recorded before the cleanup below, which
                     # can take a while, so the receive loop sees it at once.
                     if not stopped.is_set():
@@ -1460,7 +1460,7 @@ async def _run_tts_session(
                     # Checked here, not only in sender_done: that callback may
                     # not have run yet.
                     error = _from_text_stream(asyncio.CancelledError())
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - re-raised to the consumer
                 # Leave the connection block without an exception: newer
                 # httpx-ws wraps one that crosses it in an ExceptionGroup.
                 error = e
@@ -1479,6 +1479,6 @@ async def _run_tts_session(
                     await asyncio.wait_for(ws.close(), _CLOSE_WRITE_SECONDS)
                 except Exception:  # includes the timeout
                     logger.debug("Close frame was not sent", exc_info=True)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - re-raised to the consumer
         error = error or e  # keep the stream's own error over one from closing
     await chunks.put(_End(error))

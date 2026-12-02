@@ -1006,7 +1006,7 @@ class TestRoundThreeEdgeCases:
 
         gen = text_stream()
         with serving(early_finish_script) as (server, client):
-            thread, result = _consume_in_thread(client, gen)
+            thread, _ = _consume_in_thread(client, gen)
             thread.join(3)
             assert not thread.is_alive()
             gate.set()
