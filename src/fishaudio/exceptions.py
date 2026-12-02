@@ -40,11 +40,10 @@ class APIError(FishAudioError):
 
     def __reduce__(self):
         # Pickle (worker pools, multiprocessing) rebuilds an exception from
-        # its args, which hold only the formatted text.
-        return (
-            type(self),
-            (self.status, self.message, self.body, self.headers.multi_items()),
-        )
+        # its args, which hold only the formatted text. The headers go as
+        # they are (raw bytes kept); __dict__ carries the rest (notes too).
+        args = (self.status, self.message, self.body, self.headers)
+        return (type(self), args, self.__dict__)
 
 
 class AuthenticationError(APIError):
@@ -127,4 +126,4 @@ class DependencyError(FishAudioError):
         )
 
     def __reduce__(self):
-        return (type(self), (self.dependency, self.install_command))
+        return (type(self), (self.dependency, self.install_command), self.__dict__)

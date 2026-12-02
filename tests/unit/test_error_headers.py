@@ -207,3 +207,15 @@ def test_dependency_error_survives_pickle():
 
     copy = pickle.loads(pickle.dumps(DependencyError("sounddevice", "pip install x")))
     assert (copy.dependency, copy.install_command) == ("sounddevice", "pip install x")
+
+
+def test_error_pickle_keeps_raw_header_bytes_and_extra_state():
+    headers = httpx.Headers([(b"x-raw", b"\xff"), (b"x-fish-trace-id", b"t")])
+    error = AuthenticationError(401, "Unauthorized", headers=headers)
+    error.job = "job 42"  # extra state a caller attached, as add_note does
+    copy = pickle.loads(pickle.dumps(error))
+    assert copy.headers.raw == error.headers.raw
+    assert copy.job == "job 42"
+    if hasattr(error, "add_note"):  # Python 3.11+
+        error.add_note("job 42")
+        assert pickle.loads(pickle.dumps(error)).__notes__ == ["job 42"]
