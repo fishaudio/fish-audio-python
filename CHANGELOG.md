@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.8.0...fish-audio-sdk-v1.8.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **tts:** accept latency "low"; save to a file first in the README quick start ([#204](https://github.com/fishaudio/fish-audio-python/issues/204)) ([01a82d2](https://github.com/fishaudio/fish-audio-python/commit/01a82d2503e36a843b5935ae36d74c3995aac454))
+
 ## [1.8.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.7.0...fish-audio-sdk-v1.8.0) (2026-12-02)
 
 
