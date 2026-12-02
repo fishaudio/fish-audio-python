@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.8.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.7.0...fish-audio-sdk-v1.8.0) (2026-12-02)
+
+
+### Features
+
+* **errors:** expose response headers on APIError ([#188](https://github.com/fishaudio/fish-audio-python/issues/188)) ([47a9c09](https://github.com/fishaudio/fish-audio-python/commit/47a9c090491d96a1baf0c1a40ff988074f930a4e))
+* expose response headers on streams and results ([#190](https://github.com/fishaudio/fish-audio-python/issues/190)) ([573a0da](https://github.com/fishaudio/fish-audio-python/commit/573a0da6be784c10a48d055a583dc1fa687a2bf8))
+* **tts:** add s3-pro and make it the default model ([#199](https://github.com/fishaudio/fish-audio-python/issues/199)) ([df37ced](https://github.com/fishaudio/fish-audio-python/commit/df37ced769138324d441b970420d32da8adbec50))
+* **websocket:** accept additional handshake headers in WebSocketOptions ([#186](https://github.com/fishaudio/fish-audio-python/issues/186)) ([5b364b6](https://github.com/fishaudio/fish-audio-python/commit/5b364b6cc906343eb49fa54ba061871f0829cad5))
+
+
+### Bug Fixes
+
+* raise APIError for every error response body ([#196](https://github.com/fishaudio/fish-audio-python/issues/196)) ([f8c5c71](https://github.com/fishaudio/fish-audio-python/commit/f8c5c715155351785960076c6fac55cd7499a3a9))
+* warn when a retiring model (s1, transcribe-1) is used ([#179](https://github.com/fishaudio/fish-audio-python/issues/179)) ([7994959](https://github.com/fishaudio/fish-audio-python/commit/7994959cdc6cdc2d129333fe116a265e54ecbb66))
+
+
+### Documentation
+
+* name s3-pro-free as the free tier and correct retirement targets ([#203](https://github.com/fishaudio/fish-audio-python/issues/203)) ([4de221f](https://github.com/fishaudio/fish-audio-python/commit/4de221fdd4c4328fcac486a2f549ca898acfe26c))
+
 ## [1.7.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.6.0...fish-audio-sdk-v1.7.0) (2026-11-27)
 
 
