@@ -94,6 +94,12 @@ def iter_websocket_audio(
             data = ormsgpack.unpackb(message)
 
             if _should_stop(data):
+                # A finish does not hide a sender failure already recorded:
+                # the server may have finished on the text sent before it.
+                if sender_failed is not None:
+                    error = sender_failed()
+                    if error is not None:
+                        raise error
                 break
 
             audio = _process_audio_event(data)
@@ -147,6 +153,12 @@ async def aiter_websocket_audio(
             data = ormsgpack.unpackb(message)
 
             if _should_stop(data):
+                # A finish does not hide a sender failure already recorded:
+                # the server may have finished on the text sent before it.
+                if sender_failed is not None:
+                    error = sender_failed()
+                    if error is not None:
+                        raise error
                 break
 
             audio = _process_audio_event(data)

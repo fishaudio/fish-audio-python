@@ -524,7 +524,10 @@ class TTSClient:
 
         Args:
             text_stream: Iterator of text chunks to stream. If it raises, the
-                stream raises that exception.
+                stream raises that exception. If the stream ends while
+                text_stream is blocked waiting for its next item, the worker
+                thread stays until that read returns, which can keep the
+                process from exiting.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -545,7 +548,9 @@ class TTSClient:
 
         Raises:
             WebSocketError: When the server reports an error (for example an
-                invalid language tag) or the connection closes unexpectedly.
+                invalid language tag) or closes the connection before it
+                finishes. A connection that breaks without a close raises
+                httpx_ws.WebSocketNetworkError.
 
         Example:
             ```python
@@ -1045,7 +1050,9 @@ class AsyncTTSClient:
 
         Args:
             text_stream: Async iterator of text chunks to stream. If it raises,
-                the stream raises that exception.
+                the stream raises that exception; if it is cancelled from
+                inside, the stream raises WebSocketError("text_stream was
+                cancelled").
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -1065,7 +1072,9 @@ class AsyncTTSClient:
 
         Raises:
             WebSocketError: When the server reports an error (for example an
-                invalid language tag) or the connection closes unexpectedly.
+                invalid language tag) or closes the connection before it
+                finishes. A connection that breaks without a close raises
+                httpx_ws.WebSocketNetworkError.
 
         Example:
             ```python

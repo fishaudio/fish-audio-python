@@ -8,6 +8,7 @@ actually sends.
 import asyncio
 import contextlib
 import threading
+import time
 
 import httpx
 import ormsgpack
@@ -297,3 +298,51 @@ class TestStreamWebsocketEnds:
             assert done, "stream_websocket did not end"
             assert read.cancelled()
             await stream.aclose()
+
+    def test_text_stream_error_before_a_finish(self):
+        """The server finishes on the text sent before text_stream failed:
+        the failure is still raised, as on main."""
+        error = ValueError("source failed")
+        failed = threading.Event()
+
+        def text_stream():
+            yield "Hola"
+            failed.set()
+            raise error
+
+        with serving(_finish_once(failed)) as (server, client):
+            _, raised = _consume(client, text_stream())
+            server.stop()
+        assert raised is error
+
+    async def test_async_text_stream_error_before_a_finish(self):
+        error = ValueError("source failed")
+        failed = threading.Event()
+
+        async def text_stream():
+            yield "Hola"
+            failed.set()
+            raise error
+
+        async with aserving(_finish_once(failed)) as (server, client):
+            with pytest.raises(ValueError) as raised:
+                await _aconsume(client, text_stream())
+            server.stop()
+        assert raised.value is error
+
+
+def _finish_once(failed):
+    """After the first text, wait until text_stream has failed, then send
+    audio and a normal finish at once (well within the receive's poll)."""
+
+    def script(conn):
+        with contextlib.suppress(Exception):
+            while conn.recv().get("event") != "text":
+                pass
+            assert failed.wait(5)
+            time.sleep(0.05)  # the sender records the failure meanwhile
+            conn.send({"event": "audio", "audio": b"audio"})
+            conn.send({"event": "finish", "reason": "stop"})
+            conn.wait_gone()
+
+    return script
