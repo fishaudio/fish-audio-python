@@ -26,10 +26,13 @@ def play(
     Args:
         audio: Audio bytes or iterable of bytes
         notebook: Use Jupyter notebook playback (IPython.display.Audio)
-        use_ffmpeg: Use ffplay for playback (default, falls back to sounddevice)
+        use_ffmpeg: Play with ffplay (the default). If ffplay is not
+            installed, DependencyError is raised; there is no fallback. If
+            ffplay is installed but fails, playback falls back to sounddevice.
+            False plays with sounddevice (the ``[utils]`` extra).
 
     Raises:
-        DependencyError: If required playback tool is not installed
+        DependencyError: If the playback tool to use is not installed
 
     Examples:
         ```python
@@ -44,7 +47,7 @@ def play(
         # In Jupyter notebook
         play(audio, notebook=True)
 
-        # Force sounddevice fallback
+        # Play with sounddevice instead of ffplay
         play(audio, use_ffmpeg=False)
         ```
     """

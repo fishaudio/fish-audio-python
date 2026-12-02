@@ -377,9 +377,9 @@ client = FishAudio(httpx_client=http_client)
 
 ```python
 from fishaudio.exceptions import (
+    APIError,
     AuthenticationError,
     RateLimitError,
-    ValidationError,
     FishAudioError,
 )
 
@@ -389,11 +389,14 @@ except AuthenticationError:
     print("Invalid API key")
 except RateLimitError:
     print("Rate limit exceeded")
-except ValidationError as e:
-    print(f"Invalid request: {e}")
+except APIError as e:
+    # Any other error response, such as 400 for a request the API rejects
+    print(f"API error {e.status}: {e.message}")
 except FishAudioError as e:
-    print(f"API error: {e}")
+    print(f"Error: {e}")
 ```
+
+A value the SDK can check before sending, such as a `speed` outside 0.5 to 2.0, raises pydantic's `ValidationError` instead, and no request is sent. `fishaudio.exceptions.ValidationError` is not raised by the SDK.
 
 Every `APIError` carries the headers of the error response. When you contact support, include the trace id and the error code. Either can be absent.
 

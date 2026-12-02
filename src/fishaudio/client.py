@@ -30,8 +30,7 @@ class FishAudio:
         # Generate speech
         audio = client.tts.convert(text="Hello world")
         with open("output.mp3", "wb") as f:
-            for chunk in audio:
-                f.write(chunk)
+            f.write(audio)
 
         # List voices
         voices = client.voices.list(page_size=20)
@@ -114,16 +113,17 @@ class AsyncFishAudio:
 
     Example:
         ```python
+        import asyncio
+
         from fishaudio import AsyncFishAudio
 
         async def main():
             client = AsyncFishAudio(api_key="your_api_key")
 
             # Generate speech
-            audio = client.tts.convert(text="Hello world")
-            async with aiofiles.open("output.mp3", "wb") as f:
-                async for chunk in audio:
-                    await f.write(chunk)
+            audio = await client.tts.convert(text="Hello world")
+            with open("output.mp3", "wb") as f:
+                f.write(audio)
 
             # List voices
             voices = await client.voices.list(page_size=20)
