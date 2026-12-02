@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Optional
 
 import httpx
+from typing_extensions import Self
 
 from fishaudio.types.shared import _set_response_headers
 from fishaudio.types.tts import (
@@ -84,7 +85,7 @@ class AudioStream:
             if self._on_close is not None:
                 self._on_close()
 
-    def __enter__(self) -> "AudioStream":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -107,10 +108,7 @@ class AudioStream:
             ```
         """
         try:
-            chunks = []
-            for chunk in self._iter:
-                chunks.append(chunk)
-            return b"".join(chunks)
+            return b"".join(self._iter)
         finally:
             self.close()
 
@@ -186,7 +184,7 @@ class AsyncAudioStream:
             if self._on_close is not None:
                 await self._on_close()
 
-    async def __aenter__(self) -> "AsyncAudioStream":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -348,7 +346,7 @@ class TTSTimestampStream:
             if self._on_close is not None:
                 self._on_close()
 
-    def __enter__(self) -> "TTSTimestampStream":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -478,7 +476,7 @@ class AsyncTTSTimestampStream:
             if self._on_close is not None:
                 await self._on_close()
 
-    async def __aenter__(self) -> "AsyncTTSTimestampStream":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:

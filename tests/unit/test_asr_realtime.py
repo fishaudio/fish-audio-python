@@ -550,7 +550,7 @@ class TestSyncSession:
             pytest.raises(ASRRealtimeError) as exc_info,
         ):
             for event in client.asr.stream_websocket(endless_audio()):
-                events.append(event)
+                events.append(event)  # noqa: PERF402 - keeps events yielded before the error
         server.stop()
 
         assert [event.type for event in events] == ["session_started", "error"]
@@ -695,11 +695,13 @@ class TestSyncSession:
     )
     def test_refused_upgrade_raises_api_error(self, status, error_class):
         with (
-            serving(lambda conn: None, reject_status=status) as (server, client),
+            serving(lambda conn: None, reject_status=status) as (_server, client),
             pytest.raises(error_class) as exc_info,
         ):
             list(client.asr.stream_websocket(iter([CHUNK])))
         assert exc_info.value.status == status
+        assert exc_info.value.headers["x-fish-trace-id"] == "trace-123"
+        assert exc_info.value.headers["x-fish-error-code"] == "invalid_api_key"
 
     def test_leaving_the_loop_early_closes_the_connection(self):
         with serving(open_ended_script) as (server, client):
@@ -1082,6 +1084,8 @@ class TestAsyncSession:
                 async for _ in client.asr.stream_websocket(aiter_chunks(CHUNK)):
                     pass
         assert exc_info.value.status == status
+        assert exc_info.value.headers["x-fish-trace-id"] == "trace-123"
+        assert exc_info.value.headers["x-fish-error-code"] == "invalid_api_key"
 
     async def test_leaving_the_loop_early_closes_the_connection(self):
         async with aserving(open_ended_script) as (server, client):

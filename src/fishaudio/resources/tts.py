@@ -23,6 +23,7 @@ from fishaudio.core import (
 )
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
 from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.core.iterators import (
     AsyncAudioStream,
     AsyncTTSTimestampStream,
@@ -236,7 +237,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AudioStream:
@@ -332,7 +333,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> bytes:
@@ -399,7 +400,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampStream:
@@ -491,7 +492,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampResult:
@@ -561,7 +562,7 @@ class TTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         max_workers: int = 10,
         ws_options: Optional[WebSocketOptions] = None,
@@ -694,6 +695,7 @@ class TTSClient:
 
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
+        headers = _handshake_headers(self._client, model, ws_options)
 
         executor = ThreadPoolExecutor(max_workers=max_workers)
         sender_future: Optional[Future[None]] = None
@@ -703,7 +705,7 @@ class TTSClient:
             with connect_ws(
                 "/v1/tts/live",
                 client=self._client.client,
-                headers=self._client.get_headers({"model": model}),
+                headers=headers,
                 **ws_kwargs,
             ) as ws:
                 stopped = threading.Event()
@@ -824,7 +826,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncAudioStream:
@@ -923,7 +925,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> bytes:
@@ -991,7 +993,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncTTSTimestampStream:
@@ -1084,7 +1086,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampResult:
@@ -1155,7 +1157,7 @@ class AsyncTTSClient:
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
         language: Optional[str] = None,
-        config: TTSConfig = TTSConfig(),
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s2.1-pro",
         ws_options: Optional[WebSocketOptions] = None,
     ):
@@ -1285,12 +1287,13 @@ class AsyncTTSClient:
 
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
+        headers = _handshake_headers(self._client, model, ws_options)
 
         connect = functools.partial(
             aconnect_ws,
             "/v1/tts/live",
             client=self._client.client,
-            headers=self._client.get_headers({"model": model}),
+            headers=headers,
             **ws_kwargs,
         )
         # Set when the stream ends. Cancelling the sender is not enough on

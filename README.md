@@ -75,11 +75,13 @@ import asyncio
 from fishaudio import AsyncFishAudio
 from fishaudio.utils import play, save
 
+
 async def main():
     client = AsyncFishAudio()
     audio = await client.tts.convert(text="Hello, world!")
     play(audio)
     save(audio, "output.mp3")
+
 
 asyncio.run(main())
 ```
@@ -115,8 +117,7 @@ drama_audio = client.tts.convert(
 ```python
 # Use a specific voice by ID
 audio = client.tts.convert(
-    text="Custom voice",
-    reference_id="802e3bc2b27e49c2995d23ef70e6ac89"
+    text="Custom voice", reference_id="802e3bc2b27e49c2995d23ef70e6ac89"
 )
 ```
 
@@ -125,7 +126,7 @@ audio = client.tts.convert(
 ```python
 audio = client.tts.convert(
     text="Speaking faster!",
-    speed=1.5  # 1.5x speed
+    speed=1.5,  # 1.5x speed
 )
 ```
 
@@ -150,7 +151,7 @@ config = TTSConfig(
     prosody=Prosody(speed=1.2, volume=-5),
     reference_id="933563129e564b19a115bedd57b7406a",
     format="wav",
-    latency="balanced"
+    latency="balanced",
 )
 
 # Reuse across generations
@@ -222,10 +223,12 @@ print(result.language_code)  # e.g. "en"
 ```python
 import wave
 
+
 def audio_chunks():
     with wave.open("speech.wav", "rb") as wav:  # 16-bit mono PCM, 16 kHz
         while chunk := wav.readframes(640):  # 40 ms
             yield chunk
+
 
 # diarize=False gives plain text; by default it starts with a speaker tag: "<|speaker:0|> Hello."
 for event in client.asr.stream_websocket(
@@ -253,6 +256,7 @@ def text_chunks():
     yield "this is "
     yield "streaming!"
 
+
 audio_stream = client.tts.stream_websocket(text_chunks(), latency="balanced")
 play(audio_stream)
 ```
@@ -263,10 +267,12 @@ play(audio_stream)
 import asyncio
 from fishaudio import AsyncFishAudio
 
+
 async def text_chunks():
     yield "Hello, "
     yield "this is "
     yield "streaming!"
+
 
 async def main():
     client = AsyncFishAudio()
@@ -275,6 +281,7 @@ async def main():
     with open("output.mp3", "wb") as f:
         async for chunk in audio_stream:
             f.write(chunk)
+
 
 asyncio.run(main())
 ```
@@ -292,10 +299,7 @@ from fishaudio.types import ReferenceAudio
 with open("reference.wav", "rb") as f:
     audio = client.tts.convert(
         text="Cloned voice speaking",
-        references=[ReferenceAudio(
-            audio=f.read(),
-            text="Text spoken in reference"
-        )]
+        references=[ReferenceAudio(audio=f.read(), text="Text spoken in reference")],
     )
 ```
 
@@ -305,16 +309,11 @@ with open("reference.wav", "rb") as f:
 # Create voice model for reuse
 with open("voice_sample.wav", "rb") as f:
     voice = client.voices.create(
-        title="My Voice",
-        voices=[f.read()],
-        description="Custom voice clone"
+        title="My Voice", voices=[f.read()], description="Custom voice clone"
     )
 
 # Use the created model
-audio = client.tts.convert(
-    text="Using my saved voice",
-    reference_id=voice.id
-)
+audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 ```
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/voice-cloning)
@@ -328,6 +327,50 @@ audio = client.tts.convert(
 | `client.voices` | Voice management | `list()`, `get()`, `create()`, `update()`, `delete()` |
 | `client.account` | Account info | `get_credits()`, `get_package()` |
 
+## Tracing
+
+To continue your trace in the Fish Audio API, send a W3C `traceparent` header on each request. Use one of the ways below. A `traceparent` that the OpenTelemetry instrumentation sends replaces one you set yourself.
+
+**With OpenTelemetry**, configure a tracer provider and enable [`opentelemetry-instrumentation-httpx`](https://pypi.org/project/opentelemetry-instrumentation-httpx/). HTTP calls and the WebSocket handshakes of `tts.stream_websocket()` and `asr.stream_websocket()` then carry the current trace: the same trace id, under a client span that the instrumentation creates. A WebSocket stream connects when you first iterate it, so iterate it inside your span.
+
+```python
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+
+HTTPXClientInstrumentor().instrument()
+```
+
+**Without OpenTelemetry**, pass the header with each call:
+
+```python
+from fishaudio.core import RequestOptions, WebSocketOptions
+
+headers = {"traceparent": traceparent}
+audio = client.tts.convert(
+    text="Hello!", request_options=RequestOptions(additional_headers=headers)
+)
+stream = client.tts.stream_websocket(
+    text_chunks(), ws_options=WebSocketOptions(additional_headers=headers)
+)
+```
+
+Or give the client an `httpx_client` with a request event hook, which runs for HTTP calls and WebSocket handshakes alike (with `AsyncFishAudio`, use an `httpx.AsyncClient` and an async hook). A client you pass in keeps its own settings, so set its `timeout`: httpx's default is 5 seconds.
+
+```python
+import httpx
+
+
+def add_traceparent(request):
+    request.headers["traceparent"] = current_traceparent()
+
+
+http_client = httpx.Client(
+    base_url="https://api.fish.audio",
+    timeout=240.0,
+    event_hooks={"request": [add_traceparent]},
+)
+client = FishAudio(httpx_client=http_client)
+```
+
 ## Error Handling
 
 ```python
@@ -335,7 +378,7 @@ from fishaudio.exceptions import (
     AuthenticationError,
     RateLimitError,
     ValidationError,
-    FishAudioError
+    FishAudioError,
 )
 
 try:
@@ -350,6 +393,19 @@ except FishAudioError as e:
     print(f"API error: {e}")
 ```
 
+Every `APIError` carries the headers of the error response. When you contact support, include the trace id and the error code. Either can be absent.
+
+```python
+from fishaudio.exceptions import APIError
+
+try:
+    audio = client.tts.convert(text="Hello!")
+except APIError as e:
+    print(e.headers.get("x-fish-trace-id"), e.headers.get("x-fish-error-code"))
+```
+
+A `tts.stream_websocket` handshake that the server refuses raises `httpx_ws.WebSocketUpgradeError`; read the same headers from `e.response.headers`.
+
 ### Trace IDs
 
 Responses to speech and transcription requests carry an `x-fish-trace-id` header. Include it when you contact support about a request, also one that succeeded but sounds wrong. The stream that `tts.stream()` returns has the response headers:
@@ -363,6 +419,7 @@ finally:
 ```
 
 The same `headers` attribute is on the streams of `tts.stream_with_timestamps()` and `asr.stream_websocket()` (empty until the connection opens on the first iteration), and on the results of `tts.convert_with_timestamps()` and `asr.transcribe()` (the latter also has `request_id`). `tts.convert()` returns only the audio; use `tts.stream()` as above when you need the headers. `tts.stream_websocket()` does not expose them yet.
+
 
 ## Resources
 
