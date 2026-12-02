@@ -1,6 +1,10 @@
 """Tests for type definitions."""
 
+import typing
 from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
 
 from fishaudio.types import (
     ASRResponse,
@@ -15,6 +19,7 @@ from fishaudio.types import (
     TTSRequest,
     Voice,
 )
+from fishaudio.types.shared import LatencyMode
 
 
 class TestVoice:
@@ -189,6 +194,21 @@ class TestTTSTypes:
         assert config.min_chunk_length == 100
         assert config.condition_on_previous_chunks is False
         assert config.early_stop_threshold == 0.8
+
+    def test_latency_mode_names_every_api_value(self):
+        """LatencyMode offers the three values the API accepts, including low."""
+        assert set(typing.get_args(LatencyMode)) == {"low", "normal", "balanced"}
+
+    @pytest.mark.parametrize("latency", ["low", "normal", "balanced"])
+    def test_tts_config_and_request_accept_latency(self, latency):
+        """TTSConfig and TTSRequest accept each latency value."""
+        assert TTSConfig(latency=latency).latency == latency
+        assert TTSRequest(text="Hi", latency=latency).latency == latency
+
+    def test_tts_config_rejects_unknown_latency(self):
+        """A latency value the API does not know is rejected before sending."""
+        with pytest.raises(ValidationError):
+            TTSConfig(latency="fastest")  # ty: ignore[invalid-argument-type]
 
     def test_tts_request_defaults(self):
         """Test TTSRequest default values including new parameters."""
