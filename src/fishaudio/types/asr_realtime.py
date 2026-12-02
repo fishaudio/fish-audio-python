@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 ASRSampleRate = Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]
 TurnDetectionMode = Literal["auto", "vad", "manual"]
+ASRTextFormat = Literal["spoken", "written"]
 
 
 # Session configuration
@@ -43,6 +44,10 @@ class ASRResults(BaseModel):
         ignore_timestamps: False adds word timings to committed events. Server default: True
         diarize: Speaker tags such as ``<|speaker:0|>`` in the text. Server default: True
         tag_audio_events: Sound tags such as ``[laughter]`` in the text. Server default: True
+        text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
+            and times: "written" (digits and symbols, "$25 at 3:30 pm") or "spoken"
+            (words, "twenty five dollars at three thirty pm"). ``transcribe-stream-1``
+            refuses the field with invalid_config. Server default: "written"
         vad_events: Send vad events (voice activity, up to 10 per second). Server default: False
         eot_events: Send eot_prob events (end-of-turn likelihood). Server default: False
     """
@@ -51,6 +56,7 @@ class ASRResults(BaseModel):
     ignore_timestamps: Optional[bool] = None
     diarize: Optional[bool] = None
     tag_audio_events: Optional[bool] = None
+    text_format: Optional[ASRTextFormat] = None
     vad_events: Optional[bool] = None
     eot_events: Optional[bool] = None
 

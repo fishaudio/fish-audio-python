@@ -265,6 +265,28 @@ class TestEncoding:
         assert merged.results == ASRResults(drafts=True, diarize=False)
         assert base.results.diarize is True
 
+    def test_text_format_is_sent_only_when_set(self):
+        def results_sent(**kw):
+            merged = _realtime_config(
+                ASRRealtimeConfig(results=ASRResults(drafts=True)),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                **kw,
+            )
+            return ormsgpack.unpackb(encode_config(merged))["results"]
+
+        # transcribe-stream-1 refuses the field, even null, so None must omit it.
+        assert results_sent() == {"drafts": True}
+        assert results_sent(text_format=None) == {"drafts": True}
+        assert results_sent(text_format="spoken") == {
+            "drafts": True,
+            "text_format": "spoken",
+        }
+
     def test_audio_is_packed_as_msgpack_bin(self):
         packed = encode_message(b"\x01\x02\x03")
         assert ormsgpack.unpackb(packed) == {"type": "audio", "data": b"\x01\x02\x03"}

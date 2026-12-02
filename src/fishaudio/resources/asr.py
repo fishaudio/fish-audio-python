@@ -21,6 +21,7 @@ from fishaudio.types import (
     ASRResponse,
     ASRResults,
     ASRSampleRate,
+    ASRTextFormat,
     ASRTurnDetection,
     TurnDetectionMode,
 )
@@ -56,6 +57,7 @@ def _realtime_config(
     drafts: Optional[bool],
     diarize: Optional[bool],
     terms: Optional[list[str]],
+    text_format: Optional[ASRTextFormat] = None,
 ) -> ASRRealtimeConfig:
     """Apply direct parameters on top of config (they win when provided)."""
     config = config.model_copy(deep=True)
@@ -67,12 +69,14 @@ def _realtime_config(
             config.turn_detection.mode = turn_detection
         if eager is not None:
             config.turn_detection.eager = eager
-    if drafts is not None or diarize is not None:
+    if drafts is not None or diarize is not None or text_format is not None:
         config.results = config.results or ASRResults()
         if drafts is not None:
             config.results.drafts = drafts
         if diarize is not None:
             config.results.diarize = diarize
+        if text_format is not None:
+            config.results.text_format = text_format
     if terms is not None:
         config.context = config.context or ASRContext()
         config.context.terms = terms
@@ -169,6 +173,7 @@ class ASRClient:
         drafts: Optional[bool] = None,
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
+        text_format: Optional[ASRTextFormat] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
@@ -204,8 +209,16 @@ class ASRClient:
                 (overrides config.results.diarize if provided)
             terms: Names, products and jargon to recognize
                 (overrides config.context.terms if provided)
+            text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
+                and times: "written" (digits and symbols, the server default) or
+                "spoken" (words, the way they were said). ``transcribe-stream-1``
+                refuses it with invalid_config. Not sent when None
+                (overrides config.results.text_format if provided)
             config: Session configuration (audio, turn detection, results, context)
-            model: Realtime speech-to-text model
+            model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
+                the default) or "transcribe-stream-2". Any other value gets a
+                transcribe-stream-1 session; the started event's
+                ``config["model"]`` names the model that serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 See WebSocketOptions class for available parameters.
 
@@ -271,6 +284,7 @@ class ASRClient:
                 drafts=drafts,
                 diarize=diarize,
                 terms=terms,
+                text_format=text_format,
             ),
             audio_stream,
         )
@@ -366,6 +380,7 @@ class AsyncASRClient:
         drafts: Optional[bool] = None,
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
+        text_format: Optional[ASRTextFormat] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
@@ -401,8 +416,16 @@ class AsyncASRClient:
                 (overrides config.results.diarize if provided)
             terms: Names, products and jargon to recognize
                 (overrides config.context.terms if provided)
+            text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
+                and times: "written" (digits and symbols, the server default) or
+                "spoken" (words, the way they were said). ``transcribe-stream-1``
+                refuses it with invalid_config. Not sent when None
+                (overrides config.results.text_format if provided)
             config: Session configuration (audio, turn detection, results, context)
-            model: Realtime speech-to-text model
+            model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
+                the default) or "transcribe-stream-2". Any other value gets a
+                transcribe-stream-1 session; the started event's
+                ``config["model"]`` names the model that serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 See WebSocketOptions class for available parameters.
 
@@ -468,6 +491,7 @@ class AsyncASRClient:
                 drafts=drafts,
                 diarize=diarize,
                 terms=terms,
+                text_format=text_format,
             ),
             audio_stream,
         )

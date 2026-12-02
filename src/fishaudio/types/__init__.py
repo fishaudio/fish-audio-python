@@ -26,6 +26,7 @@ from .asr_realtime import (
     ASRSessionStartedEvent,
     ASRSessionStats,
     ASRSpeechStartEvent,
+    ASRTextFormat,
     ASRTurnDetection,
     ASRTurnResumedEvent,
     ASRUserBackchannelEvent,
@@ -97,6 +98,7 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "ASRUserTurnTakenEvent",
     "ASRVadEvent",
     "ASRWord",
+    "ASRTextFormat",
     "TurnDetectionMode",
     # Shared types
     "AudioFormat",
