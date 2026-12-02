@@ -5,6 +5,7 @@ WebSocket handshake against the scripted server in realtime_server.py.
 """
 
 import contextlib
+import pickle
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -179,3 +180,30 @@ def test_an_error_whose_body_is_not_an_object_carries_the_headers(body):
     with pytest.raises(APIError) as caught:
         _raise_for_status(response)
     assert caught.value.headers["x-fish-trace-id"] == "trace-123"
+
+
+@pytest.mark.parametrize("error_class", [APIError, AuthenticationError, RateLimitError])
+def test_error_survives_pickle(error_class):
+    """Errors cross process boundaries (worker pools) intact."""
+    error = error_class(
+        429,
+        "Too Many Requests",
+        body='{"detail": "slow down"}',
+        headers=[("x-fish-trace-id", "t"), ("set-cookie", "a"), ("set-cookie", "b")],
+    )
+    copy = pickle.loads(pickle.dumps(error))
+    assert type(copy) is error_class
+    assert (copy.status, copy.message, copy.body) == (
+        error.status,
+        error.message,
+        error.body,
+    )
+    assert copy.headers.multi_items() == error.headers.multi_items()
+    assert str(copy) == str(error)
+
+
+def test_dependency_error_survives_pickle():
+    from fishaudio.exceptions import DependencyError
+
+    copy = pickle.loads(pickle.dumps(DependencyError("sounddevice", "pip install x")))
+    assert (copy.dependency, copy.install_command) == ("sounddevice", "pip install x")

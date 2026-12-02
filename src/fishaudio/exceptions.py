@@ -38,6 +38,14 @@ class APIError(FishAudioError):
             self.headers = httpx.Headers(headers, encoding="utf-8")
         super().__init__(f"HTTP {status}: {message}")
 
+    def __reduce__(self):
+        # Pickle (worker pools, multiprocessing) rebuilds an exception from
+        # its args, which hold only the formatted text.
+        return (
+            type(self),
+            (self.status, self.message, self.body, self.headers.multi_items()),
+        )
+
 
 class AuthenticationError(APIError):
     """Raised when authentication fails (401)."""
@@ -117,3 +125,6 @@ class DependencyError(FishAudioError):
             f"Missing required dependency: {dependency}\n"
             f"Install it with: {install_command}"
         )
+
+    def __reduce__(self):
+        return (type(self), (self.dependency, self.install_command))
