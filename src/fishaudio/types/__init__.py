@@ -1,7 +1,7 @@
 """Type definitions for the Fish Audio SDK."""
 
 from .account import Credits, Package
-from .asr import ASRResponse, ASRSegment, SpeakerTurn
+from .asr import ASRDiarize, ASRResponse, ASRSegment, ASRTextFormat, SpeakerTurn
 from .asr_realtime import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
@@ -64,7 +64,9 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "Credits",
     "Package",
     # ASR types
+    "ASRDiarize",
     "ASRResponse",
+    "ASRTextFormat",
     "ASRSegment",
     "SpeakerTurn",
     # Realtime ASR types
