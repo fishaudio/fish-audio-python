@@ -63,15 +63,16 @@ DEPRECATED_TTS_MODELS: dict[str, str] = {
     "speech-1.6": _SPEECH_1_MESSAGE.format(model="speech-1.6"),
     "s1": _S1_MESSAGE,
 }
-# A transcription sent without a model runs on the API default, transcribe-1.
+# A transcription sent without a model runs on the API default: transcribe-1
+# until 2026-12-31, transcribe-2-pro after.
 # The same words in every Fish Audio SDK.
 _NO_ASR_MODEL_MESSAGE = (
-    "No speech-to-text model was specified, so this request runs on the API "
-    "default, 'transcribe-1'. 'transcribe-1' will be retired on December 31, "
-    "2026. After that date, requests without a model are served by "
-    "'transcribe-2-pro' and billed as 'transcribe-2-pro', and transcripts can "
-    "include speaker markers and audio-event tags. Specify a model to choose "
-    "now, for example 'transcribe-2-pro'."
+    "No speech-to-text model was specified, so this request runs on the API's "
+    "default model. The default is 'transcribe-1' until it is retired on "
+    "December 31, 2026. After that date, requests without a model are served "
+    "by 'transcribe-2-pro' and billed as 'transcribe-2-pro', and transcripts "
+    "can include speaker markers and audio-event tags. Specify a model to "
+    "choose it yourself, for example 'transcribe-2-pro'."
 )
 DEPRECATED_ASR_MODELS: dict[str, str] = {
     "transcribe-1": _TRANSCRIBE_1_MESSAGE,
