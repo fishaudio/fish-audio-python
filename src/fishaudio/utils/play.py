@@ -35,9 +35,12 @@ def play(
 
     Raises:
         DependencyError: If ffplay is not installed (``use_ffmpeg=True``), or
-            the sounddevice or soundfile package is not installed when
-            sounddevice is used. Other errors importing them, such as a
-            missing PortAudio library, are raised as they are.
+            sounddevice or soundfile cannot be imported when sounddevice is
+            used: any ImportError from importing them (a missing package, or
+            a missing native binding) is raised as DependencyError, with the
+            original error chained to it. Other errors from importing them
+            (an OSError for a missing PortAudio library, say) are raised as
+            they are.
 
     Examples:
         ```python

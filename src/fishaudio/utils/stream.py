@@ -33,10 +33,11 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
         from fishaudio import FishAudio, stream
 
         client = FishAudio(api_key="...")
-        audio_stream = client.tts.stream(text="Hello world")
 
-        # Stream and play in real-time, get complete audio
-        complete_audio = stream(audio_stream)
+        # Stream and play in real-time, get complete audio. The with block
+        # closes the response even if playback fails (mpv missing, say).
+        with client.tts.stream(text="Hello world") as audio_stream:
+            complete_audio = stream(audio_stream)
 
         # Save the captured audio
         with open("output.mp3", "wb") as f:
