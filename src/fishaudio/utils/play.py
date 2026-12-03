@@ -25,11 +25,25 @@ def play(
 
     Args:
         audio: Audio bytes or iterable of bytes
-        notebook: Use Jupyter notebook playback (IPython.display.Audio)
-        use_ffmpeg: Use ffplay for playback (default, falls back to sounddevice)
+        notebook: Use Jupyter notebook playback (IPython.display.Audio).
+            ``use_ffmpeg`` is then ignored: neither ffplay nor sounddevice
+            is used.
+        use_ffmpeg: Outside notebook mode, play with ffplay (the default). If ffplay is not
+            installed, DependencyError is raised; there is no fallback.
+            Playback falls back to sounddevice only when ffplay exits with a
+            non-zero status (an ffplay that reports a problem but exits with
+            0 counts as played). False plays with sounddevice (the
+            ``[utils]`` extra).
 
     Raises:
-        DependencyError: If required playback tool is not installed
+        DependencyError: If IPython is not installed (``notebook=True``, which
+            is checked first), if ffplay is not installed (``use_ffmpeg=True``), or
+            sounddevice or soundfile cannot be imported when sounddevice is
+            used: any ImportError from importing them (a missing package, or
+            a missing native binding) is raised as DependencyError, with the
+            original error chained to it. Other errors from importing them
+            (an OSError for a missing PortAudio library, say) are raised as
+            they are.
 
     Examples:
         ```python
@@ -44,7 +58,7 @@ def play(
         # In Jupyter notebook
         play(audio, notebook=True)
 
-        # Force sounddevice fallback
+        # Play with sounddevice instead of ffplay
         play(audio, use_ffmpeg=False)
         ```
     """

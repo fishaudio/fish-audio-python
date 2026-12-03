@@ -1,5 +1,6 @@
 """HTTP client wrapper for managing requests and authentication."""
 
+import json
 import os
 import platform
 import re
@@ -74,6 +75,7 @@ def _raise_for_status(response: httpx.Response) -> None:
     If the body is a JSON object with a truthy ``message`` field, that is the
     message; otherwise its truthy ``detail`` field. In every other case the
     message is the body text, or the status phrase when the text is empty.
+    A field that is not a string is turned into JSON text.
     """
     status = response.status_code
     data, text = _read_error_body(response)
@@ -81,6 +83,10 @@ def _raise_for_status(response: httpx.Response) -> None:
     message = None
     if isinstance(data, dict):
         message = data.get("message") or data.get("detail")
+    if message and not isinstance(message, str):
+        # A structured field (a 422's list of problems, say) becomes text:
+        # APIError.message is a str. The body keeps the content as sent.
+        message = json.dumps(message, ensure_ascii=False)
 
     raise _api_error(
         status,

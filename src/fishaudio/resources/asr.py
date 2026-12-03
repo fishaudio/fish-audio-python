@@ -104,12 +104,17 @@ class ASRClient:
                 (and speaker turns, on models that return them)
             model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
-                If not provided and request_options sets no ``model`` header, the
-                request runs on the API's default model, transcribe-1.
+                When the outgoing request carries no ``model`` header (from
+                this argument, request_options, or headers set on a custom
+                httpx client), it runs on the API's default model, transcribe-1.
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                Passing "transcribe-1" emits a FutureWarning.
+                Pass model="transcribe-2-pro" to move to it now; a request
+                without a model gets no warning. "transcribe-1" given as
+                ``model``, or as a ``model`` header in request_options when
+                ``model`` is not given, emits a FutureWarning; one set only
+                in a custom httpx client's headers is not seen.
             request_options: Request-level overrides
 
         Returns:
@@ -301,12 +306,17 @@ class AsyncASRClient:
                 (and speaker turns, on models that return them)
             model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
-                If not provided and request_options sets no ``model`` header, the
-                request runs on the API's default model, transcribe-1.
+                When the outgoing request carries no ``model`` header (from
+                this argument, request_options, or headers set on a custom
+                httpx client), it runs on the API's default model, transcribe-1.
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                Passing "transcribe-1" emits a FutureWarning.
+                Pass model="transcribe-2-pro" to move to it now; a request
+                without a model gets no warning. "transcribe-1" given as
+                ``model``, or as a ``model`` header in request_options when
+                ``model`` is not given, emits a FutureWarning; one set only
+                in a custom httpx client's headers is not seen.
             request_options: Request-level overrides
 
         Returns:
