@@ -66,31 +66,102 @@ def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
     return data, text
 
 
+_EXCERPT_LIMIT = 300
+"""The most characters of a structured ``message`` or ``detail`` that are put
+in an error's message; the body keeps the whole value."""
+
+
+def _is_location(loc: object) -> bool:
+    """Whether ``loc`` is a non-empty list of strings and numbers."""
+    return (
+        isinstance(loc, list)
+        and len(loc) > 0
+        and all(
+            isinstance(part, (str, int, float)) and not isinstance(part, bool)
+            for part in loc
+        )
+    )
+
+
+def _validation_reason(entries: object) -> Optional[str]:
+    """The reason given by a list of validation entries, or None if ``entries``
+    is not one.
+
+    Each entry must be an object with a string ``msg``. The reason is each
+    ``msg``, prefixed with its ``loc`` when that is a list of strings and
+    numbers (``query.page_size: Must be at least 1``), joined with ``"; "``.
+    No other field of an entry is used: ``input`` holds the caller's own data.
+    """
+    if not isinstance(entries, list) or not entries:
+        return None
+    parts = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("msg"), str):
+            return None
+        loc = entry.get("loc")
+        if _is_location(loc):
+            parts.append(".".join(str(part) for part in loc) + ": " + entry["msg"])
+        else:
+            parts.append(entry["msg"])
+    return "; ".join(parts)
+
+
+def _excerpt(value: object) -> Optional[str]:
+    """Compact JSON text of ``value``, cut to ``_EXCERPT_LIMIT`` characters
+    with an ellipsis; None if it cannot be written as JSON."""
+    try:
+        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    except Exception:  # noqa: BLE001 - a value that cannot be written is skipped
+        return None
+    if len(text) > _EXCERPT_LIMIT:
+        text = text[:_EXCERPT_LIMIT] + "…"
+    return text
+
+
+def _reason(data: object) -> Optional[str]:
+    """The reason in a parsed error body, or None if it has none.
+
+    A truthy string ``message``, else a truthy string ``detail``. Else the
+    first truthy one of the two that is a list of validation entries, given
+    by ``_validation_reason``. Else a bounded JSON excerpt of the first truthy
+    one, never its full value.
+    """
+    if not isinstance(data, dict):
+        return None
+    fields = [data.get("message"), data.get("detail")]
+    for value in fields:
+        if value and isinstance(value, str):
+            return value
+    present = [value for value in fields if value]
+    for value in present:
+        reason = _validation_reason(value)
+        if reason:
+            return reason
+    for value in present:
+        reason = _excerpt(value)
+        if reason:
+            return reason
+    return None
+
+
 def _raise_for_status(response: httpx.Response) -> None:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
     Errors while the body is being received, such as a transport error or a body
     that fails to decompress, happen before this is called and propagate.
 
-    If the body is a JSON object with a truthy ``message`` field, that is the
-    message; otherwise its truthy ``detail`` field. In every other case the
-    message is the body text, or the status phrase when the text is empty.
-    A field that is not a string is turned into JSON text.
+    If the body is a JSON object, the message is its reason (``_reason``): a
+    string ``message`` or ``detail``, a list of validation entries given as
+    their locations and messages only, or a bounded JSON excerpt of another
+    shape. In every other case the message is the body text, or the status
+    phrase when the text is empty. ``body`` is always the text as received.
     """
     status = response.status_code
     data, text = _read_error_body(response)
 
-    message = None
-    if isinstance(data, dict):
-        message = data.get("message") or data.get("detail")
-    if message and not isinstance(message, str):
-        # A structured field (a 422's list of problems, say) becomes text:
-        # APIError.message is a str. The body keeps the content as sent.
-        message = json.dumps(message, ensure_ascii=False)
-
     raise _api_error(
         status,
-        message or text or httpx.codes.get_reason_phrase(status),
+        _reason(data) or text or httpx.codes.get_reason_phrase(status),
         text,
         response.headers,
     )

@@ -356,6 +356,5 @@ def test_a_structured_message_becomes_text_and_the_body_keeps_it():
     )
     with pytest.raises(APIError) as caught:
         _raise_for_status(response)
-    assert isinstance(caught.value.message, str)
-    assert json.loads(caught.value.message) == detail
+    assert caught.value.message == "body.text: field required"
     assert json.loads(caught.value.body)["detail"] == detail
