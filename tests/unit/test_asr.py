@@ -371,3 +371,203 @@ class TestTranscribeModel:
 
         assert seen[0].headers["model"] == "transcribe-1-pro"
         assert "model" not in seen[1].headers
+
+
+class TestTranscribeProOptions:
+    """The Pro model fields, checked on the body of the HTTP request that
+    leaves the client: MessagePack, typed as the API requires."""
+
+    @staticmethod
+    def _sync(seen, response):
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(200, json=response)
+
+        return FishAudio(
+            api_key="test-key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test.fish.audio",
+                transport=httpx.MockTransport(handler),
+            ),
+        )
+
+    @staticmethod
+    def _async(seen, response):
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(200, json=response)
+
+        return AsyncFishAudio(
+            api_key="test-key",
+            httpx_client=httpx.AsyncClient(
+                base_url="https://api.test.fish.audio",
+                transport=httpx.MockTransport(handler),
+            ),
+        )
+
+    # No model, as before: the no-model notice is not what is tested here.
+    @pytest.mark.filterwarnings("ignore::FutureWarning")
+    def test_without_options_the_body_is_unchanged(self, sample_asr_response):
+        # The exact bytes the SDK sent before these options existed.
+        seen = []
+        self._sync(seen, sample_asr_response).asr.transcribe(
+            audio=b"fake_audio", language="en"
+        )
+        assert seen[0].content == ormsgpack.packb(
+            {"audio": b"fake_audio", "ignore_timestamps": False, "language": "en"}
+        )
+
+    @pytest.mark.parametrize(
+        ("options", "sent"),
+        [
+            ({"tag_audio_events": False}, {"tag_audio_events": False}),
+            ({"diarize": False}, {"diarize": False}),
+            ({"diarize": True}, {"diarize": True}),
+            ({"diarize": "auto"}, {"diarize": "auto"}),
+            ({"num_speakers": 2}, {"num_speakers": 2}),
+            (
+                {"min_speakers": 1, "max_speakers": 3},
+                {"min_speakers": 1, "max_speakers": 3},
+            ),
+            ({"text_format": "spoken"}, {"text_format": "spoken"}),
+            ({"verbatim": False}, {"verbatim": False}),
+            (
+                {"keyterms": ["Kubernetes", "Fish Audio"]},
+                {"keyterms": ["Kubernetes", "Fish Audio"]},
+            ),
+            ({"keyterms": ("Fish Audio",)}, {"keyterms": ["Fish Audio"]}),
+            ({"keyterms": []}, {"keyterms": []}),
+        ],
+    )
+    def test_each_option_reaches_the_body_typed(
+        self, sample_asr_response, options, sent
+    ):
+        seen = []
+        self._sync(seen, sample_asr_response).asr.transcribe(
+            audio=b"fake_audio", model="transcribe-2-pro", **options
+        )
+        body = ormsgpack.unpackb(seen[0].content)
+        assert body == {"audio": b"fake_audio", "ignore_timestamps": False, **sent}
+        for name, value in sent.items():
+            assert type(body[name]) is type(value)  # bool stays bool, list an array
+
+    def test_all_options_together(self, sample_asr_response):
+        seen = []
+        options = {
+            "tag_audio_events": False,
+            "diarize": True,
+            "num_speakers": 2,
+            "text_format": "written",
+            "verbatim": True,
+            "keyterms": ["Fish Audio"],
+        }
+        self._sync(seen, sample_asr_response).asr.transcribe(
+            audio=b"a", model="transcribe-2-pro", include_timestamps=False, **options
+        )
+        assert ormsgpack.unpackb(seen[0].content) == {
+            "audio": b"a",
+            "ignore_timestamps": True,
+            **options,
+        }
+
+    @pytest.mark.parametrize(
+        "keyterms",
+        [
+            "Acme Secret Product",
+            b"Acme Secret Product",
+            {"terms": ["Acme Secret Product"]},
+            {"Acme Secret Product"},
+            (term for term in ["Acme Secret Product"]),
+        ],
+        ids=["str", "bytes", "dict", "set", "generator"],
+    )
+    def test_keyterms_not_a_sequence_of_terms_is_refused(
+        self, sample_asr_response, keyterms
+    ):
+        seen = []
+        client = self._sync(seen, sample_asr_response)
+        with pytest.raises(TypeError, match="list of terms") as exc_info:
+            client.asr.transcribe(
+                audio=b"a", model="transcribe-2-pro", keyterms=keyterms
+            )
+        assert seen == []
+        # A glossary can hold names that must not end up in logs.
+        assert "Acme" not in str(exc_info.value)
+
+    def test_keyterms_other_sequences_are_sent_as_an_array(self, sample_asr_response):
+        import collections
+
+        seen = []
+        client = self._sync(seen, sample_asr_response)
+        client.asr.transcribe(
+            audio=b"a",
+            model="transcribe-2-pro",
+            keyterms=collections.UserList(["Fish Audio", ""]),
+        )
+        # The terms themselves are the API's to check.
+        assert ormsgpack.unpackb(seen[0].content)["keyterms"] == ["Fish Audio", ""]
+
+    @pytest.mark.asyncio
+    async def test_async_sends_the_same_body(self, sample_asr_response):
+        seen_sync, seen_async = [], []
+        options = {
+            "diarize": False,
+            "tag_audio_events": False,
+            "text_format": "spoken",
+            "verbatim": False,
+            "keyterms": ("Kubernetes",),
+        }
+        self._sync(seen_sync, sample_asr_response).asr.transcribe(
+            audio=b"a", model="transcribe-2-pro", **options
+        )
+        client = self._async(seen_async, sample_asr_response)
+        await client.asr.transcribe(audio=b"a", model="transcribe-2-pro", **options)
+        assert seen_async[0].content == seen_sync[0].content
+        assert ormsgpack.unpackb(seen_async[0].content)["keyterms"] == ["Kubernetes"]
+
+    # No model, as before: the no-model notice is not what is tested here.
+    @pytest.mark.filterwarnings("ignore::FutureWarning")
+    @pytest.mark.asyncio
+    async def test_async_without_options_the_body_is_unchanged(
+        self, sample_asr_response
+    ):
+        seen = []
+        await self._async(seen, sample_asr_response).asr.transcribe(audio=b"a")
+        assert seen[0].content == ormsgpack.packb(
+            {"audio": b"a", "ignore_timestamps": False}
+        )
+
+    @pytest.mark.asyncio
+    async def test_async_keyterms_as_a_dict_is_refused(self, sample_asr_response):
+        seen = []
+        client = self._async(seen, sample_asr_response)
+        with pytest.raises(TypeError, match="list of terms"):
+            await client.asr.transcribe(
+                audio=b"a", model="transcribe-2-pro", keyterms={"terms": ["Fish Audio"]}
+            )
+        assert seen == []
+
+    def test_speaker_turns_parse(self):
+        seen = []
+        response = {
+            "text": "<|speaker:0|> Hi. <|speaker:1|> [excited] Yes!",
+            "duration": 4.2,
+            "segments": [{"text": "Hi", "start": 0.08, "end": 0.4}],
+            "speaker_turns": [
+                {"speaker": "speaker:0", "text": "Hi.", "start": 0.08, "end": 0.4},
+                {
+                    "speaker": "speaker:1",
+                    "text": "[excited] Yes!",
+                    "start": 1.0,
+                    "end": 1.6,
+                },
+            ],
+            "request_id": "r",
+        }
+        result = self._sync(seen, response).asr.transcribe(
+            audio=b"a", model="transcribe-2-pro"
+        )
+        assert [(t.speaker, t.text) for t in result.speaker_turns] == [
+            ("speaker:0", "Hi."),
+            ("speaker:1", "[excited] Yes!"),
+        ]

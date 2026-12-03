@@ -1,7 +1,7 @@
 """ASR (Automatic Speech Recognition) namespace client."""
 
-from collections.abc import AsyncIterable, Iterable
-from typing import Optional, Union
+from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
+from typing import Any, Optional, Union
 
 import httpx
 import ormsgpack
@@ -17,11 +17,13 @@ from fishaudio.core import (
 from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.types import (
     ASRContext,
+    ASRDiarize,
     ASRRealtimeConfig,
     ASRRealtimeControl,
     ASRResponse,
     ASRResults,
     ASRSampleRate,
+    ASRTextFormat,
     ASRTurnDetection,
     TurnDetectionMode,
 )
@@ -64,6 +66,48 @@ def _sent_model(
     if requested is not None:
         return requested
     return client_headers.get("model")
+
+
+def _transcribe_options(
+    *,
+    tag_audio_events: Optional[bool],
+    diarize: Optional[ASRDiarize],
+    num_speakers: Optional[int],
+    min_speakers: Optional[int],
+    max_speakers: Optional[int],
+    text_format: Optional[ASRTextFormat],
+    verbatim: Optional[bool],
+    keyterms: Optional[Sequence[str]],
+) -> dict[str, Any]:
+    """The Pro model fields of POST /v1/asr that the caller set.
+
+    A field left as None is not sent, so the API applies its default. The API
+    checks the values and the combinations (it ignores a field the model does
+    not use), so they are sent as given.
+    """
+    if keyterms is not None and (
+        isinstance(keyterms, (str, bytes, Mapping))
+        or not isinstance(keyterms, Sequence)
+    ):
+        # list() would turn a string into one term per character and a dict
+        # into its keys, and the API would accept either. The message leaves
+        # the value out: a glossary can hold customer or product names.
+        raise TypeError(
+            "keyterms takes a list of terms, for example ['Fish Audio'], "
+            f"not {type(keyterms).__name__}"
+        )
+    options: dict[str, Any] = {
+        "tag_audio_events": tag_audio_events,
+        "diarize": diarize,
+        "num_speakers": num_speakers,
+        "min_speakers": min_speakers,
+        "max_speakers": max_speakers,
+        "text_format": text_format,
+        "verbatim": verbatim,
+        # MessagePack sends a list as an array, which the API requires.
+        "keyterms": list(keyterms) if keyterms is not None else None,
+    }
+    return {name: value for name, value in options.items() if value is not None}
 
 
 def _realtime_config(
@@ -110,6 +154,14 @@ class ASRClient:
         audio: bytes,
         language: Optional[str] = OMIT,
         include_timestamps: bool = True,
+        tag_audio_events: Optional[bool] = None,
+        diarize: Optional[ASRDiarize] = None,
+        num_speakers: Optional[int] = None,
+        min_speakers: Optional[int] = None,
+        max_speakers: Optional[int] = None,
+        text_format: Optional[ASRTextFormat] = None,
+        verbatim: Optional[bool] = None,
+        keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> ASRResponse:
@@ -121,6 +173,23 @@ class ASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
+            tag_audio_events: Pro models. False removes emotion and vocal-event
+                cues such as ``[laughter]`` from the text and speaker turns.
+                Server default: True
+            diarize: Pro models. False removes the ``<|speaker:N|>`` markers
+                from the text and omits speaker turns. Server default: "auto"
+            num_speakers: Pro models. Expected number of speakers, a
+                best-effort hint. Not with min_speakers, max_speakers or
+                diarize=False
+            min_speakers: Pro models. Lower bound on the number of speakers
+            max_speakers: Pro models. Upper bound on the number of speakers
+            text_format: transcribe-2-pro. "written" (default) or "spoken"
+                numbers, dates, times and amounts
+            verbatim: transcribe-2-pro. False asks the model to leave out
+                filler sounds, stutters and false starts. Server default: True
+            keyterms: transcribe-2-pro. Up to 128 words or short phrases, such
+                as names and products, to spell as listed. With keyterms, the
+                API may not follow text_format="spoken" or verbatim=False
             model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
                 When the outgoing request carries no ``model`` header (from
@@ -156,6 +225,15 @@ class ASRClient:
             print(result.text)
             for segment in result.segments:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
+
+            # Plain transcript on transcribe-2-pro: no speaker markers, no cues
+            plain = client.asr.transcribe(
+                audio=audio_bytes,
+                model="transcribe-2-pro",
+                diarize=False,
+                tag_audio_events=False,
+            )
+            print(plain.text)
             ```
         """
         requested = _requested_model(model, request_options)
@@ -169,6 +247,16 @@ class ASRClient:
             "audio": audio,
             "ignore_timestamps": not include_timestamps,
             **({"language": language} if language is not OMIT else {}),
+            **_transcribe_options(
+                tag_audio_events=tag_audio_events,
+                diarize=diarize,
+                num_speakers=num_speakers,
+                min_speakers=min_speakers,
+                max_speakers=max_speakers,
+                text_format=text_format,
+                verbatim=verbatim,
+                keyterms=keyterms,
+            ),
         }
 
         # Make request
@@ -317,6 +405,14 @@ class AsyncASRClient:
         audio: bytes,
         language: Optional[str] = OMIT,
         include_timestamps: bool = True,
+        tag_audio_events: Optional[bool] = None,
+        diarize: Optional[ASRDiarize] = None,
+        num_speakers: Optional[int] = None,
+        min_speakers: Optional[int] = None,
+        max_speakers: Optional[int] = None,
+        text_format: Optional[ASRTextFormat] = None,
+        verbatim: Optional[bool] = None,
+        keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> ASRResponse:
@@ -328,6 +424,23 @@ class AsyncASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
+            tag_audio_events: Pro models. False removes emotion and vocal-event
+                cues such as ``[laughter]`` from the text and speaker turns.
+                Server default: True
+            diarize: Pro models. False removes the ``<|speaker:N|>`` markers
+                from the text and omits speaker turns. Server default: "auto"
+            num_speakers: Pro models. Expected number of speakers, a
+                best-effort hint. Not with min_speakers, max_speakers or
+                diarize=False
+            min_speakers: Pro models. Lower bound on the number of speakers
+            max_speakers: Pro models. Upper bound on the number of speakers
+            text_format: transcribe-2-pro. "written" (default) or "spoken"
+                numbers, dates, times and amounts
+            verbatim: transcribe-2-pro. False asks the model to leave out
+                filler sounds, stutters and false starts. Server default: True
+            keyterms: transcribe-2-pro. Up to 128 words or short phrases, such
+                as names and products, to spell as listed. With keyterms, the
+                API may not follow text_format="spoken" or verbatim=False
             model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
                 When the outgoing request carries no ``model`` header (from
@@ -363,6 +476,15 @@ class AsyncASRClient:
             print(result.text)
             for segment in result.segments:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
+
+            # Plain transcript on transcribe-2-pro: no speaker markers, no cues
+            plain = await client.asr.transcribe(
+                audio=audio_bytes,
+                model="transcribe-2-pro",
+                diarize=False,
+                tag_audio_events=False,
+            )
+            print(plain.text)
             ```
         """
         requested = _requested_model(model, request_options)
@@ -376,6 +498,16 @@ class AsyncASRClient:
             "audio": audio,
             "ignore_timestamps": not include_timestamps,
             **({"language": language} if language is not OMIT else {}),
+            **_transcribe_options(
+                tag_audio_events=tag_audio_events,
+                diarize=diarize,
+                num_speakers=num_speakers,
+                min_speakers=min_speakers,
+                max_speakers=max_speakers,
+                text_format=text_format,
+                verbatim=verbatim,
+                keyterms=keyterms,
+            ),
         }
 
         # Make request

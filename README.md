@@ -217,7 +217,19 @@ for turn in result.speaker_turns or []:
 
 # Language of the transcript, when the API returns it
 print(result.language_code)  # e.g. "en"
+
+# Plain transcript on transcribe-2-pro: no speaker markers, no cues such as [laughter]
+with open("meeting.wav", "rb") as f:
+    plain = client.asr.transcribe(
+        audio=f.read(),
+        model="transcribe-2-pro",
+        diarize=False,
+        tag_audio_events=False,
+    )
+print(plain.text)
 ```
+
+The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (speaker-count hints), and `transcribe-2-pro` takes `text_format="spoken"` (numbers in words), `verbatim=False` (asks the model to leave out fillers and false starts) and `keyterms=["Fish Audio", ...]` (terms to spell as listed). Options left as `None` are not sent; the API ignores those a model does not use.
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/speech-to-text)
 
