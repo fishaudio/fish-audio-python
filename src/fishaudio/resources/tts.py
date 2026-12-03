@@ -6,7 +6,6 @@ import binascii
 import functools
 import inspect
 import json
-import sys
 from collections.abc import AsyncIterable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
@@ -48,9 +47,6 @@ from fishaudio.types import (
 )
 from fishaudio.types.shared import warn_if_deprecated_model
 
-if sys.version_info < (3, 11):
-    # Installed with anyio (an httpx dependency) on these versions.
-    from exceptiongroup import ExceptionGroup
 from .realtime import aiter_websocket_audio, iter_websocket_audio
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -82,11 +78,20 @@ class _GroupUnwrapped:
     ) -> Any:
         try:
             return await self._connection.__aexit__(exc_type, exc, tb)
-        except ExceptionGroup as group:
-            # Identity, not type: only the exception raised in the block.
-            # Returning False lets Python propagate that exception as it was,
-            # so its traceback does not show the group.
-            if len(group.exceptions) == 1 and group.exceptions[0] is exc:
+        except Exception as group:
+            # Recognized by its ``exceptions`` (the builtin ExceptionGroup, or
+            # the exceptiongroup backport anyio uses before Python 3.11), so
+            # the SDK imports neither. Identity, not type: only a group whose
+            # one member is the exception raised in the block. Returning
+            # False lets Python propagate that exception as it was, so its
+            # traceback does not show the group.
+            members = getattr(group, "exceptions", None)
+            if (
+                group is not exc
+                and isinstance(members, tuple)
+                and len(members) == 1
+                and members[0] is exc
+            ):
                 return False
             raise
 
