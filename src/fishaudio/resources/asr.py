@@ -1,6 +1,6 @@
 """ASR (Automatic Speech Recognition) namespace client."""
 
-from collections.abc import AsyncIterable, Iterable, Sequence
+from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
 from typing import Any, Optional, Union
 
 import httpx
@@ -85,11 +85,16 @@ def _transcribe_options(
     checks the values and the combinations (it ignores a field the model does
     not use), so they are sent as given.
     """
-    if isinstance(keyterms, str):
-        # A string is a sequence of characters: each would become a term.
+    if keyterms is not None and (
+        isinstance(keyterms, (str, bytes, Mapping))
+        or not isinstance(keyterms, Sequence)
+    ):
+        # list() would turn a string into one term per character and a dict
+        # into its keys, and the API would accept either. The message leaves
+        # the value out: a glossary can hold customer or product names.
         raise TypeError(
             "keyterms takes a list of terms, for example ['Fish Audio'], "
-            f"not a string: {keyterms!r}"
+            f"not {type(keyterms).__name__}"
         )
     options: dict[str, Any] = {
         "tag_audio_events": tag_audio_events,
@@ -180,8 +185,8 @@ class ASRClient:
             max_speakers: Pro models. Upper bound on the number of speakers
             text_format: transcribe-2-pro. "written" (default) or "spoken"
                 numbers, dates, times and amounts
-            verbatim: transcribe-2-pro. False leaves out filler sounds,
-                stutters and false starts. Server default: True
+            verbatim: transcribe-2-pro. False asks the model to leave out
+                filler sounds, stutters and false starts. Server default: True
             keyterms: transcribe-2-pro. Up to 128 words or short phrases, such
                 as names and products, to spell as listed. With keyterms, the
                 API may not follow text_format="spoken" or verbatim=False
@@ -431,8 +436,8 @@ class AsyncASRClient:
             max_speakers: Pro models. Upper bound on the number of speakers
             text_format: transcribe-2-pro. "written" (default) or "spoken"
                 numbers, dates, times and amounts
-            verbatim: transcribe-2-pro. False leaves out filler sounds,
-                stutters and false starts. Server default: True
+            verbatim: transcribe-2-pro. False asks the model to leave out
+                filler sounds, stutters and false starts. Server default: True
             keyterms: transcribe-2-pro. Up to 128 words or short phrases, such
                 as names and products, to spell as listed. With keyterms, the
                 API may not follow text_format="spoken" or verbatim=False

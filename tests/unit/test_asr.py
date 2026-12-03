@@ -470,14 +470,42 @@ class TestTranscribeProOptions:
             **options,
         }
 
-    def test_keyterms_as_a_string_is_refused_before_sending(self, sample_asr_response):
+    @pytest.mark.parametrize(
+        "keyterms",
+        [
+            "Acme Secret Product",
+            b"Acme Secret Product",
+            {"terms": ["Acme Secret Product"]},
+            {"Acme Secret Product"},
+            (term for term in ["Acme Secret Product"]),
+        ],
+        ids=["str", "bytes", "dict", "set", "generator"],
+    )
+    def test_keyterms_not_a_sequence_of_terms_is_refused(
+        self, sample_asr_response, keyterms
+    ):
         seen = []
         client = self._sync(seen, sample_asr_response)
-        with pytest.raises(TypeError, match="list of terms"):
+        with pytest.raises(TypeError, match="list of terms") as exc_info:
             client.asr.transcribe(
-                audio=b"a", model="transcribe-2-pro", keyterms="Fish Audio"
+                audio=b"a", model="transcribe-2-pro", keyterms=keyterms
             )
         assert seen == []
+        # A glossary can hold names that must not end up in logs.
+        assert "Acme" not in str(exc_info.value)
+
+    def test_keyterms_other_sequences_are_sent_as_an_array(self, sample_asr_response):
+        import collections
+
+        seen = []
+        client = self._sync(seen, sample_asr_response)
+        client.asr.transcribe(
+            audio=b"a",
+            model="transcribe-2-pro",
+            keyterms=collections.UserList(["Fish Audio", ""]),
+        )
+        # The terms themselves are the API's to check.
+        assert ormsgpack.unpackb(seen[0].content)["keyterms"] == ["Fish Audio", ""]
 
     @pytest.mark.asyncio
     async def test_async_sends_the_same_body(self, sample_asr_response):
@@ -510,12 +538,12 @@ class TestTranscribeProOptions:
         )
 
     @pytest.mark.asyncio
-    async def test_async_keyterms_as_a_string_is_refused(self, sample_asr_response):
+    async def test_async_keyterms_as_a_dict_is_refused(self, sample_asr_response):
         seen = []
         client = self._async(seen, sample_asr_response)
         with pytest.raises(TypeError, match="list of terms"):
             await client.asr.transcribe(
-                audio=b"a", model="transcribe-2-pro", keyterms="Fish Audio"
+                audio=b"a", model="transcribe-2-pro", keyterms={"terms": ["Fish Audio"]}
             )
         assert seen == []
 
