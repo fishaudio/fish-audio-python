@@ -109,7 +109,9 @@ class ASRClient:
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                Passing "transcribe-1" emits a FutureWarning.
+                Pass model="transcribe-2-pro" to move to it now; a request
+                without a model gets no warning. Passing "transcribe-1"
+                emits a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -306,7 +308,9 @@ class AsyncASRClient:
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                Passing "transcribe-1" emits a FutureWarning.
+                Pass model="transcribe-2-pro" to move to it now; a request
+                without a model gets no warning. Passing "transcribe-1"
+                emits a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
