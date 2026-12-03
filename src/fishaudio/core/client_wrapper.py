@@ -144,37 +144,88 @@ def _location(entry: dict) -> Optional[list]:
     return loc if any(not _blank(part) for part in loc) else None
 
 
+_NON_SPACE = re.compile(r"\S")
+"""A character that is not whitespace. For ``str`` patterns ``\\s`` is the
+whitespace of ``str.isspace`` and ``str.strip``, so the three always agree
+(a test checks every code point)."""
+
+
 def _blank(value: object) -> bool:
-    """Whether ``value`` is a string with nothing but whitespace, or empty."""
-    # isspace stops at the first other character: a long body costs nothing.
+    """Whether ``value`` is a string with nothing but whitespace, or empty.
+    Copies nothing: isspace stops at the first other character."""
     return isinstance(value, str) and (not value or value.isspace())
 
 
 def _text(value: object) -> Optional[str]:
-    """``value`` without leading and trailing whitespace, if it is a string
-    with something besides whitespace; None otherwise. Stripped before it is
-    bounded, so padding never takes the room of the text."""
-    return value.strip() if isinstance(value, str) and not _blank(value) else None
+    """The part of ``value`` that a message can show: from its first
+    character that is not whitespace, at most ``_MESSAGE_LIMIT + 1``
+    characters, without trailing whitespace when nothing but whitespace
+    follows. None if ``value`` is not a string or is blank.
+
+    This is ``value.strip()`` as far as any message reaches (a message shows
+    at most ``_MESSAGE_LIMIT`` characters, and one more tells ``_fit`` to
+    cut), without copying the rest: padding never takes the room of the
+    text, and a long value costs only its first characters.
+    """
+    if not isinstance(value, str):
+        return None
+    first = _NON_SPACE.search(value)
+    if first is None:
+        return None
+    end = first.start() + _MESSAGE_LIMIT + 1
+    part = value[first.start() : end]
+    return part if _NON_SPACE.search(value, end) else part.rstrip()
 
 
 def _shows_something(entry: object) -> bool:
     """Whether a validation entry has a usable ``loc`` or a string ``msg``
-    that is not blank. Checks only; builds no text."""
+    that is not blank. Checks only; builds and copies no text."""
     if not isinstance(entry, dict) or not _is_entry(entry):
         return False
-    return _text(entry.get("msg")) is not None or _location(entry) is not None
+    msg = entry.get("msg")
+    return (isinstance(msg, str) and not _blank(msg)) or _location(entry) is not None
+
+
+_LOCATION_LIMIT = 100
+"""The most characters a location takes in an entry, so a long field name
+never hides the reason after it."""
+
+
+def _location_chunks(loc: list) -> Iterator[str]:
+    """``loc``'s parts as text, with ``.`` between them."""
+    for index, part in enumerate(loc):
+        if index:
+            yield "."
+        yield part if isinstance(part, str) else str(part)
+
+
+def _location_line(loc: list) -> str:
+    """``loc`` joined with ``.`` and escaped, if that is at most
+    ``_LOCATION_LIMIT`` characters; else ``…`` and its last characters, to
+    that limit. The end of a location names the field, so it is the part
+    kept. Only the characters shown are escaped."""
+    line, whole = _line(_location_chunks(loc), _LOCATION_LIMIT)
+    if whole:
+        return line
+    tail: list[str] = []
+    room = _LOCATION_LIMIT - 1
+    for chunk in reversed(list(_location_chunks(loc))):
+        for char in reversed(chunk):
+            piece = _escape(char)
+            if len(piece) > room:
+                return "…" + "".join(reversed(tail))
+            tail.append(piece)
+            room -= len(piece)
+    return "…" + "".join(reversed(tail))
 
 
 def _entry_chunks(entry: dict) -> Iterator[str]:
-    """``loc`` joined with ``.``, ``": "``, ``msg``: the only two fields of an
-    entry that are ever read. Produced lazily, so ``_line`` stops early."""
+    """``loc`` (``_location_line``), ``": "``, ``msg``: the only two fields of
+    an entry that are ever read. Produced lazily, so ``_line`` stops early."""
     loc = _location(entry)
     msg = _text(entry.get("msg"))
     if loc is not None:
-        for index, part in enumerate(loc):
-            if index:
-                yield "."
-            yield part if isinstance(part, str) else str(part)
+        yield _location_line(loc)
         if msg is not None:
             yield ": "
     if msg is not None:
@@ -216,7 +267,7 @@ def _entries_line(entries: list) -> str:
     return "; ".join(shown)
 
 
-_LOOKS_LIKE_JSON_TEXT = re.compile("[\\ufeff \\t\\r\\n]*[\\[{]")
+_LOOKS_LIKE_JSON_TEXT = re.compile("[\\ufeff\\s]*[\\[{]")
 _LOOKS_LIKE_JSON_BYTES = re.compile(rb"[ \t\r\n\x00]*[\[{]")
 # Longest first: the UTF-32 LE mark starts with the UTF-16 LE one.
 _BOMS = (
@@ -244,30 +295,66 @@ def _declares_readable_text(response: httpx.Response) -> bool:
     values = [
         value for name, value in response.headers.raw if name.lower() == b"content-type"
     ]
-    if len(values) != 1 or b"," in values[0]:
+    if len(values) != 1:
         return False
-    media_type = values[0].decode("latin-1").split(";")[0].strip().lower()
+    value = values[0].decode("latin-1")
+    if _not_one_value(value):
+        return False
+    media_type = value.split(";")[0].strip().lower()
     return media_type in _READABLE_TYPES
 
 
-def _shown_as_text(response: httpx.Response, text: str) -> bool:
-    """Whether the body may be shown as text: it declares a readable type
-    (``_declares_readable_text``) and does not start like JSON
-    (``_looks_like_json``). Every other body gives the status phrase."""
-    return _declares_readable_text(response) and not _looks_like_json(response, text)
+def _not_one_value(value: str) -> bool:
+    """Whether a header value has a comma outside a quoted string, or a
+    quoted string that is never closed (RFC 9110 section 5.6.4: ``"`` opens
+    and closes one, ``\\`` escapes the next character inside it). Such a
+    comma joins two values, and an open quote leaves it unclear; a comma
+    inside quotes belongs to a parameter, as in
+    ``text/plain; note="west,east"``."""
+    quoted = escaped = False
+    for char in value:
+        if escaped:
+            escaped = False
+        elif quoted and char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif char == "," and not quoted:
+            return True
+    return quoted
 
 
-def _looks_like_json(response: httpx.Response, text: str) -> bool:
-    """Whether the bytes or text start, after an optional UTF-8, UTF-16 or
-    UTF-32 BOM and whitespace, with ``{`` or ``[``: JSON sent under a text
-    type, which may hold an ``input`` field."""
+def _shown_text(response: httpx.Response, text: str) -> Optional[str]:
+    """The text to show for a body that did not parse as JSON, or None.
+
+    Shown only when the response declares a readable type
+    (``_declares_readable_text``, checked first, before the body is
+    touched), the text is not blank, and neither the text as it would be
+    shown (``_text``) nor the raw bytes start like JSON
+    (``_looks_like_json``). Every other body gives the status phrase.
+    """
+    if not _declares_readable_text(response):
+        return None
+    shown = _text(text)
+    if shown is None or _looks_like_json(response, shown):
+        return None
+    return shown
+
+
+def _looks_like_json(response: httpx.Response, shown: str) -> bool:
+    """Whether the text as shown, or the raw bytes after an optional UTF-8,
+    UTF-16 or UTF-32 BOM and whitespace, start with ``{`` or ``[``: JSON
+    sent under a text type, which may hold an ``input`` field. The text is
+    checked as it would be shown, so whitespace that ``_text`` strips
+    (a form feed, a no-break space) never hides a ``{``; the bytes catch
+    JSON in an encoding the text was not decoded with."""
     try:
         raw = response.content
     except Exception:  # noqa: BLE001 - a body that was never read is not JSON
         raw = b""
     start = next((len(bom) for bom in _BOMS if raw.startswith(bom)), 0)
     return bool(
-        _LOOKS_LIKE_JSON_BYTES.match(raw, start) or _LOOKS_LIKE_JSON_TEXT.match(text)
+        _LOOKS_LIKE_JSON_BYTES.match(raw, start) or _LOOKS_LIKE_JSON_TEXT.match(shown)
     )
 
 
@@ -292,7 +379,7 @@ def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool)
        ``input`` field, which holds the value the caller sent, is never
        copied;
     2. for a body that did not parse as JSON and that declares one
-       readable type, ``text/plain`` or ``text/html`` (``_shown_as_text``),
+       readable type, ``text/plain`` or ``text/html`` (``_shown_text``),
        its text, such as an HTML page from a proxy. Such text is shown as it
        is and can contain anything;
     3. the status phrase (``_status_phrase``): for every JSON body that no
@@ -382,8 +469,8 @@ def _compose_message(
     line = _known_field(data)
     if line:
         return line
-    shown = None if parsed else _text(text)
-    if shown is not None and _shown_as_text(response, text):
+    shown = None if parsed else _shown_text(response, text)
+    if shown is not None:
         return _fit([shown], _MESSAGE_LIMIT)
     return _status_phrase(response)
 

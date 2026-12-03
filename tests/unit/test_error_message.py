@@ -1251,3 +1251,195 @@ def test_plain_text_is_stripped_before_bounding():
     error = _response_error(503, text.encode(), "text/plain")
     assert error.message == "upstream unavailable"
     assert error.body == text
+
+
+# Round 8: the JSON check sees the text as shown; nothing is copied whole;
+# quoted commas; long locations.
+
+from fishaudio.core.client_wrapper import _NON_SPACE  # noqa: E402
+
+LEADS = [
+    "\n",
+    "\f",
+    "\v",
+    "\x1c",
+    " ",
+    " ",
+    " ",
+    "　",
+    "\f \n",
+    "  \f\r\n　",
+    "﻿\f",
+    "\f﻿ ",
+]
+
+
+def _text_plain_client(content: bytes, content_type: str = "text/plain"):
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            422, content=content, headers={"content-type": content_type}
+        )
+    )
+    return ClientWrapper(
+        api_key="k",
+        httpx_client=httpx.Client(base_url="https://api.example", transport=transport),
+    )
+
+
+@pytest.mark.parametrize("lead", LEADS, ids=[repr(lead) for lead in LEADS])
+@pytest.mark.parametrize("content_type", ["text/plain", "text/html; charset=utf-8"])
+def test_whitespace_before_json_never_shows_input(lead, content_type):
+    entries = _pydantic_entries(
+        TypeAdapter(_Strict), {"text": [SECRET], "page_size": 1}
+    )
+    content = (lead + json.dumps({"detail": entries})).encode()
+    client = _text_plain_client(content, content_type)
+    with pytest.raises(APIError) as caught:
+        client.request("GET", "/wallet/self/api-credit")
+    _input_free(caught.value)
+    assert caught.value.message in (
+        "Unprocessable Entity",
+        "text: Input should be a valid string",
+    )
+    assert SECRET in caught.value.body
+
+
+def test_regex_whitespace_is_str_whitespace():
+    # _text strips with \s and the JSON check skips \s; both must be the
+    # whitespace of str.isspace and str.strip, for every code point.
+    wrong = [
+        code
+        for code in range(0x110000)
+        if (_NON_SPACE.match(chr(code)) is None) != chr(code).isspace()
+        or (chr(code).strip() == "") != chr(code).isspace()
+    ]
+    assert wrong == []
+
+
+_ALLOCATION_SCRIPT = r"""
+import json, sys, tracemalloc
+import httpx
+from fishaudio.core.client_wrapper import _error_message, _read_error_body
+
+big = "x" * (8 << 20)
+padded = " " + big + " "
+cases = {
+    "message": (402, {"message": padded}, "application/json"),
+    "detail-message": (400, {"detail": {"message": padded}}, "application/json"),
+    "counted-entries": (
+        422,
+        {"detail": [{"msg": "short"}, {"msg": padded}, {"msg": padded}]},
+        "application/json",
+    ),
+    "shown-entry": (
+        422, {"detail": [{"loc": ["body", "text"], "msg": padded}]}, "application/json"
+    ),
+    "long-location": (
+        422, {"detail": [{"loc": [" " * 350 + big], "msg": "bad"}]}, "application/json"
+    ),
+    "plain-text": (503, padded, "text/plain"),
+    "trailing-spaces": (503, "short" + " " * (8 << 20), "text/plain"),
+    "leading-spaces": (503, " " * (8 << 20) + "short", "text/plain"),
+    "binary": (422, big, "application/msgpack"),
+}
+result = {}
+for name, (status, body, content_type) in cases.items():
+    content = (body if isinstance(body, str) else json.dumps(body)).encode()
+    response = httpx.Response(
+        status,
+        content=content,
+        headers={"content-type": content_type},
+        request=httpx.Request("GET", "https://api.example/x"),
+    )
+    data, text, parsed = _read_error_body(response)
+    tracemalloc.start()
+    message = _error_message(response, data, text, parsed)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    result[name] = [peak, message[:24], len(message)]
+    del response, data, text, content
+print(json.dumps(result))
+"""
+
+
+def test_formatting_never_copies_a_long_field():
+    # Run in a child process: tracemalloc is global, and a test must not
+    # start or stop a caller's tracing. Decoding and parsing happen before
+    # tracing starts; only the formatter is measured.
+    import subprocess
+    import sys
+
+    run = subprocess.run(
+        [sys.executable, "-I", "-c", _ALLOCATION_SCRIPT],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    result = json.loads(run.stdout)
+    messages = {name: message for name, (_, message, _) in result.items()}
+    assert messages["counted-entries"] == "short (and 2 more)"
+    assert messages["message"].startswith("xxx")
+    assert messages["long-location"].startswith("…")
+    assert messages["trailing-spaces"] == "short"
+    assert messages["leading-spaces"] == "short"
+    assert messages["binary"] == "Unprocessable Entity"
+    for name, (peak, _, length) in result.items():
+        assert length <= _MESSAGE_LIMIT, name
+        assert peak < 64 * 1024, (name, peak)
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        'text/plain; note="west,east"',
+        'text/plain; note="a\\",b"',
+        'text/html; charset=utf-8; note=",,"',
+    ],
+)
+def test_comma_inside_a_quoted_parameter_is_one_type(content_type):
+    error = _response_error(503, b"Queue full. Retry in 10 seconds.", content_type)
+    assert error.message == "Queue full. Retry in 10 seconds."
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        'text/plain; note="west", application/msgpack',
+        'text/plain; note="a\\"", application/msgpack',
+        'text/plain; note="never closed, application/msgpack',
+        "text/plain, text/html",
+    ],
+)
+def test_comma_outside_quotes_is_two_types(content_type):
+    error = _response_error(503, b"Queue full.", content_type)
+    assert error.message == "Service Unavailable"
+
+
+def test_long_location_keeps_its_end_and_the_reason():
+    key = " " * 350 + "credits"
+    entries = _pydantic_entries(TypeAdapter(dict[str, int]), {key: "many"})
+    error = _body_error({"detail": entries})
+    loc = ".".join(str(part) for part in entries[0]["loc"])
+    assert (
+        error.message == ("…" + loc[-99:] + ": " + entries[0]["msg"])[:_MESSAGE_LIMIT]
+    )
+    assert "Input should be a valid integer" in error.message
+    assert error.message.startswith("…" + " " * (99 - len(loc.lstrip())))
+
+
+@pytest.mark.parametrize(
+    "loc, shown",
+    [
+        (["a" * 100], "a" * 100),
+        (["a" * 101], "…" + "a" * 99),
+        (["body", "b" * 200], "…" + "b" * 99),
+        (["x" * 98, 7], "x" * 98 + ".7"),
+        (["x" * 99, 7], "…" + "x" * 97 + ".7"),
+        (["\x01" * 100], "…" + "\\u0001" * 16),
+    ],
+    ids=["at-limit", "one-over", "end-kept", "number-fits", "number-kept", "escapes"],
+)
+def test_location_rule(loc, shown):
+    error = _body_error({"detail": [{"loc": loc, "msg": "bad"}]})
+    assert error.message == shown + ": bad"
