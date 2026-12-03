@@ -705,7 +705,7 @@ def _ascii_header_client(status: int, content: bytes, content_type: bytes):
     [
         (
             b"upstream unavailable",
-            b"text/plain; note=caf\xc3\xa9",
+            b'text/plain; note="caf\xc3\xa9"',
             "upstream unavailable",
         ),
         (b"{broken", b"text/plain; note=caf\xc3\xa9", "Service Unavailable"),
@@ -1337,6 +1337,9 @@ cases = {
     "long-location": (
         422, {"detail": [{"loc": [" " * 350 + big], "msg": "bad"}]}, "application/json"
     ),
+    "many-location-parts": (
+        422, {"detail": [{"loc": ["part"] * 100000, "msg": "bad"}]}, "application/json"
+    ),
     "plain-text": (503, padded, "text/plain"),
     "trailing-spaces": (503, "short" + " " * (8 << 20), "text/plain"),
     "leading-spaces": (503, " " * (8 << 20) + "short", "text/plain"),
@@ -1381,6 +1384,7 @@ def test_formatting_never_copies_a_long_field():
     assert messages["counted-entries"] == "short (and 2 more)"
     assert messages["message"].startswith("xxx")
     assert messages["long-location"].startswith("…")
+    assert messages["many-location-parts"].startswith("…")
     assert messages["trailing-spaces"] == "short"
     assert messages["leading-spaces"] == "short"
     assert messages["binary"] == "Unprocessable Entity"
@@ -1395,6 +1399,9 @@ def test_formatting_never_copies_a_long_field():
         'text/plain; note="west,east"',
         'text/plain; note="a\\",b"',
         'text/html; charset=utf-8; note=",,"',
+        'text/plain; note=""',
+        "text/plain;;charset=utf-8",
+        "text/plain ; charset=utf-8 ",
     ],
 )
 def test_comma_inside_a_quoted_parameter_is_one_type(content_type):
@@ -1409,9 +1416,35 @@ def test_comma_inside_a_quoted_parameter_is_one_type(content_type):
         'text/plain; note="a\\"", application/msgpack',
         'text/plain; note="never closed, application/msgpack',
         "text/plain, text/html",
+        'text/plain; note=west", application/json, east"',
+        'text/plain; note=we"st',
+        'text/plain; note="a"b"',
+        "text/plain; note=",
+        "text/plain; =x",
+        "text/plain; note",
+        "text/plain; charset = utf-8",
+        "text/plain/x",
+        "text",
+        "",
+    ],
+    ids=[
+        "comma-after-quoted",
+        "comma-after-escaped-quote",
+        "unclosed-quote",
+        "two-types",
+        "review-stray-quote-comma",
+        "stray-quote",
+        "text-after-quoted",
+        "empty-value",
+        "empty-name",
+        "no-value",
+        "spaces-around-equals",
+        "three-parts",
+        "no-subtype",
+        "empty",
     ],
 )
-def test_comma_outside_quotes_is_two_types(content_type):
+def test_outside_the_media_type_grammar_is_not_shown(content_type):
     error = _response_error(503, b"Queue full.", content_type)
     assert error.message == "Service Unavailable"
 

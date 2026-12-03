@@ -199,17 +199,28 @@ def _location_chunks(loc: list) -> Iterator[str]:
         yield part if isinstance(part, str) else str(part)
 
 
+def _location_chunks_from_end(loc: list) -> Iterator[str]:
+    """``_location_chunks`` in reverse order, produced lazily from the end of
+    ``loc``, so a caller that stops early never reads the front."""
+    for index in range(len(loc) - 1, -1, -1):
+        part = loc[index]
+        yield part if isinstance(part, str) else str(part)
+        if index:
+            yield "."
+
+
 def _location_line(loc: list) -> str:
     """``loc`` joined with ``.`` and escaped, if that is at most
     ``_LOCATION_LIMIT`` characters; else ``…`` and its last characters, to
     that limit. The end of a location names the field, so it is the part
-    kept. Only the characters shown are escaped."""
+    kept. Only the characters shown are escaped, and only the parts they
+    come from are read: the tail is taken walking ``loc`` from its end."""
     line, whole = _line(_location_chunks(loc), _LOCATION_LIMIT)
     if whole:
         return line
     tail: list[str] = []
     room = _LOCATION_LIMIT - 1
-    for chunk in reversed(list(_location_chunks(loc))):
+    for chunk in _location_chunks_from_end(loc):
         for char in reversed(chunk):
             piece = _escape(char)
             if len(piece) > room:
@@ -279,6 +290,21 @@ _BOMS = (
 )
 
 
+_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_QUOTED_STRING = (
+    r'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x20-\x7e\x80-\xff])*"'
+)
+_ONE_MEDIA_TYPE = re.compile(
+    rf"[ \t]*{_TOKEN}/{_TOKEN}"
+    rf"(?:[ \t]*;[ \t]*(?:{_TOKEN}=(?:{_TOKEN}|{_QUOTED_STRING}))?)*[ \t]*"
+)
+"""One ``media-type`` of RFC 9110 (sections 8.3.1 and 5.6): ``type/subtype``
+and zero or more ``; name=value``, each value a token or a complete quoted
+string, with optional whitespace. Used with ``fullmatch``: a value that is
+not exactly this (a comma joining two types, a stray or unclosed quote, a
+parameter without a value) is not one media type. An empty parameter
+(``;;``) is allowed, as the grammar allows it."""
+
 _READABLE_TYPES = ("text/plain", "text/html")
 """The media types whose body may be shown as text: what people read, such
 as a plain-text 404 or a proxy's HTML page. Structured text types such as
@@ -288,8 +314,9 @@ as a plain-text 404 or a proxy's HTML page. Structured text types such as
 
 def _declares_readable_text(response: httpx.Response) -> bool:
     """Whether the response has exactly one Content-Type header, holding
-    exactly one media type, and that type is in ``_READABLE_TYPES``. Two
-    headers or a comma-combined value are ambiguous and never qualify. Read
+    exactly one media type by the RFC grammar (``_ONE_MEDIA_TYPE``), and
+    that type is in ``_READABLE_TYPES``. Two headers, a comma-combined value
+    or any value outside the grammar is ambiguous and never qualifies. Read
     from the raw header bytes, so a header the client cannot decode never
     raises."""
     values = [
@@ -298,30 +325,10 @@ def _declares_readable_text(response: httpx.Response) -> bool:
     if len(values) != 1:
         return False
     value = values[0].decode("latin-1")
-    if _not_one_value(value):
+    if not _ONE_MEDIA_TYPE.fullmatch(value):
         return False
     media_type = value.split(";")[0].strip().lower()
     return media_type in _READABLE_TYPES
-
-
-def _not_one_value(value: str) -> bool:
-    """Whether a header value has a comma outside a quoted string, or a
-    quoted string that is never closed (RFC 9110 section 5.6.4: ``"`` opens
-    and closes one, ``\\`` escapes the next character inside it). Such a
-    comma joins two values, and an open quote leaves it unclear; a comma
-    inside quotes belongs to a parameter, as in
-    ``text/plain; note="west,east"``."""
-    quoted = escaped = False
-    for char in value:
-        if escaped:
-            escaped = False
-        elif quoted and char == "\\":
-            escaped = True
-        elif char == '"':
-            quoted = not quoted
-        elif char == "," and not quoted:
-            return True
-    return quoted
 
 
 def _shown_text(response: httpx.Response, text: str) -> Optional[str]:
