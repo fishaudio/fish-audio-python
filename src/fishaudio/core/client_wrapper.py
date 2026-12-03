@@ -72,19 +72,45 @@ without either, that are put in an error's message; the body keeps the whole
 response."""
 
 
-def _cut(text: str) -> str:
-    """``text`` cut to ``_EXCERPT_LIMIT`` characters with an ellipsis.
+def _truncate(text: str, keep: int) -> str:
+    """The first ``keep`` characters of ``text`` and an ellipsis.
 
     A Python string is cut between code points, so a character is never split;
     a high surrogate left at the end (a pair kept as two code points, as
     ``unicode_escape`` can decode it) is dropped with the rest.
     """
-    if len(text) <= _EXCERPT_LIMIT:
-        return text
-    kept = text[:_EXCERPT_LIMIT]
-    if "\ud800" <= kept[-1] <= "\udbff":
+    kept = text[: max(keep, 0)]
+    if kept and "\ud800" <= kept[-1] <= "\udbff":
         kept = kept[:-1]
     return kept + "…"
+
+
+def _shorten(text: str, limit: int) -> str:
+    """``text`` if it has at most ``limit`` characters, else its start and an
+    ellipsis, at most ``limit`` characters in all."""
+    return text if len(text) <= limit else _truncate(text, limit - 1)
+
+
+def _cut(text: str) -> str:
+    """``text`` cut to ``_EXCERPT_LIMIT`` characters with an ellipsis after."""
+    return text if len(text) <= _EXCERPT_LIMIT else _truncate(text, _EXCERPT_LIMIT)
+
+
+_LINE_BREAKS = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def _escape_controls(text: str) -> str:
+    """``text`` with control characters and line separators written as
+    escapes (``\\n``, ``\\u001b``), so a logged error stays on one line."""
+    return "".join(
+        _LINE_BREAKS.get(char)
+        or (
+            f"\\u{ord(char):04x}"
+            if ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or char in "  "
+            else char
+        )
+        for char in text
+    )
 
 
 def _is_location(loc: object) -> bool:
@@ -99,27 +125,55 @@ def _is_location(loc: object) -> bool:
     )
 
 
+def _is_entry(item: object) -> bool:
+    """Whether ``item`` is a validation entry: an object with ``loc`` or
+    ``msg``, as Pydantic and FastAPI write them."""
+    return isinstance(item, dict) and ("loc" in item or "msg" in item)
+
+
+def _describe_entry(entry: dict) -> str:
+    """``loc: msg`` from an entry's ``loc`` and ``msg`` only, with control
+    characters escaped; either part is left out when it is not usable."""
+    loc = entry.get("loc")
+    msg = entry.get("msg")
+    path = (
+        _escape_controls(".".join(str(part) for part in loc))
+        if isinstance(loc, list) and _is_location(loc)
+        else ""
+    )
+    text = _escape_controls(msg) if isinstance(msg, str) else ""
+    if path and text:
+        return f"{path}: {text}"
+    return path or text
+
+
 def _validation_reason(entries: object) -> Optional[str]:
     """The reason given by a list of validation entries, or None if ``entries``
     is not one.
 
-    Each entry must be an object with a string ``msg``. The reason is each
-    ``msg``, prefixed with its ``loc`` when that is a list of strings and
-    numbers (``query.page_size: Must be at least 1``), joined with ``"; "``.
-    No other field of an entry is used: ``input`` holds the caller's own data.
+    A non-empty list is taken as validation entries when any item is an entry
+    (``_is_entry``). Only each entry's ``loc`` and ``msg`` are read: the
+    ``input`` field, which holds the value the caller sent, and every other
+    field are never copied. Items that are not entries are left out; ``body``
+    keeps them. The reason is the entries' ``loc: msg`` joined with ``"; "``,
+    as many as fit in ``_EXCERPT_LIMIT`` characters, then ``(and N more)``.
+    It is ``""`` when no entry has anything to show.
     """
-    if not isinstance(entries, list) or not entries:
+    if not isinstance(entries, list) or not any(_is_entry(i) for i in entries):
         return None
-    parts = []
-    for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("msg"), str):
-            return None
-        loc = entry.get("loc")
-        if _is_location(loc):
-            parts.append(".".join(str(part) for part in loc) + ": " + entry["msg"])
-        else:
-            parts.append(entry["msg"])
-    return "; ".join(parts)
+    parts = [d for d in (_describe_entry(i) for i in entries if _is_entry(i)) if d]
+    shown: list = []
+    for index, part in enumerate(parts):
+        rest = len(parts) - index - 1
+        more = f" (and {rest} more)" if rest else ""
+        if len("; ".join([*shown, part]) + more) > _EXCERPT_LIMIT:
+            break
+        shown.append(part)
+    if parts and not shown:
+        more = f" (and {len(parts) - 1} more)" if len(parts) > 1 else ""
+        shown = [_shorten(parts[0], _EXCERPT_LIMIT - len(more))]
+    rest = len(parts) - len(shown)
+    return "; ".join(shown) + (f" (and {rest} more)" if rest else "")
 
 
 def _excerpt(value: object) -> Optional[str]:
@@ -133,13 +187,18 @@ def _excerpt(value: object) -> Optional[str]:
 
 
 def _reason(data: object) -> Optional[str]:
-    """The reason in a parsed error body, or None if it has none.
+    """The reason in a parsed error body; ``""`` for a shape that is known
+    but gives nothing to show; None when the body has no reason.
 
-    A truthy string ``message``, else a truthy string ``detail``. Else the
-    first truthy one of the two that is a list of validation entries, given
-    by ``_validation_reason``. Else a bounded JSON excerpt of the first truthy
-    one, never its full value.
+    For an object: a truthy string ``message``, else a truthy string
+    ``detail``. Else the first truthy one of the two that is a list of
+    validation entries (``_validation_reason``). Else a bounded JSON excerpt
+    of the first truthy one, never its full value. A body that is itself a
+    list of validation entries, as Pydantic's ``ValidationError.json()``
+    writes it, is read the same way.
     """
+    if isinstance(data, list):
+        return _validation_reason(data)
     if not isinstance(data, dict):
         return None
     fields = [data.get("message"), data.get("detail")]
@@ -149,7 +208,7 @@ def _reason(data: object) -> Optional[str]:
     present = [value for value in fields if value]
     for value in present:
         reason = _validation_reason(value)
-        if reason:
+        if reason is not None:
             return reason
     for value in present:
         reason = _excerpt(value)
@@ -164,19 +223,23 @@ def _raise_for_status(response: httpx.Response) -> None:
     Errors while the body is being received, such as a transport error or a body
     that fails to decompress, happen before this is called and propagate.
 
-    If the body is a JSON object, the message is its reason (``_reason``): a
-    string ``message`` or ``detail``, a list of validation entries given as
-    their locations and messages only, or a bounded JSON excerpt of another
-    shape. In every other case the message is the body text, cut like the
-    excerpt (an HTML page from a proxy, say), or the status phrase when the
-    text is empty. ``body`` is always the full text as received.
+    The message is the body's reason (``_reason``): a string ``message`` or
+    ``detail``; validation entries given by their ``loc`` and ``msg`` only;
+    or a bounded JSON excerpt of another shape. Validation entries with
+    nothing to show give the status phrase, never the body. A body with no
+    reason gives its text, cut like the excerpt (an HTML page from a proxy,
+    say), or the status phrase when the text is empty. ``body`` is always the
+    full text as received.
     """
     status = response.status_code
     data, text = _read_error_body(response)
+    reason = _reason(data)
+    if reason is None:
+        reason = _cut(text)
 
     raise _api_error(
         status,
-        _reason(data) or _cut(text) or httpx.codes.get_reason_phrase(status),
+        reason or httpx.codes.get_reason_phrase(status),
         text,
         response.headers,
     )

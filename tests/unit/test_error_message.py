@@ -1,14 +1,16 @@
 """The message of an APIError built from an error body.
 
 A string ``message`` or ``detail`` is the message as sent. A list of
-validation entries gives each entry's location and ``msg`` only, never the
-caller's submitted ``input``. Any other shape gives a bounded JSON excerpt,
+validation entries gives each entry's ``loc`` and ``msg`` only: the ``input``
+field of an entry is never copied into the message. (An entry's own ``msg``
+can still quote a rejected value; Pydantic's do for some errors.) Any other shape gives a bounded JSON excerpt,
 and a body with neither field gives its text, bounded the same way. The body
 always keeps the response as received.
 """
 
 import json
 import pickle
+from typing import Annotated, Literal, Union
 
 import httpx
 import pytest
@@ -94,14 +96,19 @@ CASES = [
     ),
     pytest.param({"detail": 42}, "42", id="number"),
     pytest.param(
-        {"detail": [{"msg": "ok"}, "plain"]},
-        '[{"msg":"ok"},"plain"]',
-        id="list-not-all-entries-excerpt",
+        {"detail": [{"msg": "ok"}, "plain", {"input": SECRET}]},
+        "ok",
+        id="items-that-are-not-entries-left-out",
     ),
     pytest.param(
-        {"detail": [{"loc": ["a"], "msg": 5}]},
-        '[{"loc":["a"],"msg":5}]',
-        id="msg-not-a-string-excerpt",
+        {"detail": [{"loc": ["a"], "msg": 5, "input": SECRET}]},
+        "a",
+        id="msg-not-a-string-location-only",
+    ),
+    pytest.param(
+        {"detail": [{"loc": ["a\nb", 0], "msg": "x\r\ny\u001b[31m\u2028z"}]},
+        "a\\nb.0: x\\r\\ny\\u001b[31m\\u2028z",
+        id="control-characters-escaped",
     ),
 ]
 
@@ -124,7 +131,7 @@ def test_message(obj, message):
 
 
 @pytest.mark.parametrize("obj, message", CASES)
-def test_submitted_input_never_in_message(obj, message):
+def test_input_field_never_in_message(obj, message):
     error = _error(obj)
     assert SECRET not in error.message
     assert SECRET not in str(error)
@@ -291,3 +298,136 @@ def test_cut_does_not_end_on_half_a_surrogate_pair():
 
 def test_empty_body_gives_the_status_phrase():
     assert _raw_error(503, b"", "text/plain").message == "Service Unavailable"
+
+
+# Bodies written by Pydantic itself, as a server's validation handler sends them.
+
+from pydantic import (  # noqa: E402
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    page_size: int
+
+
+def _pydantic_entries(adapter, value) -> list:
+    with pytest.raises(ValidationError) as caught:
+        adapter.validate_python(value)
+    return json.loads(caught.value.json())
+
+
+def _body_error(body: object, status: int = 422) -> APIError:
+    response = httpx.Response(
+        status,
+        content=json.dumps(body).encode(),
+        headers={"content-type": "application/json"},
+        request=httpx.Request("POST", "https://api.fish.audio/v1/tts"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    return caught.value
+
+
+def _input_free(error: APIError) -> None:
+    for text in (error.message, str(error), repr(error)):
+        assert SECRET not in text
+
+
+def test_pydantic_top_level_list():
+    entries = _pydantic_entries(
+        TypeAdapter(_Strict), {"page_size": SECRET, "extra": SECRET}
+    )
+    assert any(entry.get("input") == SECRET for entry in entries)
+    error = _body_error(entries)
+    assert error.message == (
+        "text: Field required; "
+        "page_size: Input should be a valid integer, unable to parse string as an "
+        "integer; extra: Extra inputs are not permitted"
+    )
+    _input_free(error)
+    assert json.loads(error.body) == entries
+
+
+def test_pydantic_list_under_detail():
+    entries = _pydantic_entries(TypeAdapter(_Strict), {"text": 1, "page_size": 1})
+    error = _body_error({"detail": entries})
+    assert error.message == "text: Input should be a valid string"
+
+
+@pytest.mark.parametrize("where", ["top-level", "detail"])
+def test_entries_with_nothing_to_show_give_the_status_phrase(where):
+    entries = _pydantic_entries(TypeAdapter(_Strict), {"page_size": SECRET})
+    for entry in entries:
+        entry["loc"] = []
+        entry["msg"] = ""
+    error = _body_error(entries if where == "top-level" else {"detail": entries})
+    assert error.message == "Unprocessable Entity"
+    _input_free(error)
+    assert json.loads(error.body) == (
+        entries if where == "top-level" else {"detail": entries}
+    )
+
+
+def test_entries_without_loc_or_msg_values_give_the_status_phrase():
+    error = _body_error([{"loc": None, "msg": None, "input": SECRET}])
+    assert error.message == "Unprocessable Entity"
+    _input_free(error)
+
+
+def test_field_name_with_a_newline_stays_on_one_line():
+    entries = _pydantic_entries(
+        TypeAdapter(_Strict), {"text": "t", "page_size": 1, "two\nlines": SECRET}
+    )
+    error = _body_error({"detail": entries})
+    assert error.message == "two\\nlines: Extra inputs are not permitted"
+    assert len(str(error).splitlines()) == 1
+    _input_free(error)
+
+
+def test_a_thousand_entries_are_bounded():
+    entries = _pydantic_entries(TypeAdapter(list[int]), [SECRET] * 1000)
+    assert len(entries) == 1000
+    error = _body_error({"detail": entries})
+    one = "Input should be a valid integer, unable to parse string as an integer"
+    shown = error.message.split(" (and ")[0].split("; ")
+    assert shown[0] == f"0: {one}"
+    assert error.message.endswith(f" (and {1000 - len(shown)} more)")
+    assert len(error.message) <= _EXCERPT_LIMIT
+    _input_free(error)
+    assert json.loads(error.body) == {"detail": entries}
+
+
+def test_one_long_entry_is_cut_and_counts_the_rest():
+    entries = [{"loc": ["a"], "msg": "m" * 1000}, {"loc": ["b"], "msg": "short"}]
+    message = _body_error(entries).message
+    assert message.endswith("… (and 1 more)")
+    assert message.startswith("a: mmm")
+    assert len(message) == _EXCERPT_LIMIT
+
+
+def test_entries_that_fit_are_all_shown():
+    entries = [{"loc": [f"f{i}"], "msg": "bad"} for i in range(5)]
+    assert _body_error(entries).message == "; ".join(f"f{i}: bad" for i in range(5))
+
+
+def test_pydantic_msg_can_quote_a_rejected_value():
+    # The promise covers the input field only: Pydantic's own msg quotes a
+    # discriminator value it does not know, and the message keeps msg as sent.
+    class Cat(BaseModel):
+        kind: Literal["cat"]
+
+    class Dog(BaseModel):
+        kind: Literal["dog"]
+
+    adapter = TypeAdapter(Annotated[Union[Cat, Dog], Field(discriminator="kind")])
+    entries = _pydantic_entries(adapter, {"kind": "fish-secret"})
+    error = _body_error({"detail": entries})
+    assert "fish-secret" in entries[0]["msg"]
+    assert "fish-secret" in error.message
