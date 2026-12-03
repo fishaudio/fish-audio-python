@@ -110,8 +110,10 @@ class ASRClient:
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
                 Pass model="transcribe-2-pro" to move to it now; a request
-                without a model gets no warning. Passing "transcribe-1"
-                emits a FutureWarning.
+                without a model gets no warning. "transcribe-1" given as
+                ``model`` or as a ``model`` header in request_options emits
+                a FutureWarning; one set only in a custom httpx client's
+                headers is not seen.
             request_options: Request-level overrides
 
         Returns:
@@ -309,8 +311,10 @@ class AsyncASRClient:
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
                 Pass model="transcribe-2-pro" to move to it now; a request
-                without a model gets no warning. Passing "transcribe-1"
-                emits a FutureWarning.
+                without a model gets no warning. "transcribe-1" given as
+                ``model`` or as a ``model`` header in request_options emits
+                a FutureWarning; one set only in a custom httpx client's
+                headers is not seen.
             request_options: Request-level overrides
 
         Returns:
