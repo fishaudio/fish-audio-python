@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from httpx_ws import WebSocketUpgradeError
 
 from fishaudio import AsyncFishAudio, FishAudio, __version__
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
@@ -319,7 +320,7 @@ class TestWebSockets:
     def test_tts_websocket_handshake(self):
         with refusing_ws_server() as server:
             client = FishAudio(api_key="test-key", base_url=server.url)
-            with pytest.raises(APIError):
+            with pytest.raises(WebSocketUpgradeError):
                 for _ in client.tts.stream_websocket(iter(["hi"])):
                     pass
             client.close()
@@ -334,7 +335,7 @@ class TestWebSockets:
             async def text():
                 yield "hi"
 
-            with pytest.raises(APIError):
+            with pytest.raises(WebSocketUpgradeError):
                 async for _ in client.tts.stream_websocket(text()):
                     pass
             await client.close()

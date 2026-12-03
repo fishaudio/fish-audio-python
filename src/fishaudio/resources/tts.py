@@ -12,13 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional, TypeVar, Union, cast
 
 import ormsgpack
-from httpx_ws import (
-    AsyncWebSocketSession,
-    WebSocketSession,
-    WebSocketUpgradeError,
-    aconnect_ws,
-    connect_ws,
-)
+from httpx_ws import AsyncWebSocketSession, WebSocketSession, aconnect_ws, connect_ws
 
 from fishaudio.core import (
     AsyncClientWrapper,
@@ -53,8 +47,6 @@ from fishaudio.types import (
 )
 from fishaudio.types.shared import warn_if_deprecated_model
 
-from .asr_realtime import _upgrade_error
-
 if sys.version_info < (3, 11):
     # Installed with anyio (an httpx dependency) on these versions.
     from exceptiongroup import ExceptionGroup
@@ -63,32 +55,14 @@ from .realtime import aiter_websocket_audio, iter_websocket_audio
 _F = TypeVar("_F", bound=Callable[..., Any])
 
 
-class _MappedHandshake:
-    """Wrap connect_ws / aconnect_ws: a refused handshake raises the SDK error.
-
-    Only entering the connection is mapped (the HTTP status to the APIError
-    subclass, as realtime speech to text and REST calls do, with the
-    upgrade error as its __cause__). An error raised inside the ``with``
-    block, such as one from text_stream, passes through unchanged.
-    """
+class _GroupUnwrapped:
+    """Wrap aconnect_ws so an error raised inside it is not left in a group."""
 
     def __init__(self, connection: Any) -> None:
         self._connection = connection
 
-    def __enter__(self) -> WebSocketSession:
-        try:
-            return self._connection.__enter__()
-        except WebSocketUpgradeError as e:
-            raise _upgrade_error(e.response) from e
-
-    def __exit__(self, *exc_info: object) -> Any:
-        return self._connection.__exit__(*exc_info)
-
     async def __aenter__(self) -> AsyncWebSocketSession:
-        try:
-            return await self._connection.__aenter__()
-        except WebSocketUpgradeError as e:
-            raise _upgrade_error(e.response) from e
+        return await self._connection.__aenter__()
 
     async def __aexit__(self, *exc_info: object) -> Any:
         try:
@@ -670,13 +644,11 @@ class TTSClient:
 
         try:
             ws: WebSocketSession
-            with _MappedHandshake(
-                connect_ws(
-                    "/v1/tts/live",
-                    client=self._client.client,
-                    headers=headers,
-                    **ws_kwargs,
-                )
+            with connect_ws(
+                "/v1/tts/live",
+                client=self._client.client,
+                headers=headers,
+                **ws_kwargs,
             ) as ws:
 
                 def sender():
@@ -1167,7 +1139,7 @@ class AsyncTTSClient:
         headers = _handshake_headers(self._client, model, ws_options)
 
         ws: AsyncWebSocketSession
-        async with _MappedHandshake(
+        async with _GroupUnwrapped(
             aconnect_ws(
                 "/v1/tts/live",
                 client=self._client.client,

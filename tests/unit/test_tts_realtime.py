@@ -746,20 +746,20 @@ class TestAsyncErrorIsNotWrapped:
 
     @pytest.mark.asyncio
     async def test_one_error_is_raised_as_itself(self):
-        from fishaudio.resources.tts import _MappedHandshake
+        from fishaudio.resources.tts import _GroupUnwrapped
 
         inner = WebSocketError("WebSocket stream failed: Invalid language")
         with pytest.raises(WebSocketError) as exc_info:
-            async with _MappedHandshake(self._connection(ExceptionGroup("", [inner]))):
+            async with _GroupUnwrapped(self._connection(ExceptionGroup("", [inner]))):
                 pass
         assert exc_info.value is inner
 
     @pytest.mark.asyncio
     async def test_several_errors_stay_grouped(self):
-        from fishaudio.resources.tts import _MappedHandshake
+        from fishaudio.resources.tts import _GroupUnwrapped
 
         group = ExceptionGroup("", [ValueError("a"), KeyError("b")])
         with pytest.raises(ExceptionGroup) as exc_info:
-            async with _MappedHandshake(self._connection(group)):
+            async with _GroupUnwrapped(self._connection(group)):
                 pass
         assert exc_info.value is group

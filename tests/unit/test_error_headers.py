@@ -129,75 +129,19 @@ def test_error_built_without_headers_has_empty_headers():
     assert len(error.headers) == 0
 
 
-def test_refused_tts_websocket_keeps_the_upgrade_error_as_its_cause():
-    """Earlier releases raised the bare upgrade error; it is now the cause."""
+def test_refused_tts_websocket_exposes_the_headers_on_the_upgrade_error():
+    """The README's second path: tts.stream_websocket is not wrapped."""
     server = RealtimeServer(lambda conn: None, reject_status=401)
     try:
         with (
             FishAudio(api_key="k", base_url=server.url) as client,
-            pytest.raises(AuthenticationError) as exc_info,
+            pytest.raises(WebSocketUpgradeError) as exc_info,
         ):
             list(client.tts.stream_websocket(iter(["hi"])))
     finally:
         server.close()
-    cause = exc_info.value.__cause__
-    assert isinstance(cause, WebSocketUpgradeError)
-    assert cause.response.status_code == 401
-    assert cause.response.headers["x-fish-trace-id"] == "trace-123"
-
-
-@pytest.mark.parametrize(
-    ("status", "error_class"),
-    [(401, AuthenticationError), (429, RateLimitError), (503, ServerError)],
-)
-def test_refused_tts_websocket_raises_the_sdk_class_with_headers(status, error_class):
-    server = RealtimeServer(lambda conn: None, reject_status=status)
-    try:
-        with (
-            FishAudio(api_key="k", base_url=server.url) as client,
-            pytest.raises(APIError) as exc_info,
-        ):
-            list(client.tts.stream_websocket(iter(["hi"])))
-    finally:
-        server.close()
-    assert type(exc_info.value) is error_class
-    assert exc_info.value.status == status
-    assert exc_info.value.headers["x-fish-trace-id"] == "trace-123"
-
-
-@pytest.mark.asyncio
-async def test_refused_async_tts_websocket_raises_the_sdk_class_with_headers():
-    server = RealtimeServer(lambda conn: None, reject_status=429)
-
-    async def text():
-        yield "hi"
-
-    try:
-        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
-            with pytest.raises(RateLimitError) as exc_info:
-                async for _ in client.tts.stream_websocket(text()):
-                    pass
-    finally:
-        server.close()
-    assert exc_info.value.headers["x-fish-trace-id"] == "trace-123"
-    assert isinstance(exc_info.value.__cause__, WebSocketUpgradeError)
-
-
-def test_only_the_handshake_is_mapped():
-    """An upgrade error raised inside the connection (for example by
-    text_stream) is not the server refusing this one: it passes unchanged."""
-    from fishaudio.resources.tts import _MappedHandshake
-
-    response = httpx.Response(
-        429, request=httpx.Request("GET", "https://api.fish.audio/v1/tts/live")
-    )
-    own = WebSocketUpgradeError(response)
-    with (
-        pytest.raises(WebSocketUpgradeError) as exc_info,
-        _MappedHandshake(contextlib.nullcontext()),
-    ):
-        raise own
-    assert exc_info.value is own
+    assert exc_info.value.response.status_code == 401
+    assert exc_info.value.response.headers["x-fish-trace-id"] == "trace-123"
 
 
 @pytest.mark.parametrize(

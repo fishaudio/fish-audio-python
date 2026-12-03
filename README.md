@@ -422,7 +422,7 @@ except APIError as e:
     print(e.headers.get("x-fish-trace-id"), e.headers.get("x-fish-error-code"))
 ```
 
-A `tts.stream_websocket` handshake that the server refuses raises the same classes (`AuthenticationError` for an invalid key), with the same `headers`. Earlier releases raised the bare `httpx_ws.WebSocketUpgradeError`; it is now the error's `__cause__`.
+A `tts.stream_websocket` handshake that the server refuses raises `httpx_ws.WebSocketUpgradeError`; read the same headers from `e.response.headers`.
 
 ### Trace IDs
 
