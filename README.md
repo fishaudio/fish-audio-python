@@ -147,14 +147,17 @@ audio = client.tts.convert(
 **Language of the text:**
 
 ```python
-# "$300" is read as "trescientos pesos" with es-MX, "trescientos dólares" with es
+# On s2.1-pro, "$300" is read as pesos with es-MX and as dólares with es.
+# s3-pro, the default, normalizes a regional tag with its base language and
+# reads this "$300" as pesos with es and es-MX alike.
 audio = client.tts.convert(
     text="La entrada cuesta $300.",
+    model="s2.1-pro",
     language="es-MX",
 )
 ```
 
-`language` is a BCP-47 tag such as `en`, `es-MX` or `zh-CN`. It only changes how numbers, dates, units and symbols are spelled out before synthesis (and word-timestamp alignment); it does not change the voice or accent. Without it, the API detects the language of each chunk, which is also the right choice for text that mixes languages. It is accepted by every text-to-speech method and by `TTSConfig`; on `stream_websocket` it applies to the whole session. See [supported normalization languages](https://docs.fish.audio/features/text-to-speech#supported-normalization-languages).
+`language` is a BCP-47 tag such as `en`, `es-MX` or `zh-CN`. Regional conventions (`es-MX` against `es`) apply on `s2.1-pro`, `s2-pro` and `s1`; `s3-pro` reads a regional tag as its base language. It only changes how numbers, dates, units and symbols are spelled out before synthesis (and word-timestamp alignment); it does not change the voice or accent. Without it, the API detects the language of each chunk, which is also the right choice for text that mixes languages. It is accepted by every text-to-speech method and by `TTSConfig`; on `stream_websocket` it applies to the whole session. See [supported normalization languages](https://docs.fish.audio/features/text-to-speech#supported-normalization-languages).
 
 **Reusable configuration:**
 
