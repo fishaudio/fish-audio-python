@@ -1400,8 +1400,8 @@ def test_formatting_never_copies_a_long_field():
         'text/plain; note="a\\",b"',
         'text/html; charset=utf-8; note=",,"',
         'text/plain; note=""',
-        "text/plain;;charset=utf-8",
         "text/plain ; charset=utf-8 ",
+        'text/plain; a=b ;c="d"',
     ],
 )
 def test_comma_inside_a_quoted_parameter_is_one_type(content_type):
@@ -1426,6 +1426,10 @@ def test_comma_inside_a_quoted_parameter_is_one_type(content_type):
         "text/plain/x",
         "text",
         "",
+        "text/plain;;charset=utf-8",
+        "text/plain;",
+        "text/plain; ;",
+        'text/plain; note="' + "a" * 300 + '"',
     ],
     ids=[
         "comma-after-quoted",
@@ -1442,6 +1446,10 @@ def test_comma_inside_a_quoted_parameter_is_one_type(content_type):
         "three-parts",
         "no-subtype",
         "empty",
+        "empty-parameter",
+        "trailing-semicolon",
+        "blank-parameter",
+        "over-the-length-limit",
     ],
 )
 def test_outside_the_media_type_grammar_is_not_shown(content_type):
@@ -1476,3 +1484,63 @@ def test_long_location_keeps_its_end_and_the_reason():
 def test_location_rule(loc, shown):
     error = _body_error({"detail": [{"loc": loc, "msg": "bad"}]})
     assert error.message == shown + ": bad"
+
+
+# PR review: the media-type check is linear.
+
+_MEDIA_TYPE_TIMING_SCRIPT = r"""
+import json, time
+import httpx
+from fishaudio.core.client_wrapper import _ONE_MEDIA_TYPE, _declares_readable_text
+
+n = 20000
+shapes = {
+    "review": "text/plain" + "; " * 40 + "@",
+    "semicolon-space": "text/plain" + "; " * n + "@",
+    "semicolon-quote": "text/plain" + ';"' * n,
+    "escaped-quotes": 'text/plain; a="' + '\\"' * n,
+    "escaped-quotes-then-junk": 'text/plain; a="' + '\\"' * n + '"@',
+    "spaced-parameters": "text/plain" + " ; a=b" * n + " @",
+    "long-token": "text/plain; a=" + "b" * n + " @",
+}
+result = {}
+for name, value in shapes.items():
+    # The pattern itself, without the length limit, on long inputs.
+    start = time.perf_counter()
+    matched = _ONE_MEDIA_TYPE.fullmatch(value)
+    seconds = time.perf_counter() - start
+    response = httpx.Response(200, headers={"content-type": value})
+    result[name] = [seconds, bool(matched), _declares_readable_text(response)]
+print(json.dumps(result))
+"""
+
+
+def test_media_type_check_is_linear_on_adversarial_values():
+    # In a child process with a timeout: a pattern that backtracks would
+    # hang the test run rather than fail it.
+    import subprocess
+    import sys
+
+    run = subprocess.run(
+        [sys.executable, "-I", "-c", _MEDIA_TYPE_TIMING_SCRIPT],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    result = json.loads(run.stdout)
+    assert set(result) == {
+        "review",
+        "semicolon-space",
+        "semicolon-quote",
+        "escaped-quotes",
+        "escaped-quotes-then-junk",
+        "spaced-parameters",
+        "long-token",
+    }
+    for name, (seconds, matched, readable) in result.items():
+        assert not matched, name
+        assert not readable, name
+        # Linear work on up to 120,000 characters takes a few milliseconds;
+        # the backtracking pattern took 0.4 s on 22 repeats of "; ".
+        assert seconds < 0.25, (name, seconds)

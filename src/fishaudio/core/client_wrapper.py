@@ -295,15 +295,26 @@ _QUOTED_STRING = (
     r'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x20-\x7e\x80-\xff])*"'
 )
 _ONE_MEDIA_TYPE = re.compile(
-    rf"[ \t]*{_TOKEN}/{_TOKEN}"
-    rf"(?:[ \t]*;[ \t]*(?:{_TOKEN}=(?:{_TOKEN}|{_QUOTED_STRING}))?)*[ \t]*"
+    rf"{_TOKEN}/{_TOKEN}(?:[ \t]*;[ \t]*{_TOKEN}=(?:{_TOKEN}|{_QUOTED_STRING}))*"
 )
 """One ``media-type`` of RFC 9110 (sections 8.3.1 and 5.6): ``type/subtype``
 and zero or more ``; name=value``, each value a token or a complete quoted
-string, with optional whitespace. Used with ``fullmatch``: a value that is
-not exactly this (a comma joining two types, a stray or unclosed quote, a
-parameter without a value) is not one media type. An empty parameter
-(``;;``) is allowed, as the grammar allows it."""
+string. Used with ``fullmatch`` on the value without its outer whitespace:
+a value that is not exactly this (a comma joining two types, a stray or
+unclosed quote, a parameter without a value, an empty parameter such as
+``;;`` or a trailing ``;``) is not one media type.
+
+Matching is linear. Each parameter must consume a ``;`` and a ``name=``,
+and the whitespace around a ``;`` belongs to that parameter alone, so a
+position can start a parameter in only one way. The alternatives in a
+quoted string start with different characters (a ``\\`` only starts an
+escape), and a token never contains whitespace, ``;``, ``=`` or ``"``. When
+a match fails, giving characters back to a token or a whitespace run fails
+at the next character, so no other split of the value is ever tried."""
+
+_MEDIA_TYPE_LIMIT = 256
+"""The longest Content-Type value checked; a longer one is not one media
+type. Real values are far shorter."""
 
 _READABLE_TYPES = ("text/plain", "text/html")
 """The media types whose body may be shown as text: what people read, such
@@ -314,7 +325,8 @@ as a plain-text 404 or a proxy's HTML page. Structured text types such as
 
 def _declares_readable_text(response: httpx.Response) -> bool:
     """Whether the response has exactly one Content-Type header, holding
-    exactly one media type by the RFC grammar (``_ONE_MEDIA_TYPE``), and
+    exactly one media type by the RFC grammar (``_ONE_MEDIA_TYPE``, at most
+    ``_MEDIA_TYPE_LIMIT`` characters), and
     that type is in ``_READABLE_TYPES``. Two headers, a comma-combined value
     or any value outside the grammar is ambiguous and never qualifies. Read
     from the raw header bytes, so a header the client cannot decode never
@@ -324,8 +336,8 @@ def _declares_readable_text(response: httpx.Response) -> bool:
     ]
     if len(values) != 1:
         return False
-    value = values[0].decode("latin-1")
-    if not _ONE_MEDIA_TYPE.fullmatch(value):
+    value = values[0].decode("latin-1").strip(" \t")
+    if len(value) > _MEDIA_TYPE_LIMIT or not _ONE_MEDIA_TYPE.fullmatch(value):
         return False
     media_type = value.split(";")[0].strip().lower()
     return media_type in _READABLE_TYPES
