@@ -67,14 +67,15 @@ BODIES = [
     pytest.param(
         CAFE_UTF16_NO_BOM,
         "text/plain; charset=utf-16",
-        CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace"),
+        # The message escapes the NUL bytes; the body keeps them.
+        CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace").replace("\x00", "\\u0000"),
         CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace"),
         id="utf16-without-bom-non-ascii",
     ),
     pytest.param(
         CAFE_UTF32_NO_BOM,
         "text/plain; charset=utf-32",
-        CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace"),
+        CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace").replace("\x00", "\\u0000"),
         CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace"),
         id="utf32-without-bom",
     ),
@@ -85,18 +86,18 @@ BODIES = [
     pytest.param(b"bad", "text/plain; charset=zlib_codec", "bad", "bad", id="zlib"),
     pytest.param(b"bad", "text/plain; charset=hex_codec", "bad", "bad", id="hex"),
     # JSON nested deeper than the parser's recursion limit: RecursionError.
-    # Longer than the excerpt limit: the message is cut, the body is whole.
+    # Longer than the message limit: the message is cut, the body is whole.
     pytest.param(
         NESTED,
         "application/json",
-        NESTED.decode()[:300] + "…",
+        NESTED.decode()[:299] + "…",
         NESTED.decode(),
         id="nested",
     ),
     pytest.param(
         b"[" * 2000,
         "application/json",
-        "[" * 300 + "…",
+        "[" * 299 + "…",
         "[" * 2000,
         id="nested-open",
     ),

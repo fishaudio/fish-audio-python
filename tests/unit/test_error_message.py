@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from fishaudio.core import AsyncClientWrapper, ClientWrapper
-from fishaudio.core.client_wrapper import _EXCERPT_LIMIT, _raise_for_status
+from fishaudio.core.client_wrapper import _MESSAGE_LIMIT, _raise_for_status
 from fishaudio.exceptions import APIError
 
 SECRET = "my private script text"
@@ -141,37 +141,44 @@ def test_input_field_never_in_message(obj, message):
 def test_large_structure_is_cut_with_an_ellipsis():
     big = {"items": [{"input": "x" * 50} for _ in range(1000)]}
     error = _error({"detail": big})
-    assert len(error.message) == _EXCERPT_LIMIT + 1
-    assert error.message.endswith("…")
-    assert (
-        error.message[:-1]
-        == json.dumps(big, ensure_ascii=False, separators=(",", ":"))[:_EXCERPT_LIMIT]
+    assert len(error.message) == _MESSAGE_LIMIT
+    assert error.message == (
+        json.dumps(big, ensure_ascii=False, separators=(",", ":"))[: _MESSAGE_LIMIT - 1]
+        + "…"
     )
     assert json.loads(error.body) == {"detail": big}
 
 
 def test_large_list_of_non_entries_is_cut():
     error = _error({"detail": [SECRET * 100]})
-    assert len(error.message) == _EXCERPT_LIMIT + 1
+    assert len(error.message) == _MESSAGE_LIMIT
     assert error.message.endswith("…")
 
 
 def test_cut_only_past_the_limit():
     # '{"k":"' + n characters + '"}' is n + 8 characters of JSON.
-    exact = {"k": "z" * (_EXCERPT_LIMIT - 8)}
+    exact = {"k": "z" * (_MESSAGE_LIMIT - 8)}
     assert (
         _error({"detail": exact}).message
-        == '{"k":"' + "z" * (_EXCERPT_LIMIT - 8) + '"}'
+        == '{"k":"' + "z" * (_MESSAGE_LIMIT - 8) + '"}'
     )
-    over = {"k": "z" * (_EXCERPT_LIMIT - 7)}  # one character over
+    over = {"k": "z" * (_MESSAGE_LIMIT - 7)}  # one character over
     message = _error({"detail": over}).message
-    assert message == '{"k":"' + "z" * (_EXCERPT_LIMIT - 7) + '"' + "…"
-    assert len(message) == _EXCERPT_LIMIT + 1
+    assert message == '{"k":"' + "z" * (_MESSAGE_LIMIT - 7) + "…"
+    assert len(message) == _MESSAGE_LIMIT
 
 
-def test_long_string_message_is_kept_whole():
-    text = "m" * (_EXCERPT_LIMIT * 3)
-    assert _error({"message": text}).message == text
+def test_long_string_message_is_cut():
+    text = "m" * (_MESSAGE_LIMIT * 3)
+    error = _error({"message": text})
+    assert error.message == "m" * (_MESSAGE_LIMIT - 1) + "…"
+    assert json.loads(error.body) == {"message": text}
+
+
+def test_string_message_with_line_breaks_stays_on_one_line():
+    error = _body_error({"detail": "first line\nsecond\u2028third\ud800"}, 400)
+    assert error.message == "first line\\nsecond\\u2028third\\ud800"
+    assert len(str(error).splitlines()) == 1
 
 
 @pytest.mark.parametrize(
@@ -253,10 +260,14 @@ def _raw_error(status: int, content: bytes, content_type: str) -> APIError:
 
 
 def test_long_html_body_is_cut_and_the_body_is_whole():
-    error = _raw_error(502, HTML_PAGE.encode(), "text/html")
-    assert error.message == HTML_PAGE[:_EXCERPT_LIMIT] + "…"
-    assert str(error) == f"HTTP 502: {error.message}"
-    assert error.body == HTML_PAGE
+    page = "<html>\n<body>\n" + HTML_PAGE
+    error = _raw_error(502, page.encode(), "text/html")
+    assert error.message == (
+        "<html>\\n<body>\\n" + HTML_PAGE[: _MESSAGE_LIMIT - 1 - 16] + "…"
+    )
+    assert len(error.message) == _MESSAGE_LIMIT
+    assert len(str(error).splitlines()) == 1
+    assert error.body == page
 
 
 def test_short_plain_text_body_is_unchanged():
@@ -266,34 +277,36 @@ def test_short_plain_text_body_is_unchanged():
 
 
 def test_text_at_the_limit_is_not_cut():
-    text = "a" * _EXCERPT_LIMIT
+    text = "a" * _MESSAGE_LIMIT
     assert _raw_error(400, text.encode(), "text/plain").message == text
     longer = text + "b"
-    assert _raw_error(400, longer.encode(), "text/plain").message == text + "…"
+    assert _raw_error(400, longer.encode(), "text/plain").message == (text[:-1] + "…")
 
 
 def test_long_object_without_message_or_detail_is_cut():
-    obj = {"errors": [{"input": SECRET * 20}]}
+    obj = {"other": [{"input": SECRET * 20}]}
     error = _error(obj)
-    assert len(error.message) == _EXCERPT_LIMIT + 1
+    assert len(error.message) == _MESSAGE_LIMIT
     assert error.message.endswith("…")
     assert json.loads(error.body) == obj
 
 
 def test_cut_keeps_whole_characters():
     # Four-byte characters in UTF-8: the cut is between characters.
-    text = "\U0001f41f" * (_EXCERPT_LIMIT + 10)
+    text = "\U0001f41f" * (_MESSAGE_LIMIT + 10)
     message = _raw_error(400, text.encode(), "text/plain; charset=utf-8").message
-    assert message == "\U0001f41f" * _EXCERPT_LIMIT + "…"
-    message.encode("utf-8")  # no lone surrogate
+    assert message == "\U0001f41f" * (_MESSAGE_LIMIT - 1) + "…"
+    message.encode("utf-8")
 
 
-def test_cut_does_not_end_on_half_a_surrogate_pair():
-    # unicode_escape decodes an escaped pair as two code points; a cut
-    # between them would leave a lone high surrogate.
-    escaped = b"a" * (_EXCERPT_LIMIT - 1) + b"\\ud83d\\udc1f" + b"z" * 10
+def test_surrogates_are_escaped_and_never_split():
+    # unicode_escape decodes an escaped pair as two code points. Each is
+    # escaped, and an escape that does not fit is left out whole.
+    escaped = b"a" * (_MESSAGE_LIMIT - 1) + b"\\ud83d\\udc1f" + b"z" * 10
     message = _raw_error(400, escaped, "text/plain; charset=unicode_escape").message
-    assert message == "a" * (_EXCERPT_LIMIT - 1) + "…"
+    assert message == "a" * (_MESSAGE_LIMIT - 1) + "…"
+    short = _raw_error(400, b"x\\ud83d", "text/plain; charset=unicode_escape")
+    assert short.message == "x\\ud83d"
 
 
 def test_empty_body_gives_the_status_phrase():
@@ -399,7 +412,7 @@ def test_a_thousand_entries_are_bounded():
     shown = error.message.split(" (and ")[0].split("; ")
     assert shown[0] == f"0: {one}"
     assert error.message.endswith(f" (and {1000 - len(shown)} more)")
-    assert len(error.message) <= _EXCERPT_LIMIT
+    assert len(error.message) <= _MESSAGE_LIMIT
     _input_free(error)
     assert json.loads(error.body) == {"detail": entries}
 
@@ -409,7 +422,7 @@ def test_one_long_entry_is_cut_and_counts_the_rest():
     message = _body_error(entries).message
     assert message.endswith("… (and 1 more)")
     assert message.startswith("a: mmm")
-    assert len(message) == _EXCERPT_LIMIT
+    assert len(message) == _MESSAGE_LIMIT
 
 
 def test_entries_that_fit_are_all_shown():
@@ -431,3 +444,159 @@ def test_pydantic_msg_can_quote_a_rejected_value():
     error = _body_error({"detail": entries})
     assert "fish-secret" in entries[0]["msg"]
     assert "fish-secret" in error.message
+
+
+# Round 2: work done, what fits, where entries are found, logging.
+
+import logging  # noqa: E402
+import tracemalloc  # noqa: E402
+
+from fishaudio.core import client_wrapper  # noqa: E402
+
+
+def _big_entries_body() -> dict:
+    # About 300 KB: a short first entry, a long Unicode msg second, then
+    # thousands of ordinary entries, each with an input field.
+    entries = [{"loc": ["a"], "msg": "short", "input": SECRET}]
+    entries.append({"loc": ["b"], "msg": "é你" * 60_000, "input": SECRET})
+    entries += [
+        {"loc": ["body", i], "msg": "Field required", "input": SECRET}
+        for i in range(2_000)
+    ]
+    return {"detail": entries}
+
+
+def test_escaping_stops_once_the_message_is_full(monkeypatch):
+    calls = []
+    real = client_wrapper._escape
+    monkeypatch.setattr(
+        client_wrapper, "_escape", lambda char: calls.append(1) or real(char)
+    )
+    body = _big_entries_body()
+    error = _body_error(body)
+    # The second entry does not fit, so it and the 2,000 after it are counted.
+    assert error.message == "a: short (and 2001 more)"
+    # Only text that can reach the message is escaped.
+    assert len(calls) <= 2 * _MESSAGE_LIMIT
+    assert json.loads(error.body) == body
+
+
+def test_formatter_memory_is_bounded():
+    body = _big_entries_body()
+    text = json.dumps(body, ensure_ascii=False)
+    assert len(text.encode()) > 300_000
+    tracemalloc.start()
+    try:
+        message = client_wrapper._error_message(body, text, 422)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(message) <= _MESSAGE_LIMIT
+    assert peak < 64 * 1024
+
+
+def test_json_excerpt_memory_is_bounded():
+    big = {"items": [{"k": i, "v": "x" * 20} for i in range(20_000)]}
+    tracemalloc.start()
+    try:
+        message = client_wrapper._error_message({"detail": big}, "", 400)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(message) == _MESSAGE_LIMIT
+    assert peak < 64 * 1024
+
+
+def test_counter_reserved_only_when_something_is_left_out():
+    entries = [{"msg": "m" * 288}, {"msg": "y"}]
+    message = _body_error(entries).message
+    assert message == "m" * 288 + "; y"
+    assert len(message) == 291
+
+
+def test_counter_takes_back_whole_entries_to_fit():
+    entries = [{"msg": "m" * 285}, {"msg": "n" * 5}, {"msg": "z" * 400}]
+    # "m"*285 + "; nnnnn" is 292; the counter does not fit after it, so the
+    # second entry is taken back and counted.
+    assert _body_error(entries).message == "m" * 285 + " (and 2 more)"
+
+
+def test_empty_entries_in_message_fall_through_to_detail():
+    good = _pydantic_entries(TypeAdapter(_Strict), {"text": "t"})
+    body = {"message": [{"loc": [], "msg": "", "input": SECRET}], "detail": good}
+    error = _body_error(body)
+    assert error.message == "page_size: Field required"
+    _input_free(error)
+
+
+def test_status_phrase_only_when_no_place_shows_anything():
+    body = {
+        "message": [{"loc": [], "msg": ""}],
+        "detail": [{"msg": None, "input": SECRET}],
+        "errors": [{"loc": [""], "input": SECRET}],
+    }
+    error = _body_error(body)
+    assert error.message == "Unprocessable Entity"
+    _input_free(error)
+
+
+def test_entries_under_errors():
+    entries = _pydantic_entries(TypeAdapter(_Strict), {"page_size": SECRET})
+    error = _body_error({"status": 422, "errors": entries})
+    assert error.message.startswith("text: Field required; page_size: ")
+    _input_free(error)
+
+
+def test_string_message_wins_over_errors_entries():
+    body = {"message": "page_size: Must be at least 1", "errors": [{"msg": "x"}]}
+    assert _body_error(body).message == "page_size: Must be at least 1"
+
+
+def test_errors_that_are_not_entries_give_the_body_excerpt():
+    # The live API's own errors items: field, in, code, message.
+    body = {"status": 422, "errors": [{"field": "page_size", "code": "x"}]}
+    error = _body_error(body)
+    assert error.message == error.body
+
+
+def test_lone_surrogates_are_escaped_and_log_as_utf8(tmp_path):
+    body = [{"loc": ["f\ud800"], "msg": "bad \udc00 value", "input": SECRET}]
+    raw = json.dumps(body).encode("ascii")  # \ud800 as a JSON escape
+    response = httpx.Response(
+        422,
+        content=raw,
+        headers={"content-type": "application/json"},
+        request=httpx.Request("POST", "https://api.fish.audio/v1/tts"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    error = caught.value
+    assert error.message == "f\\ud800: bad \\udc00 value"
+    str(error).encode("utf-8")
+
+    log_file = tmp_path / "errors.log"
+    handler = logging.FileHandler(log_file, encoding="utf-8")
+    failures = []
+    handler.handleError = lambda record: failures.append(record)
+    logger = logging.getLogger("fishaudio-test-utf8")
+    logger.addHandler(handler)
+    logger.propagate = False
+    try:
+        logger.error("request failed: %s", error)
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+    assert failures == []
+    assert log_file.read_text(encoding="utf-8") == (
+        "request failed: HTTP 422: f\\ud800: bad \\udc00 value\n"
+    )
+
+
+def test_ellipsis_never_splits_an_escape():
+    # The escape fits the limit, but not with the ellipsis after it.
+    text = "a" * (_MESSAGE_LIMIT - 6) + "\x1b" + "zz"
+    message = _body_error({"detail": text}, 400).message
+    assert message == "a" * (_MESSAGE_LIMIT - 6) + "…"
+    # In an entry: "\\n" ends exactly at the limit and more follows.
+    entries = [{"msg": "a" * (_MESSAGE_LIMIT - 2) + "\n" + "zz"}]
+    assert _body_error(entries).message == "a" * (_MESSAGE_LIMIT - 2) + "…"

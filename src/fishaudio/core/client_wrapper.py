@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from typing import Any, Optional, Union
 
 import httpx
@@ -66,63 +67,72 @@ def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
     return data, text
 
 
-_EXCERPT_LIMIT = 300
-"""The most characters of a structured ``message`` or ``detail``, or of a body
-without either, that are put in an error's message; the body keeps the whole
-response."""
+_MESSAGE_LIMIT = 300
+"""The most characters in an error's message built from a response body; the
+body itself is kept whole in ``APIError.body``."""
+
+_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
 
 
-def _truncate(text: str, keep: int) -> str:
-    """The first ``keep`` characters of ``text`` and an ellipsis.
+def _escape(char: str) -> str:
+    """``char``, or an escape for a character that would break a logged line
+    or fail to encode as UTF-8: C0 and C1 controls, DEL, U+2028, U+2029 and
+    surrogate code points."""
+    code = ord(char)
+    if code < 0x20 or 0x7F <= code <= 0x9F or code in (0x2028, 0x2029):
+        return _ESCAPES.get(char) or f"\\u{code:04x}"
+    if 0xD800 <= code <= 0xDFFF:
+        return f"\\u{code:04x}"
+    return char
 
-    A Python string is cut between code points, so a character is never split;
-    a high surrogate left at the end (a pair kept as two code points, as
-    ``unicode_escape`` can decode it) is dropped with the rest.
+
+def _pieces(chunks: Iterable[str], room: int) -> tuple[list[str], bool]:
+    """Escape ``chunks`` into pieces of at most ``room`` characters in all.
+
+    Returns the pieces (one per character, an escape kept whole) and whether
+    all of the text fit. Work stops at the first character that does not
+    fit, so a long value costs only what is shown.
     """
-    kept = text[: max(keep, 0)]
-    if kept and "\ud800" <= kept[-1] <= "\udbff":
-        kept = kept[:-1]
-    return kept + "…"
+    pieces: list[str] = []
+    used = 0
+    for chunk in chunks:
+        for char in chunk:
+            piece = _escape(char)
+            if used + len(piece) > room:
+                return pieces, False
+            pieces.append(piece)
+            used += len(piece)
+    return pieces, True
 
 
-def _shorten(text: str, limit: int) -> str:
-    """``text`` if it has at most ``limit`` characters, else its start and an
-    ellipsis, at most ``limit`` characters in all."""
-    return text if len(text) <= limit else _truncate(text, limit - 1)
+def _line(chunks: Iterable[str], room: int) -> tuple[str, bool]:
+    """``_pieces`` joined: the escaped text and whether all of it fit."""
+    pieces, whole = _pieces(chunks, room)
+    return "".join(pieces), whole
 
 
-def _cut(text: str) -> str:
-    """``text`` cut to ``_EXCERPT_LIMIT`` characters with an ellipsis after."""
-    return text if len(text) <= _EXCERPT_LIMIT else _truncate(text, _EXCERPT_LIMIT)
+def _fit(chunks: Iterable[str], room: int) -> str:
+    """Escape ``chunks`` into at most ``room`` characters, ending with an
+    ellipsis when they are cut. Whole pieces are dropped to make room for
+    the ellipsis, so an escape is never split."""
+    pieces, whole = _pieces(chunks, room)
+    if whole:
+        return "".join(pieces)
+    used = sum(len(piece) for piece in pieces)
+    while pieces and used > room - 1:
+        used -= len(pieces.pop())
+    return "".join(pieces) + "…"
 
 
-_LINE_BREAKS = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
-
-
-def _escape_controls(text: str) -> str:
-    """``text`` with control characters and line separators written as
-    escapes (``\\n``, ``\\u001b``), so a logged error stays on one line."""
-    return "".join(
-        _LINE_BREAKS.get(char)
-        or (
-            f"\\u{ord(char):04x}"
-            if ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or char in "  "
-            else char
-        )
-        for char in text
-    )
-
-
-def _is_location(loc: object) -> bool:
-    """Whether ``loc`` is a non-empty list of strings and numbers."""
-    return (
-        isinstance(loc, list)
-        and len(loc) > 0
-        and all(
-            isinstance(part, (str, int, float)) and not isinstance(part, bool)
-            for part in loc
-        )
-    )
+def _json_excerpt(value: object) -> str:
+    """Compact JSON of ``value`` fitted like any message; ``""`` if it cannot
+    be written as JSON. Encoding stops once the message is full."""
+    try:
+        return _fit(_ENCODER.iterencode(value), _MESSAGE_LIMIT)
+    except Exception:  # noqa: BLE001 - a value that cannot be written is skipped
+        return ""
 
 
 def _is_entry(item: object) -> bool:
@@ -131,90 +141,128 @@ def _is_entry(item: object) -> bool:
     return isinstance(item, dict) and ("loc" in item or "msg" in item)
 
 
-def _describe_entry(entry: dict) -> str:
-    """``loc: msg`` from an entry's ``loc`` and ``msg`` only, with control
-    characters escaped; either part is left out when it is not usable."""
+def _location(entry: dict) -> Optional[list]:
+    """The entry's ``loc`` if it is a non-empty list of strings and numbers
+    that is not all empty strings; None otherwise."""
     loc = entry.get("loc")
+    if not isinstance(loc, list) or not loc:
+        return None
+    if not all(
+        isinstance(part, (str, int, float)) and not isinstance(part, bool)
+        for part in loc
+    ):
+        return None
+    return loc if any(part != "" for part in loc) else None
+
+
+def _shows_something(entry: object) -> bool:
+    """Whether a validation entry has a usable ``loc`` or a non-empty
+    string ``msg``. Checks only; builds no text."""
+    if not isinstance(entry, dict) or not _is_entry(entry):
+        return False
     msg = entry.get("msg")
-    path = (
-        _escape_controls(".".join(str(part) for part in loc))
-        if isinstance(loc, list) and _is_location(loc)
-        else ""
-    )
-    text = _escape_controls(msg) if isinstance(msg, str) else ""
-    if path and text:
-        return f"{path}: {text}"
-    return path or text
+    return bool(msg and isinstance(msg, str)) or _location(entry) is not None
 
 
-def _validation_reason(entries: object) -> Optional[str]:
-    """The reason given by a list of validation entries, or None if ``entries``
-    is not one.
+def _entry_chunks(entry: dict) -> Iterator[str]:
+    """``loc`` joined with ``.``, ``": "``, ``msg``: the only two fields of an
+    entry that are ever read. Produced lazily, so ``_line`` stops early."""
+    loc = _location(entry)
+    msg = entry.get("msg")
+    msg = msg if msg and isinstance(msg, str) else None
+    if loc is not None:
+        for index, part in enumerate(loc):
+            if index:
+                yield "."
+            yield part if isinstance(part, str) else str(part)
+        if msg is not None:
+            yield ": "
+    if msg is not None:
+        yield msg
 
-    A non-empty list is taken as validation entries when any item is an entry
-    (``_is_entry``). Only each entry's ``loc`` and ``msg`` are read: the
-    ``input`` field, which holds the value the caller sent, and every other
-    field are never copied. Items that are not entries are left out; ``body``
-    keeps them. The reason is the entries' ``loc: msg`` joined with ``"; "``,
-    as many as fit in ``_EXCERPT_LIMIT`` characters, then ``(and N more)``.
-    It is ``""`` when no entry has anything to show.
+
+def _entries_line(entries: list) -> str:
+    """The entries that show something, as ``loc: msg`` joined with ``"; "``,
+    within ``_MESSAGE_LIMIT`` characters; ``""`` when none shows anything.
+
+    Entries are rendered while they fit. Once one does not, it and the rest
+    are only counted, and `` (and N more)`` is added, taking back whole
+    entries if needed to make room. If not even the first fits, it is cut
+    with an ellipsis.
     """
-    if not isinstance(entries, list) or not any(_is_entry(i) for i in entries):
-        return None
-    parts = [d for d in (_describe_entry(i) for i in entries if _is_entry(i)) if d]
-    shown: list = []
-    for index, part in enumerate(parts):
-        rest = len(parts) - index - 1
-        more = f" (and {rest} more)" if rest else ""
-        if len("; ".join([*shown, part]) + more) > _EXCERPT_LIMIT:
-            break
-        shown.append(part)
-    if parts and not shown:
-        more = f" (and {len(parts) - 1} more)" if len(parts) > 1 else ""
-        shown = [_shorten(parts[0], _EXCERPT_LIMIT - len(more))]
-    rest = len(parts) - len(shown)
-    return "; ".join(shown) + (f" (and {rest} more)" if rest else "")
+    usable = (entry for entry in entries if _shows_something(entry))
+    first = None
+    shown: list[str] = []
+    used = 0
+    for entry in usable:
+        if first is None:
+            first = entry
+        sep = "; " if shown else ""
+        text, whole = _line(_entry_chunks(entry), _MESSAGE_LIMIT - used - len(sep))
+        if whole:
+            shown.append(text)
+            used += len(sep) + len(text)
+            continue
+        omitted = 1 + sum(1 for _ in usable)
+        while shown:
+            more = f" (and {omitted} more)"
+            if used + len(more) <= _MESSAGE_LIMIT:
+                return "; ".join(shown) + more
+            used -= len(shown.pop()) + (2 if shown else 0)
+            omitted += 1
+        omitted -= 1  # the first entry is shown, cut
+        more = f" (and {omitted} more)" if omitted else ""
+        return _fit(_entry_chunks(first), _MESSAGE_LIMIT - len(more)) + more
+    return "; ".join(shown)
 
 
-def _excerpt(value: object) -> Optional[str]:
-    """Compact JSON text of ``value``, cut to ``_EXCERPT_LIMIT`` characters
-    with an ellipsis; None if it cannot be written as JSON."""
-    try:
-        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    except Exception:  # noqa: BLE001 - a value that cannot be written is skipped
-        return None
-    return _cut(text)
+def _error_message(data: Any, text: str, status: int) -> str:
+    """The message of an error response: one line of at most
+    ``_MESSAGE_LIMIT`` characters, with control characters and surrogates
+    escaped. The first rule that gives a message wins:
 
+    1. a non-empty string ``message``, else ``detail``, of a JSON object;
+    2. validation entries, from the first place that has an entry which
+       shows something: the body itself when it is a list, else the object's
+       ``message``, ``detail`` and ``errors`` lists. Only each entry's
+       ``loc`` and ``msg`` are read (``_entries_line``): its ``input`` field,
+       which holds the value the caller sent, is never copied;
+    3. the status phrase, when there are validation entries but none shows
+       anything: never the raw body;
+    4. compact JSON of a ``message`` or ``detail`` of another shape;
+    5. the body text;
+    6. the status phrase.
 
-def _reason(data: object) -> Optional[str]:
-    """The reason in a parsed error body; ``""`` for a shape that is known
-    but gives nothing to show; None when the body has no reason.
-
-    For an object: a truthy string ``message``, else a truthy string
-    ``detail``. Else the first truthy one of the two that is a list of
-    validation entries (``_validation_reason``). Else a bounded JSON excerpt
-    of the first truthy one, never its full value. A body that is itself a
-    list of validation entries, as Pydantic's ``ValidationError.json()``
-    writes it, is read the same way.
+    A message that does not fit is cut with an ellipsis. Text is escaped and
+    built only as far as the message reaches.
     """
-    if isinstance(data, list):
-        return _validation_reason(data)
-    if not isinstance(data, dict):
-        return None
-    fields = [data.get("message"), data.get("detail")]
+    phrase = httpx.codes.get_reason_phrase(status)
+    fields = [data.get("message"), data.get("detail")] if isinstance(data, dict) else []
     for value in fields:
         if value and isinstance(value, str):
-            return value
-    present = [value for value in fields if value]
-    for value in present:
-        reason = _validation_reason(value)
-        if reason is not None:
-            return reason
-    for value in present:
-        reason = _excerpt(value)
-        if reason:
-            return reason
-    return None
+            return _fit([value], _MESSAGE_LIMIT)
+
+    if isinstance(data, list):
+        places = [data]
+    elif isinstance(data, dict):
+        places = [*fields, data.get("errors")]
+    else:
+        places = []
+    found_entries = False
+    for place in places:
+        if isinstance(place, list) and any(_is_entry(item) for item in place):
+            found_entries = True
+            line = _entries_line(place)
+            if line:
+                return line
+    if found_entries:
+        return phrase
+
+    for value in fields:
+        excerpt = _json_excerpt(value) if value else ""
+        if excerpt:
+            return excerpt
+    return _fit([text], _MESSAGE_LIMIT) or phrase
 
 
 def _raise_for_status(response: httpx.Response) -> None:
@@ -223,26 +271,13 @@ def _raise_for_status(response: httpx.Response) -> None:
     Errors while the body is being received, such as a transport error or a body
     that fails to decompress, happen before this is called and propagate.
 
-    The message is the body's reason (``_reason``): a string ``message`` or
-    ``detail``; validation entries given by their ``loc`` and ``msg`` only;
-    or a bounded JSON excerpt of another shape. Validation entries with
-    nothing to show give the status phrase, never the body. A body with no
-    reason gives its text, cut like the excerpt (an HTML page from a proxy,
-    say), or the status phrase when the text is empty. ``body`` is always the
-    full text as received.
+    The message is ``_error_message``: one bounded line, from the body's own
+    message or its validation entries' ``loc`` and ``msg``, or an excerpt.
+    ``body`` is always the full text as received.
     """
     status = response.status_code
     data, text = _read_error_body(response)
-    reason = _reason(data)
-    if reason is None:
-        reason = _cut(text)
-
-    raise _api_error(
-        status,
-        reason or httpx.codes.get_reason_phrase(status),
-        text,
-        response.headers,
-    )
+    raise _api_error(status, _error_message(data, text, status), text, response.headers)
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
