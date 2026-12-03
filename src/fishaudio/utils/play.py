@@ -34,7 +34,8 @@ def play(
             ``[utils]`` extra).
 
     Raises:
-        DependencyError: If ffplay is not installed (``use_ffmpeg=True``), or
+        DependencyError: If IPython is not installed (``notebook=True``, which
+            is checked first), if ffplay is not installed (``use_ffmpeg=True``), or
             sounddevice or soundfile cannot be imported when sounddevice is
             used: any ImportError from importing them (a missing package, or
             a missing native binding) is raised as DependencyError, with the

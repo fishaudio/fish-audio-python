@@ -8,9 +8,14 @@ import httpx
 
 def _builds_as(error: BaseException, cls: type) -> bool:
     """Whether error's class is constructed exactly as cls is (the SDK's own
-    construction), not by a subclass that changed __init__ or __new__."""
+    construction), not by a subclass that changed __init__ or __new__, or
+    whose metaclass does the constructing."""
     kind = type(error)
-    return kind.__init__ is cls.__init__ and kind.__new__ is cls.__new__
+    return (
+        type(kind) is type(cls)
+        and kind.__init__ is cls.__init__
+        and kind.__new__ is cls.__new__
+    )
 
 
 class FishAudioError(Exception):

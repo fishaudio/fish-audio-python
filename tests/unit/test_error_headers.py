@@ -256,6 +256,21 @@ class _SlotError(APIError):
         self.job = job
 
 
+class _OneArgument(type):
+    """A metaclass that constructs the error from one argument."""
+
+    def __call__(cls, job):
+        error = cls.__new__(cls)
+        APIError.__init__(error, 409, f"job {job} conflicts")
+        error.args = (job,)
+        error.job = job
+        return error
+
+
+class _MetaError(APIError, metaclass=_OneArgument):
+    """__init__ and __new__ are the SDK's; the metaclass constructs."""
+
+
 class _ToolMissing(DependencyError):
     def __init__(self, tool):
         super().__init__(tool, f"pip install {tool}")
@@ -270,7 +285,9 @@ def _double(value):
     return value * 2
 
 
-@pytest.mark.parametrize("kind", [_QuotaError, _JobError, _SlotError, _ToolMissing])
+@pytest.mark.parametrize(
+    "kind", [_QuotaError, _JobError, _SlotError, _MetaError, _ToolMissing]
+)
 def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
     error = kind("job 7")
     for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
@@ -286,7 +303,7 @@ def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
             )
 
 
-@pytest.mark.parametrize("kind", [_QuotaError, _JobError])
+@pytest.mark.parametrize("kind", [_QuotaError, _JobError, _MetaError])
 def test_a_worker_pool_delivers_a_subclass_error_and_takes_the_next_job(kind):
     from concurrent.futures import ProcessPoolExecutor
 
