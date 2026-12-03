@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.9.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.8.1...fish-audio-sdk-v1.9.0) (2026-12-03)
+
+
+### Features
+
+* **asr:** send the Pro model options from transcribe() ([#209](https://github.com/fishaudio/fish-audio-python/issues/209)) ([65846ae](https://github.com/fishaudio/fish-audio-python/commit/65846ae37536e1c06630bbcba7ceb96923da9bea))
+* **asr:** warn when a transcription is sent without a model ([#208](https://github.com/fishaudio/fish-audio-python/issues/208)) ([8784f88](https://github.com/fishaudio/fish-audio-python/commit/8784f88ac92b2bd79584b36248e3cb1ac64bac2f))
+* **tts:** add language option for text normalization ([#210](https://github.com/fishaudio/fish-audio-python/issues/210)) ([55df986](https://github.com/fishaudio/fish-audio-python/commit/55df9867805ce85eacfeb2dcdca18b9b69d86752))
+
+
+### Bug Fixes
+
+* **errors:** keep validation entries' input out of error messages and bound them to one line ([#211](https://github.com/fishaudio/fish-audio-python/issues/211)) ([3318a39](https://github.com/fishaudio/fish-audio-python/commit/3318a394003607d19aeadbea84e89b3ee47b6fa9))
+* py.typed, error pickling and messages, stream() typing, and doc fixes ([#206](https://github.com/fishaudio/fish-audio-python/issues/206)) ([1ff9170](https://github.com/fishaudio/fish-audio-python/commit/1ff9170b367662fd6ef8f32ed9c6b2565f21442d))
+
 ## [1.8.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.8.0...fish-audio-sdk-v1.8.1) (2026-12-02)
 
 
