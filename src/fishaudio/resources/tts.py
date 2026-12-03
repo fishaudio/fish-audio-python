@@ -6,6 +6,7 @@ import binascii
 import functools
 import inspect
 import json
+import sys
 from collections.abc import AsyncIterable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional, TypeVar, Union, cast
@@ -53,6 +54,10 @@ from fishaudio.types import (
 from fishaudio.types.shared import warn_if_deprecated_model
 
 from .asr_realtime import _upgrade_error
+
+if sys.version_info < (3, 11):
+    # Installed with anyio (an httpx dependency) on these versions.
+    from exceptiongroup import ExceptionGroup
 from .realtime import aiter_websocket_audio, iter_websocket_audio
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -86,7 +91,16 @@ class _MappedHandshake:
             raise _upgrade_error(e.response) from e
 
     async def __aexit__(self, *exc_info: object) -> Any:
-        return await self._connection.__aexit__(*exc_info)
+        try:
+            return await self._connection.__aexit__(*exc_info)
+        except ExceptionGroup as group:
+            # httpx-ws 0.9+ runs the connection in an anyio task group, which
+            # wraps an error raised inside it (a server error event, a
+            # text_stream failure) in an ExceptionGroup. With one error in it,
+            # raise that error, as httpx-ws 0.7/0.8 and the sync stream do.
+            if len(group.exceptions) == 1:
+                raise group.exceptions[0]
+            raise
 
 
 def _warns_when_called(stream_function: _F) -> _F:

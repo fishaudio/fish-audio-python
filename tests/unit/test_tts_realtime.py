@@ -1,13 +1,18 @@
 """Tests for TTS realtime streaming."""
 
+import sys
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import ormsgpack
 import pytest
 
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, WebSocketOptions
+from fishaudio.exceptions import WebSocketError
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import FlushEvent, Prosody, ReferenceAudio, TextEvent, TTSConfig
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 
 @pytest.fixture
@@ -722,3 +727,39 @@ class TestAsyncTTSRealtimeClient:
             assert (
                 mock_aconnect_ws.call_args[1]["keepalive_ping_timeout_seconds"] == 60.0
             )
+
+
+class TestAsyncErrorIsNotWrapped:
+    """httpx-ws 0.9+ runs the connection in an anyio task group, which wraps an
+    error raised inside it in an ExceptionGroup; the stream raises the error."""
+
+    @staticmethod
+    def _connection(error: BaseException):
+        class Connection:
+            async def __aenter__(self):
+                return None
+
+            async def __aexit__(self, *exc_info):
+                raise error
+
+        return Connection()
+
+    @pytest.mark.asyncio
+    async def test_one_error_is_raised_as_itself(self):
+        from fishaudio.resources.tts import _MappedHandshake
+
+        inner = WebSocketError("WebSocket stream failed: Invalid language")
+        with pytest.raises(WebSocketError) as exc_info:
+            async with _MappedHandshake(self._connection(ExceptionGroup("", [inner]))):
+                pass
+        assert exc_info.value is inner
+
+    @pytest.mark.asyncio
+    async def test_several_errors_stay_grouped(self):
+        from fishaudio.resources.tts import _MappedHandshake
+
+        group = ExceptionGroup("", [ValueError("a"), KeyError("b")])
+        with pytest.raises(ExceptionGroup) as exc_info:
+            async with _MappedHandshake(self._connection(group)):
+                pass
+        assert exc_info.value is group
