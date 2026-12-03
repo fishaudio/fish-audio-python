@@ -1,5 +1,6 @@
 """HTTP client wrapper for managing requests and authentication."""
 
+import codecs
 import os
 import platform
 import re
@@ -205,24 +206,42 @@ def _entries_line(entries: list) -> str:
 
 
 _LOOKS_LIKE_JSON_TEXT = re.compile("[\\ufeff \\t\\r\\n]*[\\[{]")
-_LOOKS_LIKE_JSON_BYTES = re.compile(
-    rb"(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)?[ \t\r\n\x00]*[\[{]"
+_LOOKS_LIKE_JSON_BYTES = re.compile(rb"[ \t\r\n\x00]*[\[{]")
+# Longest first: the UTF-32 LE mark starts with the UTF-16 LE one.
+_BOMS = (
+    codecs.BOM_UTF32_LE,
+    codecs.BOM_UTF32_BE,
+    codecs.BOM_UTF8,
+    codecs.BOM_UTF16_LE,
+    codecs.BOM_UTF16_BE,
 )
+
+
+def _media_type(response: httpx.Response) -> str:
+    """The Content-Type's media type, lowercased; read from the raw header
+    bytes, so a header the client cannot decode never raises."""
+    for name, value in response.headers.raw:
+        if name.lower() == b"content-type":
+            return value.decode("latin-1").split(";")[0].strip().lower()
+    return ""
 
 
 def _is_json(response: httpx.Response, text: str) -> bool:
     """Whether the body is JSON by what was sent, not by whether it parsed:
     a JSON Content-Type (``application/json``, ``+json``), or bytes or text
-    that start, after an optional BOM and whitespace, with ``{`` or ``[``."""
-    media_type = response.headers.get("content-type", "").split(";")[0]
-    media_type = media_type.strip().lower()
+    that start, after an optional UTF-8, UTF-16 or UTF-32 BOM and whitespace,
+    with ``{`` or ``[``."""
+    media_type = _media_type(response)
     if media_type == "application/json" or media_type.endswith("+json"):
         return True
     try:
         raw = response.content
     except Exception:  # noqa: BLE001 - a body that was never read is not JSON
         raw = b""
-    return bool(_LOOKS_LIKE_JSON_BYTES.match(raw) or _LOOKS_LIKE_JSON_TEXT.match(text))
+    start = next((len(bom) for bom in _BOMS if raw.startswith(bom)), 0)
+    return bool(
+        _LOOKS_LIKE_JSON_BYTES.match(raw, start) or _LOOKS_LIKE_JSON_TEXT.match(text)
+    )
 
 
 def _status_phrase(response: httpx.Response) -> str:
@@ -240,8 +259,9 @@ def _status_phrase(response: httpx.Response) -> str:
 def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool) -> str:
     """The message of an error response, exactly one of:
 
-    1. the API's own words: a non-empty string ``message``, else ``detail``,
-       of a JSON object;
+    1. the API's own words: the first non-empty string among a JSON
+       object's ``message``, ``detail`` and ``code`` (an identifier such as
+       ``account_pending_closure``);
     2. validation entries as ``loc: msg``, from the first place where one
        shows something: the body itself when it is a list, then the
        object's ``message``, ``detail`` and ``errors`` lists. Only each
@@ -258,23 +278,37 @@ def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool)
     with control characters and surrogates escaped and an ellipsis where it
     is cut. Text is escaped only as far as the message reaches. The SDK
     never shows JSON it does not recognize; ``APIError.body`` keeps it.
-    """
-    fields = [data.get("message"), data.get("detail")] if isinstance(data, dict) else []
-    for value in fields:
-        if value and isinstance(value, str):
-            return _fit([value], _MESSAGE_LIMIT)
 
-    if isinstance(data, list):
+    Building the message never raises: on any failure of its own it is the
+    status phrase, so the caller always gets the APIError.
+    """
+    try:
+        return _compose_message(response, data, text, parsed)
+    except Exception:  # noqa: BLE001 - the APIError must reach the caller
+        try:
+            return _status_phrase(response)
+        except Exception:  # noqa: BLE001 - as above
+            return "Error"
+
+
+def _compose_message(
+    response: httpx.Response, data: Any, text: str, parsed: bool
+) -> str:
+    """``_error_message`` without its guard."""
+    if isinstance(data, dict):
+        for key in ("message", "detail", "code"):
+            value = data.get(key)
+            if value and isinstance(value, str):
+                return _fit([value], _MESSAGE_LIMIT)
+        places = [data.get("message"), data.get("detail"), data.get("errors")]
+    elif isinstance(data, list):
         places = [data]
-    elif isinstance(data, dict):
-        places = [*fields, data.get("errors")]
     else:
         places = []
     for place in places:
-        if isinstance(place, list) and any(_is_entry(item) for item in place):
-            line = _entries_line(place)
-            if line:
-                return line
+        line = _entries_line(place) if isinstance(place, list) else ""
+        if line:
+            return line
 
     if not parsed and not _is_json(response, text):
         line = _fit([text], _MESSAGE_LIMIT)

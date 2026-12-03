@@ -8,6 +8,7 @@ JSON; or the status phrase, for every other JSON body. Each is one line of at
 most 300 characters. The body always keeps the response as received.
 """
 
+import codecs
 import json
 import pickle
 from typing import Annotated, Literal, Optional, Union
@@ -672,3 +673,134 @@ def test_megabyte_string_message_escapes_only_what_is_shown(monkeypatch):
     error = _body_error({"message": "\n" * (1 << 20)}, 400)
     assert error.message == "\\n" * ((_MESSAGE_LIMIT - 1) // 2) + "…"
     assert len(calls) <= _MESSAGE_LIMIT
+
+
+# Round 4: never raise, code, byte order marks, known costs.
+
+
+def _ascii_header_client(status: int, content: bytes, content_type: bytes):
+    # A custom client that decodes headers as ASCII, with a non-ASCII
+    # Content-Type parameter: reading the header the usual way raises
+    # UnicodeDecodeError.
+    def hook(response):
+        response.headers.encoding = "ascii"
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            status, content=content, headers=[(b"content-type", content_type)]
+        )
+    )
+    return ClientWrapper(
+        api_key="k",
+        httpx_client=httpx.Client(
+            base_url="https://api.example",
+            transport=transport,
+            event_hooks={"response": [hook]},
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "content, content_type, message",
+    [
+        (
+            b"upstream unavailable",
+            b"text/plain; note=caf\xc3\xa9",
+            "upstream unavailable",
+        ),
+        (b"{broken", b"text/plain; note=caf\xc3\xa9", "Service Unavailable"),
+        (
+            b'{"code": "account_pending_closure"}',
+            b"application/json; note=caf\xc3\xa9",
+            "account_pending_closure",
+        ),
+        (b"\xff\xfeoops", b"application/json; note=caf\xc3\xa9", "Service Unavailable"),
+    ],
+    ids=["text", "starts-like-json", "json", "declared-json"],
+)
+def test_undecodable_content_type_still_raises_api_error(
+    content, content_type, message
+):
+    client = _ascii_header_client(503, content, content_type)
+    with pytest.raises(APIError) as caught:
+        client.request("GET", "/wallet/credit")
+    assert type(caught.value).__name__ == "ServerError"
+    assert caught.value.message == message
+
+
+def test_building_the_message_never_raises(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("formatter bug")
+
+    monkeypatch.setattr(client_wrapper, "_compose_message", broken)
+    assert _body_error({"message": "x"}, 503).message == "Service Unavailable"
+    monkeypatch.setattr(client_wrapper, "_status_phrase", broken)
+    assert _body_error({"message": "x"}, 503).message == "Error"
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ({"code": "account_pending_closure"}, "account_pending_closure"),
+        ({"code": "plan_empty", "message": "No plan"}, "No plan"),
+        ({"code": "plan_empty", "detail": "No plan"}, "No plan"),
+        ({"code": "", "detail": ""}, "Forbidden"),
+        ({"code": 4031}, "Forbidden"),
+        ({"code": "line\nbreak"}, "line\\nbreak"),
+        ({"code": "c" * 400}, "c" * (_MESSAGE_LIMIT - 1) + "…"),
+    ],
+    ids=[
+        "code-alone",
+        "message-first",
+        "detail-first",
+        "empty",
+        "not-a-string",
+        "escaped",
+        "bounded",
+    ],
+)
+def test_code_is_the_api_identifier(body, message):
+    error = _body_error(body, 403)
+    assert error.message == message
+    assert json.loads(error.body) == body
+
+
+@pytest.mark.parametrize(
+    "encoding", ["utf-8-sig", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"]
+)
+def test_truncated_json_after_any_bom_is_not_shown(encoding):
+    bom = {
+        "utf-8-sig": b"",  # the codec writes the mark itself
+        "utf-16-le": codecs.BOM_UTF16_LE,
+        "utf-16-be": codecs.BOM_UTF16_BE,
+        "utf-32-le": codecs.BOM_UTF32_LE,
+        "utf-32-be": codecs.BOM_UTF32_BE,
+    }[encoding]
+    raw = bom + '{"detail": [{"input": "x"'.encode(encoding)
+    error = _response_error(400, raw, "text/plain")
+    assert error.message == "Bad Request"
+    assert error.body  # kept, as decoded
+
+
+def test_utf32be_truncated_json_labelled_text_plain():
+    raw = codecs.BOM_UTF32_BE + '{"message": "never shown'.encode("utf-32-be")
+    error = _response_error(502, raw, "text/plain")
+    assert error.message == "Bad Gateway"
+
+
+def test_plain_text_starting_with_a_bracket_gives_the_status_phrase():
+    # A known cost of the rule: text that starts like JSON is treated as JSON.
+    # The text is in body.
+    text = "[upstream] queue is full; retry after 10 s"
+    error = _response_error(503, text.encode(), "text/plain")
+    assert error.message == "Service Unavailable"
+    assert error.body == text
+
+
+def test_a_dictionary_key_can_appear_in_loc():
+    # The promise is about the input field: a key the caller chose is part of
+    # the location Pydantic reports, and the message shows it.
+    entries = _pydantic_entries(TypeAdapter(dict[str, int]), {"my-key": "x"})
+    error = _body_error({"detail": entries})
+    assert error.message.startswith("my-key: ")
+    assert "'x'" not in error.message
