@@ -5,7 +5,7 @@ import os
 import platform
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Optional, Union
 
 import httpx
@@ -259,20 +259,16 @@ def _status_phrase(response: httpx.Response) -> str:
 def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool) -> str:
     """The message of an error response, exactly one of:
 
-    1. the API's own words: the first non-empty string among a JSON
-       object's ``message``, ``detail`` and ``code`` (an identifier such as
-       ``account_pending_closure``);
-    2. validation entries as ``loc: msg``, from the first place where one
-       shows something: the body itself when it is a list, then the
-       object's ``message``, ``detail`` and ``errors`` lists. Only each
-       entry's ``loc`` and ``msg`` are read (``_entries_line``): its
+    1. the first source in ``_MESSAGE_SOURCES`` that gives text: the API's
+       own string fields, or validation entries as ``loc: msg``. Of an
+       entry only ``loc`` and ``msg`` are read (``_entries_line``): its
        ``input`` field, which holds the value the caller sent, is never
        copied;
-    3. for a body that is not JSON (it did not parse, and ``_is_json``
+    2. for a body that is not JSON (it did not parse, and ``_is_json``
        says it was not sent as JSON), its text, such as an HTML page from a
-       proxy;
-    4. the status phrase (``_status_phrase``): for every JSON body that is
-       neither 1 nor 2, whether or not it parsed, and for an empty body.
+       proxy. Such text is shown as it is and can contain anything;
+    3. the status phrase (``_status_phrase``): for every JSON body that no
+       source matches, whether or not it parsed, and for an empty body.
 
     Every message is one line of at most ``_MESSAGE_LIMIT`` characters,
     with control characters and surrogates escaped and an ellipsis where it
@@ -291,25 +287,70 @@ def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool)
             return "Error"
 
 
-def _compose_message(
-    response: httpx.Response, data: Any, text: str, parsed: bool
-) -> str:
-    """``_error_message`` without its guard."""
-    if isinstance(data, dict):
-        for key in ("message", "detail", "code"):
-            value = data.get(key)
-            if value and isinstance(value, str):
-                return _fit([value], _MESSAGE_LIMIT)
-        places = [data.get("message"), data.get("detail"), data.get("errors")]
-    elif isinstance(data, list):
-        places = [data]
-    else:
-        places = []
+def _field(data: Any, *keys: str) -> Any:
+    """``data[k1][k2]...`` through JSON objects only; None where a step is
+    missing or is not an object. Never searches beyond the given path."""
+    for key in keys:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    return data
+
+
+def _string_at(*keys: str) -> Callable[[Any], str]:
+    """A message source: the non-empty string at ``keys``, fitted."""
+
+    def source(data: Any) -> str:
+        value = _field(data, *keys)
+        return _fit([value], _MESSAGE_LIMIT) if value and isinstance(value, str) else ""
+
+    return source
+
+
+def _validation_entries(data: Any) -> str:
+    """A message source: validation entries (``_entries_line``) from the
+    body itself when it is a list, else from ``message``, ``detail`` and
+    ``errors``, the first place that shows something."""
+    places = (
+        [data]
+        if isinstance(data, list)
+        else [
+            _field(data, "message"),
+            _field(data, "detail"),
+            _field(data, "errors"),
+        ]
+    )
     for place in places:
         line = _entries_line(place) if isinstance(place, list) else ""
         if line:
             return line
+    return ""
 
+
+_MESSAGE_SOURCES: tuple[tuple[str, Callable[[Any], str]], ...] = (
+    ("message", _string_at("message")),
+    ("detail", _string_at("detail")),
+    ("validation entries", _validation_entries),
+    ("detail.message", _string_at("detail", "message")),
+    ("detail.code", _string_at("detail", "code")),
+    ("error", _string_at("error")),
+    ("code", _string_at("code")),
+)
+"""Where a JSON error body's message is taken from, in order; the first
+source that gives text wins. Each reads one fixed path, never a search, and
+never prints a structure it does not recognize. Validation entries come
+before any ``code``: a body that has both shows the field's problem, and
+the code stays in ``APIError.body``."""
+
+
+def _compose_message(
+    response: httpx.Response, data: Any, text: str, parsed: bool
+) -> str:
+    """``_error_message`` without its guard."""
+    for _, source in _MESSAGE_SOURCES:
+        line = source(data)
+        if line:
+            return line
     if not parsed and not _is_json(response, text):
         line = _fit([text], _MESSAGE_LIMIT)
         if line:

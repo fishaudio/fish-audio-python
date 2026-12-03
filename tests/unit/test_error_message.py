@@ -804,3 +804,190 @@ def test_a_dictionary_key_can_appear_in_loc():
     error = _body_error({"detail": entries})
     assert error.message.startswith("my-key: ")
     assert "'x'" not in error.message
+
+
+# Round 5: one ordered list of sources.
+
+
+def test_error_field():
+    error = _body_error({"error": "audio_too_long"}, 400)
+    assert error.message == "audio_too_long"
+
+
+def test_detail_object_message_then_code():
+    body = {"detail": {"code": "audio_too_long", "message": "Maximum 10 hours"}}
+    assert _body_error(body, 400).message == "Maximum 10 hours"
+    assert _body_error({"detail": {"code": "audio_too_long"}}, 400).message == (
+        "audio_too_long"
+    )
+
+
+def test_entries_come_before_code():
+    entries = _pydantic_entries(TypeAdapter(_Strict), {"text": "t", "page_size": "x"})
+    error = _body_error({"detail": entries, "code": "invalid_request"})
+    assert error.message.startswith("page_size: Input should be a valid integer")
+
+
+def test_sources_read_fixed_paths_only():
+    # Nothing is searched for: a message nested anywhere else is not shown.
+    body = {"data": {"message": "deep"}, "detail": {"inner": {"message": "deeper"}}}
+    assert _body_error(body, 400).message == "Bad Request"
+    # A non-string at a source's path is skipped, not printed.
+    body = {"error": {"message": "openai-style", "input": SECRET}}
+    error = _body_error(body, 400)
+    assert error.message == "Bad Request"
+    _input_free(error)
+
+
+def test_source_order_is_the_documented_one():
+    names = [name for name, _ in client_wrapper._MESSAGE_SOURCES]
+    assert names == [
+        "message",
+        "detail",
+        "validation entries",
+        "detail.message",
+        "detail.code",
+        "error",
+        "code",
+    ]
+    # Each earlier source wins over every later one.
+    bodies = [
+        {"message": "m", "detail": "d", "error": "e", "code": "c"},
+        {"detail": "d", "error": "e", "code": "c"},
+        {"detail": [{"msg": "v"}], "error": "e", "code": "c"},
+        {"detail": {"message": "dm", "code": "dc"}, "error": "e", "code": "c"},
+        {"detail": {"code": "dc"}, "error": "e", "code": "c"},
+        {"error": "e", "code": "c"},
+        {"code": "c"},
+    ]
+    assert [_body_error(b, 400).message for b in bodies] == [
+        "m",
+        "d",
+        "v",
+        "dm",
+        "dc",
+        "e",
+        "c",
+    ]
+
+
+# One case per error body shape the API is known to send (rows of the
+# inventory of error body shapes). WebSocket frames and handshake refusals
+# take other paths and are not here.
+
+INVENTORY = [
+    pytest.param(
+        401,
+        b'{"status":401,"message":"Invalid token"}',
+        "application/json",
+        "Invalid token",
+        id="1-status-message",
+    ),
+    pytest.param(
+        500,
+        b'{"status":500,"message":"Internal Server Error"}',
+        "application/json",
+        "Internal Server Error",
+        id="2-unhandled",
+    ),
+    pytest.param(
+        422,
+        json.dumps(
+            {
+                "status": 422,
+                "message": "limit: Must be an integer (and 1 more)",
+                "errors": [
+                    {
+                        "field": "limit",
+                        "in": "query",
+                        "code": "invalid_type",
+                        "message": "Must be an integer",
+                    },
+                    {
+                        "field": "page",
+                        "in": "query",
+                        "code": "out_of_range",
+                        "message": "Must be at least 1",
+                    },
+                ],
+            }
+        ).encode(),
+        "application/json",
+        "limit: Must be an integer (and 1 more)",
+        id="3-validation-with-message",
+    ),
+    pytest.param(
+        403,
+        b'{"code":"api_key_scope_forbidden","message":"This API key is limited'
+        b' to its scopes and cannot call this endpoint."}',
+        "application/json",
+        "This API key is limited to its scopes and cannot call this endpoint.",
+        id="4-code-message",
+    ),
+    pytest.param(
+        403,
+        b'{"code":"account_pending_closure"}',
+        "application/json",
+        "account_pending_closure",
+        id="4b-code-alone",
+    ),
+    pytest.param(
+        400,
+        b'{"code":"protected_name","message":"\\"X\\" is a protected trademark.'
+        b' Rename your voice.","name":"X"}',
+        "application/json",
+        '"X" is a protected trademark. Rename your voice.',
+        id="5-code-message-name",
+    ),
+    pytest.param(
+        401,
+        b"No permission -- see authorization schemes",
+        "text/plain; charset=utf-8",
+        "No permission -- see authorization schemes",
+        id="6-plain-text",
+    ),
+    pytest.param(405, b"", "text/plain", "Method Not Allowed", id="7-empty"),
+    pytest.param(
+        404,
+        b'{"status":404,"message":"no route serves this path"}',
+        "application/json",
+        "no route serves this path",
+        id="8-gateway",
+    ),
+    pytest.param(
+        400,
+        b'{"error":"audio_too_long"}',
+        "application/json",
+        "audio_too_long",
+        id="upstream-error",
+    ),
+    pytest.param(
+        400,
+        b'{"detail":{"code":"audio_too_long","message":"Maximum 10 hours"}}',
+        "application/json",
+        "Maximum 10 hours",
+        id="upstream-detail-object",
+    ),
+    pytest.param(
+        422,
+        b'{"detail":[{"loc":["body","text"],"msg":"Field required",'
+        b'"input":{"secret":1}}]}',
+        "application/json",
+        "body.text: Field required",
+        id="pydantic-detail-list",
+    ),
+    pytest.param(
+        524,
+        b"<!DOCTYPE html>\n<html><head><title>524: A timeout occurred</title>",
+        "text/html; charset=UTF-8",
+        "<!DOCTYPE html>\\n<html><head><title>524: A timeout occurred</title>",
+        id="cdn-html",
+    ),
+]
+
+
+@pytest.mark.parametrize("status, content, content_type, message", INVENTORY)
+def test_inventory_shape(status, content, content_type, message):
+    error = _response_error(status, content, content_type)
+    assert error.message == message
+    assert error.body == content.decode()
