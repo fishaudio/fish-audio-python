@@ -1137,3 +1137,117 @@ def test_json_in_a_declared_legacy_charset_gives_the_status_phrase():
     error = _response_error(402, raw, "application/json; charset=latin-1")
     assert error.message == "Payment Required"
     assert error.body == '{"message":"Crédit épuisé"}'
+
+
+# Round 7: only one plain-text or HTML type is shown; candidates are stripped.
+
+
+def _headers_error(status: int, content: bytes, headers: list) -> APIError:
+    response = httpx.Response(
+        status,
+        content=content,
+        headers=headers,
+        request=httpx.Request("POST", "https://api.fish.audio/v1/tts"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [(b"content-type", b"text/plain"), (b"content-type", b"application/msgpack")],
+        [(b"content-type", b"application/msgpack"), (b"content-type", b"text/plain")],
+        [(b"content-type", b"text/plain"), (b"content-type", b"text/plain")],
+        [(b"content-type", b"text/plain, application/msgpack")],
+        [(b"content-type", b"text/html; charset=utf-8, application/msgpack")],
+    ],
+    ids=["text-first", "msgpack-first", "same-twice", "combined", "combined-params"],
+)
+def test_ambiguous_content_type_is_not_shown(headers):
+    raw = _msgpack_validation_body()
+    error = _headers_error(422, raw, headers)
+    assert error.message == "Unprocessable Entity"
+    assert MSGPACK_MARKER not in str(error)
+    assert MSGPACK_MARKER in error.body
+
+
+def test_ambiguous_content_type_through_the_client():
+    raw = _msgpack_validation_body()
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            422,
+            content=raw,
+            headers=[
+                (b"content-type", b"text/plain"),
+                (b"content-type", b"application/msgpack"),
+            ],
+        )
+    )
+    client = ClientWrapper(
+        api_key="k",
+        httpx_client=httpx.Client(base_url="https://api.example", transport=transport),
+    )
+    with pytest.raises(APIError) as caught:
+        client.request("POST", "/v1/tts")
+    assert caught.value.message == "Unprocessable Entity"
+    assert MSGPACK_MARKER not in str(caught.value)
+
+
+def test_event_stream_error_is_not_shown():
+    entries = [{"loc": ["body", "text"], "msg": "Field required", "input": SECRET}]
+    raw = ("event: error\ndata: " + json.dumps({"detail": entries}) + "\n\n").encode()
+    error = _response_error(422, raw, "text/event-stream")
+    assert error.message == "Unprocessable Entity"
+    _input_free(error)
+    assert error.body == raw.decode()
+
+
+@pytest.mark.parametrize(
+    "content_type", ["text/csv", "text/xml", "text/markdown", "text/plainx"]
+)
+def test_other_text_types_are_not_shown(content_type):
+    error = _response_error(400, b"input=x", content_type)
+    assert error.message == "Bad Request"
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ({"message": " " * 310 + "Insufficient credit"}, "Insufficient credit"),
+        ({"message": "Insufficient credit" + " " * 310}, "Insufficient credit"),
+        ({"detail": "\n\t No plan \r\n"}, "No plan"),
+        ({"detail": {"message": " " * 400 + "Maximum 10 hours"}}, "Maximum 10 hours"),
+        ({"error": "  audio_too_long  "}, "audio_too_long"),
+        ({"code": "　c　"}, "c"),
+        (
+            {
+                "detail": [
+                    {"loc": ["body", "text"], "msg": " " * 400 + "Field required"}
+                ]
+            },
+            "body.text: Field required",
+        ),
+        ({"message": "  two  words  "}, "two  words"),
+    ],
+    ids=[
+        "leading",
+        "trailing",
+        "detail",
+        "detail-message",
+        "error",
+        "code",
+        "entry-msg",
+        "inner-kept",
+    ],
+)
+def test_candidates_are_stripped_before_bounding(body, message):
+    assert _body_error(body, 402).message == message
+
+
+def test_plain_text_is_stripped_before_bounding():
+    text = " \r\n" * 200 + "upstream unavailable" + "\n" * 50
+    error = _response_error(503, text.encode(), "text/plain")
+    assert error.message == "upstream unavailable"
+    assert error.body == text

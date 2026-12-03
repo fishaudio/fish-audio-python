@@ -5,7 +5,7 @@ import os
 import platform
 import re
 import sys
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any, Optional, Union
 
 import httpx
@@ -151,8 +151,10 @@ def _blank(value: object) -> bool:
 
 
 def _text(value: object) -> Optional[str]:
-    """``value`` if it is a string with something besides whitespace."""
-    return value if isinstance(value, str) and not _blank(value) else None
+    """``value`` without leading and trailing whitespace, if it is a string
+    with something besides whitespace; None otherwise. Stripped before it is
+    bounded, so padding never takes the room of the text."""
+    return value.strip() if isinstance(value, str) and not _blank(value) else None
 
 
 def _shows_something(entry: object) -> bool:
@@ -226,23 +228,33 @@ _BOMS = (
 )
 
 
-def _media_type(response: httpx.Response) -> str:
-    """The Content-Type's media type, lowercased; read from the raw header
-    bytes, so a header the client cannot decode never raises."""
-    for name, value in response.headers.raw:
-        if name.lower() == b"content-type":
-            return value.decode("latin-1").split(";")[0].strip().lower()
-    return ""
+_READABLE_TYPES = ("text/plain", "text/html")
+"""The media types whose body may be shown as text: what people read, such
+as a plain-text 404 or a proxy's HTML page. Structured text types such as
+``text/event-stream`` are not among them: their content may hold an
+``input`` field."""
+
+
+def _declares_readable_text(response: httpx.Response) -> bool:
+    """Whether the response has exactly one Content-Type header, holding
+    exactly one media type, and that type is in ``_READABLE_TYPES``. Two
+    headers or a comma-combined value are ambiguous and never qualify. Read
+    from the raw header bytes, so a header the client cannot decode never
+    raises."""
+    values = [
+        value for name, value in response.headers.raw if name.lower() == b"content-type"
+    ]
+    if len(values) != 1 or b"," in values[0]:
+        return False
+    media_type = values[0].decode("latin-1").split(";")[0].strip().lower()
+    return media_type in _READABLE_TYPES
 
 
 def _shown_as_text(response: httpx.Response, text: str) -> bool:
-    """Whether the body may be shown as text: the server declared a text
-    type (``text/*``) and the body does not start like JSON (``_looks_like_json``).
-    Any other declared type, such as JSON or MessagePack, and a missing
-    Content-Type are never shown."""
-    return _media_type(response).startswith("text/") and not _looks_like_json(
-        response, text
-    )
+    """Whether the body may be shown as text: it declares a readable type
+    (``_declares_readable_text``) and does not start like JSON
+    (``_looks_like_json``). Every other body gives the status phrase."""
+    return _declares_readable_text(response) and not _looks_like_json(response, text)
 
 
 def _looks_like_json(response: httpx.Response, text: str) -> bool:
@@ -274,18 +286,19 @@ def _status_phrase(response: httpx.Response) -> str:
 def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool) -> str:
     """The message of an error response, exactly one of:
 
-    1. the first source in ``_MESSAGE_SOURCES`` that gives text: the API's
+    1. the first field in ``_known_field`` that gives text: the API's
        own string fields, or validation entries as ``loc: msg``. Of an
        entry only ``loc`` and ``msg`` are read (``_entries_line``): its
        ``input`` field, which holds the value the caller sent, is never
        copied;
-    2. for a body that did not parse as JSON and that the server declared
-       as text (``_shown_as_text``), its text, such as an HTML page from a
-       proxy. Such text is shown as it is and can contain anything;
+    2. for a body that did not parse as JSON and that declares one
+       readable type, ``text/plain`` or ``text/html`` (``_shown_as_text``),
+       its text, such as an HTML page from a proxy. Such text is shown as it
+       is and can contain anything;
     3. the status phrase (``_status_phrase``): for every JSON body that no
-       source matches, whether or not it parsed, for a body of any other
-       declared type (MessagePack, for one) or of no declared type, and for
-       a blank body.
+       source matches, whether or not it parsed; for any other type
+       (MessagePack, ``text/event-stream``), no type or an ambiguous one;
+       and for a blank body.
 
     Every message is one line of at most ``_MESSAGE_LIMIT`` characters,
     with control characters and surrogates escaped and an ellipsis where it
@@ -314,18 +327,15 @@ def _field(data: Any, *keys: str) -> Any:
     return data
 
 
-def _string_at(*keys: str) -> Callable[[Any], str]:
-    """A message source: the string at ``keys``, fitted, unless it is blank."""
-
-    def source(data: Any) -> str:
-        value = _text(_field(data, *keys))
-        return _fit([value], _MESSAGE_LIMIT) if value is not None else ""
-
-    return source
+def _string_at(data: Any, *keys: str) -> str:
+    """The string at ``keys``, stripped and fitted; ``""`` if it is missing,
+    not a string or blank."""
+    value = _text(_field(data, *keys))
+    return _fit([value], _MESSAGE_LIMIT) if value is not None else ""
 
 
 def _validation_entries(data: Any) -> str:
-    """A message source: validation entries (``_entries_line``) from the
+    """Validation entries (``_entries_line``) from the
     body itself when it is a list, else from ``message``, ``detail`` and
     ``errors``, the first place that shows something."""
     places = (
@@ -344,32 +354,37 @@ def _validation_entries(data: Any) -> str:
     return ""
 
 
-_MESSAGE_SOURCES: tuple[tuple[str, Callable[[Any], str]], ...] = (
-    ("message", _string_at("message")),
-    ("detail", _string_at("detail")),
-    ("validation entries", _validation_entries),
-    ("detail.message", _string_at("detail", "message")),
-    ("detail.code", _string_at("detail", "code")),
-    ("error", _string_at("error")),
-    ("code", _string_at("code")),
-)
-"""Where a JSON error body's message is taken from, in order; the first
-source that gives text (not blank) wins. Each reads one fixed path, never a search, and
-never prints a structure it does not recognize. Validation entries come
-before any ``code``: a body that has both shows the field's problem, and
-the code stays in ``APIError.body``."""
+def _known_field(data: Any) -> str:
+    """The message from a JSON error body's known fields, in this order;
+    the first that gives text (not blank) wins, else ``""``.
+
+    Each reads one fixed path, never a search, and never prints a structure
+    it does not recognize. Validation entries come before any ``code``: a
+    body that has both shows the field's problem, and the code stays in
+    ``APIError.body``. ``code`` comes last: it is an identifier, while the
+    others are sentences.
+    """
+    return (
+        _string_at(data, "message")
+        or _string_at(data, "detail")
+        or _validation_entries(data)
+        or _string_at(data, "detail", "message")
+        or _string_at(data, "detail", "code")
+        or _string_at(data, "error")
+        or _string_at(data, "code")
+    )
 
 
 def _compose_message(
     response: httpx.Response, data: Any, text: str, parsed: bool
 ) -> str:
     """``_error_message`` without its guard."""
-    for _, source in _MESSAGE_SOURCES:
-        line = source(data)
-        if line:
-            return line
-    if not parsed and _text(text) is not None and _shown_as_text(response, text):
-        return _fit([text], _MESSAGE_LIMIT)
+    line = _known_field(data)
+    if line:
+        return line
+    shown = None if parsed else _text(text)
+    if shown is not None and _shown_as_text(response, text):
+        return _fit([shown], _MESSAGE_LIMIT)
     return _status_phrase(response)
 
 
@@ -380,8 +395,8 @@ def _raise_for_status(response: httpx.Response) -> None:
     that fails to decompress, happen before this is called and propagate.
 
     The message is ``_error_message``: one bounded line, from the API's own
-    message, its validation entries' ``loc`` and ``msg``, the text of a body
-    the server declared as text, or the status phrase. ``body`` is always the full text
+    message, its validation entries' ``loc`` and ``msg``, the text of a
+    plain-text or HTML body, or the status phrase. ``body`` is always the full text
     as received.
     """
     data, text, parsed = _read_error_body(response)
