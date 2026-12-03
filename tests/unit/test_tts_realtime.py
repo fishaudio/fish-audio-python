@@ -12,7 +12,7 @@ from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import FlushEvent, Prosody, ReferenceAudio, TextEvent, TTSConfig
 
 if sys.version_info < (3, 11):
-    from exceptiongroup import ExceptionGroup
+    from exceptiongroup import BaseExceptionGroup, ExceptionGroup
 
 
 @pytest.fixture
@@ -731,7 +731,8 @@ class TestAsyncTTSRealtimeClient:
 
 class TestAsyncErrorIsNotWrapped:
     """httpx-ws 0.9+ runs the connection in an anyio task group, which wraps an
-    error raised inside it in an ExceptionGroup; the stream raises the error."""
+    error raised inside it in an ExceptionGroup. Only a group holding exactly
+    the exception raised in the stream is unwrapped; any other passes."""
 
     @staticmethod
     def _connection(error: BaseException):
@@ -745,21 +746,57 @@ class TestAsyncErrorIsNotWrapped:
         return Connection()
 
     @pytest.mark.asyncio
-    async def test_one_error_is_raised_as_itself(self):
+    async def test_the_stream_s_own_error_is_raised_as_itself(self):
         from fishaudio.resources.tts import _GroupUnwrapped
 
         inner = WebSocketError("WebSocket stream failed: Invalid language")
+        group = ExceptionGroup("", [inner])
         with pytest.raises(WebSocketError) as exc_info:
-            async with _GroupUnwrapped(self._connection(ExceptionGroup("", [inner]))):
-                pass
+            async with _GroupUnwrapped(self._connection(group)):
+                raise inner
         assert exc_info.value is inner
+
+    @pytest.mark.asyncio
+    async def test_a_group_from_closing_the_connection_stays_a_group(self):
+        """Nothing raised in the block: a one-item group from cleanup (for
+        example the response stream failing as it closes) is left as it is."""
+        from fishaudio.resources.tts import _GroupUnwrapped
+
+        group = ExceptionGroup("", [ValueError("response stream failed")])
+        with pytest.raises(ExceptionGroup) as exc_info:
+            async with _GroupUnwrapped(self._connection(group)):
+                pass
+        assert exc_info.value is group
+
+    @pytest.mark.asyncio
+    async def test_another_error_in_the_group_stays_a_group(self):
+        from fishaudio.resources.tts import _GroupUnwrapped
+
+        group = ExceptionGroup("", [ValueError("from cleanup")])
+        with pytest.raises(ExceptionGroup) as exc_info:
+            async with _GroupUnwrapped(self._connection(group)):
+                raise WebSocketError("raised in the block")
+        assert exc_info.value is group
 
     @pytest.mark.asyncio
     async def test_several_errors_stay_grouped(self):
         from fishaudio.resources.tts import _GroupUnwrapped
 
-        group = ExceptionGroup("", [ValueError("a"), KeyError("b")])
+        inner = WebSocketError("raised in the block")
+        group = ExceptionGroup("", [inner, ValueError("from cleanup")])
         with pytest.raises(ExceptionGroup) as exc_info:
             async with _GroupUnwrapped(self._connection(group)):
-                pass
+                raise inner
+        assert exc_info.value is group
+
+    @pytest.mark.asyncio
+    async def test_early_close_group_passes_through(self):
+        """The GeneratorExit of an early aclose() is not unwrapped."""
+        from fishaudio.resources.tts import _GroupUnwrapped
+
+        exit_ = GeneratorExit()
+        group = BaseExceptionGroup("", [exit_])
+        with pytest.raises(BaseExceptionGroup) as exc_info:
+            async with _GroupUnwrapped(self._connection(group)):
+                raise exit_
         assert exc_info.value is group

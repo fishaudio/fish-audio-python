@@ -9,6 +9,7 @@ import json
 import sys
 from collections.abc import AsyncIterable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from types import TracebackType
 from typing import Any, Callable, Optional, TypeVar, Union, cast
 
 import ormsgpack
@@ -56,7 +57,16 @@ _F = TypeVar("_F", bound=Callable[..., Any])
 
 
 class _GroupUnwrapped:
-    """Wrap aconnect_ws so an error raised inside it is not left in a group."""
+    """Wrap aconnect_ws so the stream's own error is not left in a group.
+
+    httpx-ws 0.9+ runs the connection in an anyio task group, which wraps an
+    error raised inside the ``async with`` block (a server error event, a
+    text_stream failure) in an ExceptionGroup. When the group that leaves the
+    block holds exactly that one exception, the same object, it is raised as
+    itself, as on httpx-ws 0.7/0.8 and in the sync stream. Any other group,
+    such as a failure while the connection is closed or the GeneratorExit of
+    an early close, passes through unchanged.
+    """
 
     def __init__(self, connection: Any) -> None:
         self._connection = connection
@@ -64,16 +74,18 @@ class _GroupUnwrapped:
     async def __aenter__(self) -> AsyncWebSocketSession:
         return await self._connection.__aenter__()
 
-    async def __aexit__(self, *exc_info: object) -> Any:
+    async def __aexit__(
+        self,
+        exc_type: Optional[type[BaseException]],
+        exc: Optional[BaseException],
+        tb: Optional[TracebackType],
+    ) -> Any:
         try:
-            return await self._connection.__aexit__(*exc_info)
+            return await self._connection.__aexit__(exc_type, exc, tb)
         except ExceptionGroup as group:
-            # httpx-ws 0.9+ runs the connection in an anyio task group, which
-            # wraps an error raised inside it (a server error event, a
-            # text_stream failure) in an ExceptionGroup. With one error in it,
-            # raise that error, as httpx-ws 0.7/0.8 and the sync stream do.
-            if len(group.exceptions) == 1:
-                raise group.exceptions[0]
+            # Identity, not type: only the exception raised in the block.
+            if len(group.exceptions) == 1 and group.exceptions[0] is exc:
+                raise exc
             raise
 
 

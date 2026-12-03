@@ -6,7 +6,9 @@ actually sends. An unset language must not appear on the wire at all, not even
 as nil.
 """
 
+import asyncio
 import contextlib
+from importlib.metadata import version
 
 import httpx
 import ormsgpack
@@ -19,6 +21,12 @@ from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import StartEvent, TTSRequest
 
 from .realtime_server import RealtimeServer
+
+# httpx-ws 0.9 and later run the connection in an anyio task group.
+_HTTPX_WS_TASK_GROUP = tuple(int(p) for p in version("httpx-ws").split(".")[:2]) >= (
+    0,
+    9,
+)
 
 BASE_URL = "https://api.test.fish.audio"
 
@@ -242,3 +250,47 @@ class TestWebSocket:
                 ):
                     pass
             server.stop()
+
+    async def test_async_rejected_start_event_is_not_in_a_group(self):
+        """On httpx-ws 0.9+ the error event used to reach the caller inside an
+        ExceptionGroup, which `except WebSocketError` does not catch."""
+        async with aserving(rejecting_script) as (server, client):
+            caught = None
+            try:
+                async for _ in client.tts.stream_websocket(
+                    _aiter("Hola"), language="en us"
+                ):
+                    pass
+            except WebSocketError as e:
+                caught = e
+            server.stop()
+        assert type(caught) is WebSocketError
+
+    async def test_async_early_close_is_as_on_main(self):
+        """Closing the stream after the first chunk is not changed here: on
+        httpx-ws 0.9+ aclose() raises BaseExceptionGroup([GeneratorExit]), as
+        on main; the stream lifecycle change addresses it."""
+
+        def script(conn):
+            conn.recv()
+            for _ in range(3):
+                conn.send({"event": "audio", "audio": b"x"})
+            conn.recv()  # until the client leaves
+
+        async def text():
+            yield "Hola"
+            await asyncio.sleep(5)
+
+        async with aserving(script) as (server, client):
+            stream = client.tts.stream_websocket(text())
+            assert await stream.__anext__() == b"x"
+            raised = None
+            try:
+                await stream.aclose()
+            except BaseException as e:  # noqa: BLE001 - recorded and checked below
+                raised = e
+            server.stop()
+        if _HTTPX_WS_TASK_GROUP:
+            assert [type(x) for x in raised.exceptions] == [GeneratorExit]
+        else:
+            assert raised is None
