@@ -1,6 +1,7 @@
 """Shared types used across the SDK."""
 
 import sys
+import threading
 import warnings
 from collections.abc import Mapping
 from types import FrameType
@@ -62,6 +63,16 @@ DEPRECATED_TTS_MODELS: dict[str, str] = {
     "speech-1.6": _SPEECH_1_MESSAGE.format(model="speech-1.6"),
     "s1": _S1_MESSAGE,
 }
+# A transcription sent without a model runs on the API default, transcribe-1.
+# The same words in every Fish Audio SDK.
+_NO_ASR_MODEL_MESSAGE = (
+    "No speech-to-text model was specified, so this request runs on the API "
+    "default, 'transcribe-1'. 'transcribe-1' will be retired on December 31, "
+    "2026. After that date, requests without a model are served by "
+    "'transcribe-2-pro' and billed as 'transcribe-2-pro', and transcripts can "
+    "include speaker markers and audio-event tags. Specify a model to choose "
+    "now, for example 'transcribe-2-pro'."
+)
 DEPRECATED_ASR_MODELS: dict[str, str] = {
     "transcribe-1": _TRANSCRIBE_1_MESSAGE,
 }
@@ -118,6 +129,30 @@ def warn_if_deprecated_model(
     if message is None:
         return
     warnings.warn(message, FutureWarning, stacklevel=_stacklevel_outside_package())
+
+
+_no_asr_model_warned = False
+_no_asr_model_lock = threading.Lock()
+
+
+def warn_if_no_asr_model(model: Optional[str]) -> None:
+    """Emit a FutureWarning, once per process, when a transcription names no
+    model: the API then runs it on its default, transcribe-1, which retires.
+
+    Once per process, not once per calling line as warn_if_deprecated_model:
+    the caller never wrote "transcribe-1", so one notice is enough. It is
+    attributed to the line that called the SDK method, as that one is.
+    """
+    global _no_asr_model_warned
+    if model:
+        return
+    with _no_asr_model_lock:
+        if _no_asr_model_warned:
+            return
+        _no_asr_model_warned = True
+    warnings.warn(
+        _NO_ASR_MODEL_MESSAGE, FutureWarning, stacklevel=_stacklevel_outside_package()
+    )
 
 
 # Audio format types

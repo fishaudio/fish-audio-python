@@ -28,6 +28,7 @@ from fishaudio.types.shared import (
     DEPRECATED_ASR_MODELS,
     _set_response_headers,
     warn_if_deprecated_model,
+    warn_if_no_asr_model,
 )
 
 from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStream
@@ -110,8 +111,11 @@ class ASRClient:
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                Pass model="transcribe-2-pro" to move to it now; a request
-                without a model gets no warning. "transcribe-1" given as
+                A request that carries no model emits a FutureWarning, once
+                per process; pass any model (this argument or a ``model``
+                header) to silence it. A model that only an httpx request
+                hook adds is not seen, so such a request still gets it.
+                "transcribe-1" given as
                 ``model``, or as a ``model`` header in request_options when
                 ``model`` is not given, emits a FutureWarning; one set only
                 in a custom httpx client's headers is not seen.
@@ -136,9 +140,11 @@ class ASRClient:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
             ```
         """
-        warn_if_deprecated_model(
-            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
-        )
+        requested = _requested_model(model, request_options)
+        warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
+        # httpx adds the client's own headers to a request that has none of
+        # its own, so a model header there counts too.
+        warn_if_no_asr_model(requested or self._client.client.headers.get("model"))
 
         # Build request payload
         payload = {
@@ -312,8 +318,11 @@ class AsyncASRClient:
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                Pass model="transcribe-2-pro" to move to it now; a request
-                without a model gets no warning. "transcribe-1" given as
+                A request that carries no model emits a FutureWarning, once
+                per process; pass any model (this argument or a ``model``
+                header) to silence it. A model that only an httpx request
+                hook adds is not seen, so such a request still gets it.
+                "transcribe-1" given as
                 ``model``, or as a ``model`` header in request_options when
                 ``model`` is not given, emits a FutureWarning; one set only
                 in a custom httpx client's headers is not seen.
@@ -338,9 +347,11 @@ class AsyncASRClient:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
             ```
         """
-        warn_if_deprecated_model(
-            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
-        )
+        requested = _requested_model(model, request_options)
+        warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
+        # httpx adds the client's own headers to a request that has none of
+        # its own, so a model header there counts too.
+        warn_if_no_asr_model(requested or self._client.client.headers.get("model"))
 
         # Build request payload
         payload = {
