@@ -220,45 +220,112 @@ def test_error_pickle_keeps_raw_header_bytes_and_extra_state():
         assert pickle.loads(pickle.dumps(error)).__notes__ == ["job 42"]
 
 
+# A caller's subclasses that change construction pickle exactly as any
+# exception does (as on 1.8.1): these tests pass on origin/main too.
+
+
 class _QuotaError(APIError):
-    """A caller's subclass with a constructor of its own."""
+    """One constructor argument, kept in args."""
 
     def __init__(self, job):
         super().__init__(429, f"quota for {job}")
+        self.args = (job,)
+        self.job = job
+
+
+class _JobError(APIError):
+    """A __new__ that needs its argument."""
+
+    def __new__(cls, job):
+        return super().__new__(cls, job)
+
+    def __init__(self, job):
+        super().__init__(500, f"job {job} failed")
+        self.args = (job,)
+        self.job = job
+
+
+class _SlotError(APIError):
+    """A field kept in a slot, set in __init__."""
+
+    __slots__ = ("job",)
+
+    def __init__(self, job):
+        super().__init__(400, f"job {job} rejected")
+        self.args = (job,)
         self.job = job
 
 
 class _ToolMissing(DependencyError):
-    def __init__(self):
-        super().__init__("mytool", "pip install mytool")
+    def __init__(self, tool):
+        super().__init__(tool, f"pip install {tool}")
+        self.args = (tool,)
 
 
-def _fail_with_quota_error(job):
-    raise _QuotaError(job)
+def _raise(kind, job):
+    raise kind(job)
 
 
 def _double(value):
     return value * 2
 
 
-@pytest.mark.parametrize("make", [lambda: _QuotaError("job 7"), _ToolMissing])
-def test_a_subclass_with_its_own_constructor_survives_pickle(make):
-    error = make()
+@pytest.mark.parametrize("kind", [_QuotaError, _JobError, _SlotError, _ToolMissing])
+def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
+    error = kind("job 7")
     for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
         copy = pickle.loads(pickle.dumps(error, protocol))
-        assert type(copy) is type(error)
-        assert copy.__dict__.keys() == error.__dict__.keys()
+        assert type(copy) is kind
+        assert copy.args == error.args
         assert str(copy) == str(error)
+        if kind is not _ToolMissing:
+            assert (copy.job, copy.status, copy.message) == (
+                error.job,
+                error.status,
+                error.message,
+            )
 
 
-def test_a_worker_pool_delivers_a_subclass_error_and_takes_the_next_job():
+@pytest.mark.parametrize("kind", [_QuotaError, _JobError])
+def test_a_worker_pool_delivers_a_subclass_error_and_takes_the_next_job(kind):
     from concurrent.futures import ProcessPoolExecutor
 
     with ProcessPoolExecutor(max_workers=1) as pool:
-        with pytest.raises(_QuotaError) as caught:
-            pool.submit(_fail_with_quota_error, "job 7").result(timeout=60)
-        assert (caught.value.job, caught.value.status) == ("job 7", 429)
+        with pytest.raises(kind) as caught:
+            pool.submit(_raise, kind, "job 7").result(timeout=60)
+        assert caught.value.job == "job 7"
         assert pool.submit(_double, 21).result(timeout=60) == 42
+
+
+def test_a_worker_pool_delivers_the_sdks_own_error_and_takes_the_next_job():
+    from concurrent.futures import ProcessPoolExecutor
+
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(RateLimitError) as caught:
+            pool.submit(_raise_rate_limit).result(timeout=60)
+        assert caught.value.headers.multi_items() == [
+            ("set-cookie", "a"),
+            ("set-cookie", "b"),
+        ]
+        assert pool.submit(_double, 21).result(timeout=60) == 42
+
+
+def _raise_rate_limit():
+    raise RateLimitError(
+        429, "Too Many Requests", headers=[("set-cookie", "a"), ("set-cookie", "b")]
+    )
+
+
+def test_realtime_asr_error_survives_pickle():
+    from fishaudio.exceptions import ASRRealtimeError
+
+    error = ASRRealtimeError(
+        "bad config", error_type="invalid_config", request_id="req", close_code=4400
+    )
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        copy = pickle.loads(pickle.dumps(error, protocol))
+        assert copy.__dict__ == error.__dict__
+        assert copy.args == error.args
 
 
 def test_a_structured_message_becomes_text_and_the_body_keeps_it():
