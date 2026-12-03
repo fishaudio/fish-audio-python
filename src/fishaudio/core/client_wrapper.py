@@ -86,10 +86,7 @@ def _raise_for_status(response: httpx.Response) -> None:
     if message and not isinstance(message, str):
         # A structured field (a 422's list of problems, say) becomes text:
         # APIError.message is a str. The body keeps the content as sent.
-        try:
-            message = json.dumps(message, ensure_ascii=False)
-        except (TypeError, ValueError):
-            message = str(message)
+        message = json.dumps(message, ensure_ascii=False)
 
     raise _api_error(
         status,
