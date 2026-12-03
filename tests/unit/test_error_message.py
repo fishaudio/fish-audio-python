@@ -1,16 +1,16 @@
 """The message of an APIError built from an error body.
 
-A string ``message`` or ``detail`` is the message as sent. A list of
-validation entries gives each entry's ``loc`` and ``msg`` only: the ``input``
-field of an entry is never copied into the message. (An entry's own ``msg``
-can still quote a rejected value; Pydantic's do for some errors.) Any other shape gives a bounded JSON excerpt,
-and a body with neither field gives its text, bounded the same way. The body
-always keeps the response as received.
+The message is exactly one of: the API's string ``message`` or ``detail``;
+validation entries as ``loc: msg`` (the ``input`` field of an entry is never
+copied into the message; an entry's own ``msg`` can still quote a rejected
+value, as Pydantic's do for some errors); the text of a body that is not
+JSON; or the status phrase, for every other JSON body. Each is one line of at
+most 300 characters. The body always keeps the response as received.
 """
 
 import json
 import pickle
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal, Optional, Union
 
 import httpx
 import pytest
@@ -90,11 +90,11 @@ CASES = [
         id="string-detail-beats-structured-message",
     ),
     pytest.param(
-        {"detail": {"code": 7, "reason": "café"}},
-        '{"code":7,"reason":"café"}',
-        id="object-excerpt",
+        {"detail": {"code": 7, "reason": "café", "input": SECRET}},
+        "Unprocessable Entity",
+        id="unrecognized-object-status-phrase",
     ),
-    pytest.param({"detail": 42}, "42", id="number"),
+    pytest.param({"detail": 42}, "Unprocessable Entity", id="number"),
     pytest.param(
         {"detail": [{"msg": "ok"}, "plain", {"input": SECRET}]},
         "ok",
@@ -138,36 +138,6 @@ def test_input_field_never_in_message(obj, message):
     assert SECRET not in repr(error)
 
 
-def test_large_structure_is_cut_with_an_ellipsis():
-    big = {"items": [{"input": "x" * 50} for _ in range(1000)]}
-    error = _error({"detail": big})
-    assert len(error.message) == _MESSAGE_LIMIT
-    assert error.message == (
-        json.dumps(big, ensure_ascii=False, separators=(",", ":"))[: _MESSAGE_LIMIT - 1]
-        + "…"
-    )
-    assert json.loads(error.body) == {"detail": big}
-
-
-def test_large_list_of_non_entries_is_cut():
-    error = _error({"detail": [SECRET * 100]})
-    assert len(error.message) == _MESSAGE_LIMIT
-    assert error.message.endswith("…")
-
-
-def test_cut_only_past_the_limit():
-    # '{"k":"' + n characters + '"}' is n + 8 characters of JSON.
-    exact = {"k": "z" * (_MESSAGE_LIMIT - 8)}
-    assert (
-        _error({"detail": exact}).message
-        == '{"k":"' + "z" * (_MESSAGE_LIMIT - 8) + '"}'
-    )
-    over = {"k": "z" * (_MESSAGE_LIMIT - 7)}  # one character over
-    message = _error({"detail": over}).message
-    assert message == '{"k":"' + "z" * (_MESSAGE_LIMIT - 7) + "…"
-    assert len(message) == _MESSAGE_LIMIT
-
-
 def test_long_string_message_is_cut():
     text = "m" * (_MESSAGE_LIMIT * 3)
     error = _error({"message": text})
@@ -186,9 +156,9 @@ def test_string_message_with_line_breaks_stays_on_one_line():
     [{}, {"detail": []}, {"detail": {}}, {"message": None, "detail": ""}],
     ids=["no-fields", "empty-list", "empty-object", "empty-values"],
 )
-def test_empty_fields_fall_back_to_the_body_text(obj):
+def test_empty_fields_give_the_status_phrase(obj):
     error = _error(obj)
-    assert error.message == error.body
+    assert error.message == "Unprocessable Entity"
 
 
 def test_message_is_a_str_and_survives_pickle():
@@ -281,14 +251,6 @@ def test_text_at_the_limit_is_not_cut():
     assert _raw_error(400, text.encode(), "text/plain").message == text
     longer = text + "b"
     assert _raw_error(400, longer.encode(), "text/plain").message == (text[:-1] + "…")
-
-
-def test_long_object_without_message_or_detail_is_cut():
-    obj = {"other": [{"input": SECRET * 20}]}
-    error = _error(obj)
-    assert len(error.message) == _MESSAGE_LIMIT
-    assert error.message.endswith("…")
-    assert json.loads(error.body) == obj
 
 
 def test_cut_keeps_whole_characters():
@@ -449,7 +411,6 @@ def test_pydantic_msg_can_quote_a_rejected_value():
 # Round 2: work done, what fits, where entries are found, logging.
 
 import logging  # noqa: E402
-import tracemalloc  # noqa: E402
 
 from fishaudio.core import client_wrapper  # noqa: E402
 
@@ -479,32 +440,6 @@ def test_escaping_stops_once_the_message_is_full(monkeypatch):
     # Only text that can reach the message is escaped.
     assert len(calls) <= 2 * _MESSAGE_LIMIT
     assert json.loads(error.body) == body
-
-
-def test_formatter_memory_is_bounded():
-    body = _big_entries_body()
-    text = json.dumps(body, ensure_ascii=False)
-    assert len(text.encode()) > 300_000
-    tracemalloc.start()
-    try:
-        message = client_wrapper._error_message(body, text, 422)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert len(message) <= _MESSAGE_LIMIT
-    assert peak < 64 * 1024
-
-
-def test_json_excerpt_memory_is_bounded():
-    big = {"items": [{"k": i, "v": "x" * 20} for i in range(20_000)]}
-    tracemalloc.start()
-    try:
-        message = client_wrapper._error_message({"detail": big}, "", 400)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert len(message) == _MESSAGE_LIMIT
-    assert peak < 64 * 1024
 
 
 def test_counter_reserved_only_when_something_is_left_out():
@@ -552,11 +487,12 @@ def test_string_message_wins_over_errors_entries():
     assert _body_error(body).message == "page_size: Must be at least 1"
 
 
-def test_errors_that_are_not_entries_give_the_body_excerpt():
+def test_errors_that_are_not_entries_give_the_status_phrase():
     # The live API's own errors items: field, in, code, message.
     body = {"status": 422, "errors": [{"field": "page_size", "code": "x"}]}
     error = _body_error(body)
-    assert error.message == error.body
+    assert error.message == "Unprocessable Entity"
+    assert json.loads(error.body) == body
 
 
 def test_lone_surrogates_are_escaped_and_log_as_utf8(tmp_path):
@@ -600,3 +536,139 @@ def test_ellipsis_never_splits_an_escape():
     # In an entry: "\\n" ends exactly at the limit and more follows.
     entries = [{"msg": "a" * (_MESSAGE_LIMIT - 2) + "\n" + "zz"}]
     assert _body_error(entries).message == "a" * (_MESSAGE_LIMIT - 2) + "…"
+
+
+# Round 3: JSON the SDK does not recognize is never shown.
+
+
+def _response_error(
+    status: int,
+    content: bytes,
+    content_type: str,
+    reason: Optional[bytes] = None,
+) -> APIError:
+    extensions = {} if reason is None else {"reason_phrase": reason}
+    response = httpx.Response(
+        status,
+        content=content,
+        headers={"content-type": content_type},
+        extensions=extensions,
+        request=httpx.Request("POST", "https://api.fish.audio/v1/tts"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    return caught.value
+
+
+LATIN1_MARKER = "café-marker"
+
+
+def _latin1_entries() -> list:
+    entries = _pydantic_entries(TypeAdapter(_Strict), {"page_size": LATIN1_MARKER})
+    assert any(entry.get("input") == LATIN1_MARKER for entry in entries)
+    return entries
+
+
+def test_pydantic_422_declared_latin1_utf8_bytes():
+    # UTF-8 bytes under a Latin-1 label: the JSON still parses from the bytes.
+    raw = json.dumps(_latin1_entries(), ensure_ascii=False).encode("utf-8")
+    error = _response_error(422, raw, "application/json; charset=latin-1")
+    assert error.message.startswith("text: Field required; page_size: ")
+    assert LATIN1_MARKER not in error.message
+    assert LATIN1_MARKER not in str(error)
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/json; charset=latin-1", "text/plain; charset=latin-1"],
+)
+def test_pydantic_422_in_latin1_that_does_not_parse(content_type):
+    # Latin-1 bytes: not valid JSON text, so parsing fails. The body is JSON by
+    # its type or its first byte, so the message is the status phrase, never
+    # the decoded text with its input field.
+    raw = json.dumps(_latin1_entries(), ensure_ascii=False).encode("latin-1")
+    error = _response_error(422, raw, content_type)
+    assert error.message == "Unprocessable Entity"
+    assert "marker" not in str(error)
+    assert LATIN1_MARKER in error.body
+
+
+@pytest.mark.parametrize("lead", [b"", b"\xef\xbb\xbf", b" \r\n\t"])
+def test_body_that_starts_like_json_is_not_shown(lead):
+    error = _response_error(400, lead + b'{"input": "x", broken', "text/plain")
+    assert error.message == "Bad Request"
+
+
+@pytest.mark.parametrize(
+    "content_type", ["application/problem+json", "Application/JSON; charset=utf-8"]
+)
+def test_declared_json_that_does_not_parse_is_not_shown(content_type):
+    error = _response_error(400, b"input=x; not json", content_type)
+    assert error.message == "Bad Request"
+
+
+def test_text_that_is_not_json_is_still_shown():
+    error = _response_error(502, b"<html>bad gateway</html>", "text/html")
+    assert error.message == "<html>bad gateway</html>"
+
+
+def test_custom_reason_phrase():
+    body = json.dumps([{"loc": [], "msg": ""}]).encode()
+    error = _response_error(529, body, "application/json", b"Upstream overloaded")
+    assert error.message == "Upstream overloaded"
+    assert str(error) == "HTTP 529: Upstream overloaded"
+    error = _response_error(
+        529, b'{"x": 1}', "application/json", b"Upstream overloaded"
+    )
+    assert error.message == "Upstream overloaded"
+
+
+@pytest.mark.parametrize(
+    "status, reason, message",
+    [
+        (529, b"", "Error"),
+        (529, b"   ", "Error"),
+        (529, None, "Error"),
+        (503, b"", "Service Unavailable"),
+        (503, None, "Service Unavailable"),
+        (400, b"Bad\tThing", "Bad\\tThing"),
+        (400, b"x" * 400, "x" * (_MESSAGE_LIMIT - 1) + "…"),
+    ],
+    ids=[
+        "empty-unknown",
+        "blank-unknown",
+        "none-unknown",
+        "empty-known",
+        "none-known",
+        "escaped",
+        "bounded",
+    ],
+)
+def test_status_phrase_is_never_blank_and_is_bounded(status, reason, message):
+    error = _response_error(status, b"{}", "application/json", reason)
+    assert error.message == message
+    assert len(str(error).splitlines()) == 1
+
+
+def test_megabyte_string_in_unrecognized_detail(monkeypatch):
+    calls = []
+    real = client_wrapper._escape
+    monkeypatch.setattr(
+        client_wrapper, "_escape", lambda char: calls.append(1) or real(char)
+    )
+    body = {"detail": {"note": "\n" * (1 << 20), "input": SECRET}}
+    error = _body_error(body)
+    assert error.message == "Unprocessable Entity"
+    assert len(calls) <= len("Unprocessable Entity")
+    assert json.loads(error.body) == body
+
+
+def test_megabyte_string_message_escapes_only_what_is_shown(monkeypatch):
+    calls = []
+    real = client_wrapper._escape
+    monkeypatch.setattr(
+        client_wrapper, "_escape", lambda char: calls.append(1) or real(char)
+    )
+    error = _body_error({"message": "\n" * (1 << 20)}, 400)
+    assert error.message == "\\n" * ((_MESSAGE_LIMIT - 1) // 2) + "…"
+    assert len(calls) <= _MESSAGE_LIMIT

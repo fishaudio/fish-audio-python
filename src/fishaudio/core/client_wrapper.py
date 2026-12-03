@@ -1,6 +1,5 @@
 """HTTP client wrapper for managing requests and authentication."""
 
-import json
 import os
 import platform
 import re
@@ -45,8 +44,9 @@ def _api_error(
     return error_class(status, message, body, headers)
 
 
-def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
-    """The parsed JSON and the text of an error response's body.
+def _read_error_body(response: httpx.Response) -> tuple[Any, str, bool]:
+    """The parsed JSON, the text, and whether the JSON parsed, of an error
+    response's body.
 
     The text is decoded with the response's charset; if that raises an
     exception, the body is decoded as UTF-8 with replacement characters, or is
@@ -61,10 +61,9 @@ def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
         except Exception:  # noqa: BLE001 - an unreadable body becomes an empty text
             text = ""
     try:
-        data = response.json()
+        return response.json(), text, True
     except Exception:  # noqa: BLE001 - a body that is not JSON becomes None
-        data = None
-    return data, text
+        return None, text, False
 
 
 _MESSAGE_LIMIT = 300
@@ -72,8 +71,6 @@ _MESSAGE_LIMIT = 300
 body itself is kept whole in ``APIError.body``."""
 
 _ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
-
-_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
 
 
 def _escape(char: str) -> str:
@@ -124,15 +121,6 @@ def _fit(chunks: Iterable[str], room: int) -> str:
     while pieces and used > room - 1:
         used -= len(pieces.pop())
     return "".join(pieces) + "…"
-
-
-def _json_excerpt(value: object) -> str:
-    """Compact JSON of ``value`` fitted like any message; ``""`` if it cannot
-    be written as JSON. Encoding stops once the message is full."""
-    try:
-        return _fit(_ENCODER.iterencode(value), _MESSAGE_LIMIT)
-    except Exception:  # noqa: BLE001 - a value that cannot be written is skipped
-        return ""
 
 
 def _is_entry(item: object) -> bool:
@@ -216,27 +204,61 @@ def _entries_line(entries: list) -> str:
     return "; ".join(shown)
 
 
-def _error_message(data: Any, text: str, status: int) -> str:
-    """The message of an error response: one line of at most
-    ``_MESSAGE_LIMIT`` characters, with control characters and surrogates
-    escaped. The first rule that gives a message wins:
+_LOOKS_LIKE_JSON_TEXT = re.compile("[\\ufeff \\t\\r\\n]*[\\[{]")
+_LOOKS_LIKE_JSON_BYTES = re.compile(
+    rb"(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)?[ \t\r\n\x00]*[\[{]"
+)
 
-    1. a non-empty string ``message``, else ``detail``, of a JSON object;
-    2. validation entries, from the first place that has an entry which
-       shows something: the body itself when it is a list, else the object's
-       ``message``, ``detail`` and ``errors`` lists. Only each entry's
-       ``loc`` and ``msg`` are read (``_entries_line``): its ``input`` field,
-       which holds the value the caller sent, is never copied;
-    3. the status phrase, when there are validation entries but none shows
-       anything: never the raw body;
-    4. compact JSON of a ``message`` or ``detail`` of another shape;
-    5. the body text;
-    6. the status phrase.
 
-    A message that does not fit is cut with an ellipsis. Text is escaped and
-    built only as far as the message reaches.
+def _is_json(response: httpx.Response, text: str) -> bool:
+    """Whether the body is JSON by what was sent, not by whether it parsed:
+    a JSON Content-Type (``application/json``, ``+json``), or bytes or text
+    that start, after an optional BOM and whitespace, with ``{`` or ``[``."""
+    media_type = response.headers.get("content-type", "").split(";")[0]
+    media_type = media_type.strip().lower()
+    if media_type == "application/json" or media_type.endswith("+json"):
+        return True
+    try:
+        raw = response.content
+    except Exception:  # noqa: BLE001 - a body that was never read is not JSON
+        raw = b""
+    return bool(_LOOKS_LIKE_JSON_BYTES.match(raw) or _LOOKS_LIKE_JSON_TEXT.match(text))
+
+
+def _status_phrase(response: httpx.Response) -> str:
+    """The reason phrase the server sent, else the standard one for the
+    status, else ``Error``: escaped and bounded like any message, never
+    blank."""
+    try:
+        phrase = response.reason_phrase.strip()
+    except Exception:  # noqa: BLE001 - an unreadable phrase falls back below
+        phrase = ""
+    phrase = phrase or httpx.codes.get_reason_phrase(response.status_code) or "Error"
+    return _fit([phrase], _MESSAGE_LIMIT)
+
+
+def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool) -> str:
+    """The message of an error response, exactly one of:
+
+    1. the API's own words: a non-empty string ``message``, else ``detail``,
+       of a JSON object;
+    2. validation entries as ``loc: msg``, from the first place where one
+       shows something: the body itself when it is a list, then the
+       object's ``message``, ``detail`` and ``errors`` lists. Only each
+       entry's ``loc`` and ``msg`` are read (``_entries_line``): its
+       ``input`` field, which holds the value the caller sent, is never
+       copied;
+    3. for a body that is not JSON (it did not parse, and ``_is_json``
+       says it was not sent as JSON), its text, such as an HTML page from a
+       proxy;
+    4. the status phrase (``_status_phrase``): for every JSON body that is
+       neither 1 nor 2, whether or not it parsed, and for an empty body.
+
+    Every message is one line of at most ``_MESSAGE_LIMIT`` characters,
+    with control characters and surrogates escaped and an ellipsis where it
+    is cut. Text is escaped only as far as the message reaches. The SDK
+    never shows JSON it does not recognize; ``APIError.body`` keeps it.
     """
-    phrase = httpx.codes.get_reason_phrase(status)
     fields = [data.get("message"), data.get("detail")] if isinstance(data, dict) else []
     for value in fields:
         if value and isinstance(value, str):
@@ -248,21 +270,17 @@ def _error_message(data: Any, text: str, status: int) -> str:
         places = [*fields, data.get("errors")]
     else:
         places = []
-    found_entries = False
     for place in places:
         if isinstance(place, list) and any(_is_entry(item) for item in place):
-            found_entries = True
             line = _entries_line(place)
             if line:
                 return line
-    if found_entries:
-        return phrase
 
-    for value in fields:
-        excerpt = _json_excerpt(value) if value else ""
-        if excerpt:
-            return excerpt
-    return _fit([text], _MESSAGE_LIMIT) or phrase
+    if not parsed and not _is_json(response, text):
+        line = _fit([text], _MESSAGE_LIMIT)
+        if line:
+            return line
+    return _status_phrase(response)
 
 
 def _raise_for_status(response: httpx.Response) -> None:
@@ -271,13 +289,18 @@ def _raise_for_status(response: httpx.Response) -> None:
     Errors while the body is being received, such as a transport error or a body
     that fails to decompress, happen before this is called and propagate.
 
-    The message is ``_error_message``: one bounded line, from the body's own
-    message or its validation entries' ``loc`` and ``msg``, or an excerpt.
-    ``body`` is always the full text as received.
+    The message is ``_error_message``: one bounded line, from the API's own
+    message, its validation entries' ``loc`` and ``msg``, the text of a body
+    that is not JSON, or the status phrase. ``body`` is always the full text
+    as received.
     """
-    status = response.status_code
-    data, text = _read_error_body(response)
-    raise _api_error(status, _error_message(data, text, status), text, response.headers)
+    data, text, parsed = _read_error_body(response)
+    raise _api_error(
+        response.status_code,
+        _error_message(response, data, text, parsed),
+        text,
+        response.headers,
+    )
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
