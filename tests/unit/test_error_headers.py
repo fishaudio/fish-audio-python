@@ -16,6 +16,7 @@ from httpx_ws import WebSocketUpgradeError
 from fishaudio import APIError, AsyncFishAudio, AuthenticationError, FishAudio
 from fishaudio.core.client_wrapper import _raise_for_status
 from fishaudio.exceptions import (
+    DependencyError,
     NotFoundError,
     PermissionError,
     RateLimitError,
@@ -203,8 +204,6 @@ def test_error_survives_pickle(error_class):
 
 
 def test_dependency_error_survives_pickle():
-    from fishaudio.exceptions import DependencyError
-
     copy = pickle.loads(pickle.dumps(DependencyError("sounddevice", "pip install x")))
     assert (copy.dependency, copy.install_command) == ("sounddevice", "pip install x")
 
@@ -219,3 +218,60 @@ def test_error_pickle_keeps_raw_header_bytes_and_extra_state():
     if hasattr(error, "add_note"):  # Python 3.11+
         error.add_note("job 42")
         assert pickle.loads(pickle.dumps(error)).__notes__ == ["job 42"]
+
+
+class _QuotaError(APIError):
+    """A caller's subclass with a constructor of its own."""
+
+    def __init__(self, job):
+        super().__init__(429, f"quota for {job}")
+        self.job = job
+
+
+class _ToolMissing(DependencyError):
+    def __init__(self):
+        super().__init__("mytool", "pip install mytool")
+
+
+def _fail_with_quota_error(job):
+    raise _QuotaError(job)
+
+
+def _double(value):
+    return value * 2
+
+
+@pytest.mark.parametrize("make", [lambda: _QuotaError("job 7"), _ToolMissing])
+def test_a_subclass_with_its_own_constructor_survives_pickle(make):
+    error = make()
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        copy = pickle.loads(pickle.dumps(error, protocol))
+        assert type(copy) is type(error)
+        assert copy.__dict__.keys() == error.__dict__.keys()
+        assert str(copy) == str(error)
+
+
+def test_a_worker_pool_delivers_a_subclass_error_and_takes_the_next_job():
+    from concurrent.futures import ProcessPoolExecutor
+
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(_QuotaError) as caught:
+            pool.submit(_fail_with_quota_error, "job 7").result(timeout=60)
+        assert (caught.value.job, caught.value.status) == ("job 7", 429)
+        assert pool.submit(_double, 21).result(timeout=60) == 42
+
+
+def test_a_structured_message_becomes_text_and_the_body_keeps_it():
+    import json
+
+    detail = [{"loc": ["body", "text"], "msg": "field required"}]
+    response = httpx.Response(
+        422,
+        json={"detail": detail},
+        request=httpx.Request("POST", "https://api.fish.audio/v1/tts"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    assert isinstance(caught.value.message, str)
+    assert json.loads(caught.value.message) == detail
+    assert json.loads(caught.value.body)["detail"] == detail

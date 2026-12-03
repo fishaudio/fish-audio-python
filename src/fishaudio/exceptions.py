@@ -1,13 +1,29 @@
 """Custom exceptions for the Fish Audio SDK."""
 
 from collections.abc import Mapping
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
 
+def _restore(cls: "type[FishAudioError]", args: tuple) -> "FishAudioError":
+    """Unpickle an SDK error without calling its constructor, which a
+    subclass may have changed; pickle then sets its attributes."""
+    error = cls.__new__(cls)
+    error.args = args
+    return error
+
+
 class FishAudioError(Exception):
     """Base exception for all Fish Audio SDK errors."""
+
+    def __reduce__(self) -> Any:
+        # Pickle (worker pools, multiprocessing) rebuilds an exception from
+        # its args by calling the class; SDK errors take other constructor
+        # arguments, and a caller's subclass may take others again. So: the
+        # class and its args without calling it, then every attribute as it
+        # is (raw header bytes, notes and state a caller added included).
+        return (_restore, (type(self), self.args), self.__dict__)
 
 
 class APIError(FishAudioError):
@@ -37,13 +53,6 @@ class APIError(FishAudioError):
             # httpx encodes str values as ASCII unless told otherwise.
             self.headers = httpx.Headers(headers, encoding="utf-8")
         super().__init__(f"HTTP {status}: {message}")
-
-    def __reduce__(self):
-        # Pickle (worker pools, multiprocessing) rebuilds an exception from
-        # its args, which hold only the formatted text. The headers go as
-        # they are (raw bytes kept); __dict__ carries the rest (notes too).
-        args = (self.status, self.message, self.body, self.headers)
-        return (type(self), args, self.__dict__)
 
 
 class AuthenticationError(APIError):
@@ -124,6 +133,3 @@ class DependencyError(FishAudioError):
             f"Missing required dependency: {dependency}\n"
             f"Install it with: {install_command}"
         )
-
-    def __reduce__(self):
-        return (type(self), (self.dependency, self.install_command), self.__dict__)
