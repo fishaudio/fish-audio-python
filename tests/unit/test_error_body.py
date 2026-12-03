@@ -85,11 +85,20 @@ BODIES = [
     pytest.param(b"bad", "text/plain; charset=zlib_codec", "bad", "bad", id="zlib"),
     pytest.param(b"bad", "text/plain; charset=hex_codec", "bad", "bad", id="hex"),
     # JSON nested deeper than the parser's recursion limit: RecursionError.
+    # Longer than the excerpt limit: the message is cut, the body is whole.
     pytest.param(
-        NESTED, "application/json", NESTED.decode(), NESTED.decode(), id="nested"
+        NESTED,
+        "application/json",
+        NESTED.decode()[:300] + "…",
+        NESTED.decode(),
+        id="nested",
     ),
     pytest.param(
-        b"[" * 2000, "application/json", "[" * 2000, "[" * 2000, id="nested-open"
+        b"[" * 2000,
+        "application/json",
+        "[" * 300 + "…",
+        "[" * 2000,
+        id="nested-open",
     ),
     # Empty body: the status phrase.
     pytest.param(b"", "text/plain", None, "", id="empty"),

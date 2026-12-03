@@ -1,9 +1,10 @@
-"""The message of an APIError built from a JSON error body.
+"""The message of an APIError built from an error body.
 
 A string ``message`` or ``detail`` is the message as sent. A list of
 validation entries gives each entry's location and ``msg`` only, never the
-caller's submitted ``input``. Any other shape gives a bounded JSON excerpt.
-The body always keeps the response as received.
+caller's submitted ``input``. Any other shape gives a bounded JSON excerpt,
+and a body with neither field gives its text, bounded the same way. The body
+always keeps the response as received.
 """
 
 import json
@@ -223,3 +224,70 @@ async def test_async_client(stream):
         await client.request("POST", "/v1/tts", stream=stream)
     assert caught.value.message == "body.text: Field required"
     assert caught.value.body == VALIDATION_BODY.decode()
+
+
+HTML_PAGE = (
+    "<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body>"
+    + "<p>upstream connect error or disconnect/reset before headers</p>" * 200
+    + "</body></html>"
+)
+
+
+def _raw_error(status: int, content: bytes, content_type: str) -> APIError:
+    response = httpx.Response(
+        status,
+        content=content,
+        headers={"content-type": content_type},
+        request=httpx.Request("GET", "https://api.fish.audio/model"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    return caught.value
+
+
+def test_long_html_body_is_cut_and_the_body_is_whole():
+    error = _raw_error(502, HTML_PAGE.encode(), "text/html")
+    assert error.message == HTML_PAGE[:_EXCERPT_LIMIT] + "…"
+    assert str(error) == f"HTTP 502: {error.message}"
+    assert error.body == HTML_PAGE
+
+
+def test_short_plain_text_body_is_unchanged():
+    error = _raw_error(503, b"upstream unavailable, try again", "text/plain")
+    assert error.message == "upstream unavailable, try again"
+    assert error.body == "upstream unavailable, try again"
+
+
+def test_text_at_the_limit_is_not_cut():
+    text = "a" * _EXCERPT_LIMIT
+    assert _raw_error(400, text.encode(), "text/plain").message == text
+    longer = text + "b"
+    assert _raw_error(400, longer.encode(), "text/plain").message == text + "…"
+
+
+def test_long_object_without_message_or_detail_is_cut():
+    obj = {"errors": [{"input": SECRET * 20}]}
+    error = _error(obj)
+    assert len(error.message) == _EXCERPT_LIMIT + 1
+    assert error.message.endswith("…")
+    assert json.loads(error.body) == obj
+
+
+def test_cut_keeps_whole_characters():
+    # Four-byte characters in UTF-8: the cut is between characters.
+    text = "\U0001f41f" * (_EXCERPT_LIMIT + 10)
+    message = _raw_error(400, text.encode(), "text/plain; charset=utf-8").message
+    assert message == "\U0001f41f" * _EXCERPT_LIMIT + "…"
+    message.encode("utf-8")  # no lone surrogate
+
+
+def test_cut_does_not_end_on_half_a_surrogate_pair():
+    # unicode_escape decodes an escaped pair as two code points; a cut
+    # between them would leave a lone high surrogate.
+    escaped = b"a" * (_EXCERPT_LIMIT - 1) + b"\\ud83d\\udc1f" + b"z" * 10
+    message = _raw_error(400, escaped, "text/plain; charset=unicode_escape").message
+    assert message == "a" * (_EXCERPT_LIMIT - 1) + "…"
+
+
+def test_empty_body_gives_the_status_phrase():
+    assert _raw_error(503, b"", "text/plain").message == "Service Unavailable"

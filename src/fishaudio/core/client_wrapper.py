@@ -67,8 +67,24 @@ def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
 
 
 _EXCERPT_LIMIT = 300
-"""The most characters of a structured ``message`` or ``detail`` that are put
-in an error's message; the body keeps the whole value."""
+"""The most characters of a structured ``message`` or ``detail``, or of a body
+without either, that are put in an error's message; the body keeps the whole
+response."""
+
+
+def _cut(text: str) -> str:
+    """``text`` cut to ``_EXCERPT_LIMIT`` characters with an ellipsis.
+
+    A Python string is cut between code points, so a character is never split;
+    a high surrogate left at the end (a pair kept as two code points, as
+    ``unicode_escape`` can decode it) is dropped with the rest.
+    """
+    if len(text) <= _EXCERPT_LIMIT:
+        return text
+    kept = text[:_EXCERPT_LIMIT]
+    if "\ud800" <= kept[-1] <= "\udbff":
+        kept = kept[:-1]
+    return kept + "…"
 
 
 def _is_location(loc: object) -> bool:
@@ -113,9 +129,7 @@ def _excerpt(value: object) -> Optional[str]:
         text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     except Exception:  # noqa: BLE001 - a value that cannot be written is skipped
         return None
-    if len(text) > _EXCERPT_LIMIT:
-        text = text[:_EXCERPT_LIMIT] + "…"
-    return text
+    return _cut(text)
 
 
 def _reason(data: object) -> Optional[str]:
@@ -153,15 +167,16 @@ def _raise_for_status(response: httpx.Response) -> None:
     If the body is a JSON object, the message is its reason (``_reason``): a
     string ``message`` or ``detail``, a list of validation entries given as
     their locations and messages only, or a bounded JSON excerpt of another
-    shape. In every other case the message is the body text, or the status
-    phrase when the text is empty. ``body`` is always the text as received.
+    shape. In every other case the message is the body text, cut like the
+    excerpt (an HTML page from a proxy, say), or the status phrase when the
+    text is empty. ``body`` is always the full text as received.
     """
     status = response.status_code
     data, text = _read_error_body(response)
 
     raise _api_error(
         status,
-        _reason(data) or text or httpx.codes.get_reason_phrase(status),
+        _reason(data) or _cut(text) or httpx.codes.get_reason_phrase(status),
         text,
         response.headers,
     )
