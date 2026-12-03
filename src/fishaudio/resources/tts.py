@@ -84,8 +84,10 @@ class _GroupUnwrapped:
             return await self._connection.__aexit__(exc_type, exc, tb)
         except ExceptionGroup as group:
             # Identity, not type: only the exception raised in the block.
+            # Returning False lets Python propagate that exception as it was,
+            # so its traceback does not show the group.
             if len(group.exceptions) == 1 and group.exceptions[0] is exc:
-                raise exc
+                return False
             raise
 
 
@@ -119,7 +121,8 @@ def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
         references=config.references,
         reference_id=config.reference_id,
         normalize=config.normalize,
-        language=config.language,
+        # getattr: a config pickled before language existed has no attribute.
+        language=getattr(config, "language", None),
         latency=config.latency,
         prosody=config.prosody,
         top_p=config.top_p,

@@ -1,6 +1,7 @@
 """Tests for TTS realtime streaming."""
 
 import sys
+import traceback
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import ormsgpack
@@ -755,6 +756,14 @@ class TestAsyncErrorIsNotWrapped:
             async with _GroupUnwrapped(self._connection(group)):
                 raise inner
         assert exc_info.value is inner
+        # Propagated as it was: the group is not chained to it, so logs and
+        # tracebacks do not show it.
+        assert exc_info.value.__context__ is None
+        assert "ExceptionGroup" not in "".join(
+            traceback.format_exception(
+                type(exc_info.value), exc_info.value, exc_info.value.__traceback__
+            )
+        )
 
     @pytest.mark.asyncio
     async def test_a_group_from_closing_the_connection_stays_a_group(self):

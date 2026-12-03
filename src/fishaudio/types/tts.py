@@ -188,7 +188,8 @@ class TTSRequest(BaseModel):
         # No return annotation: Pydantic would publish it as the
         # serialization schema in place of the model's fields.
         data = handler(self)
-        if self.language is None:
+        # getattr: a request pickled before language existed has no attribute.
+        if getattr(self, "language", None) is None:
             data.pop("language", None)
         return data
 

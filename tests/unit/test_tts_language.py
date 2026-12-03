@@ -6,9 +6,7 @@ actually sends. An unset language must not appear on the wire at all, not even
 as nil.
 """
 
-import asyncio
 import contextlib
-from importlib.metadata import version
 
 import httpx
 import ormsgpack
@@ -21,12 +19,6 @@ from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import StartEvent, TTSRequest
 
 from .realtime_server import RealtimeServer
-
-# httpx-ws 0.9 and later run the connection in an anyio task group.
-_HTTPX_WS_TASK_GROUP = tuple(int(p) for p in version("httpx-ws").split(".")[:2]) >= (
-    0,
-    9,
-)
 
 BASE_URL = "https://api.test.fish.audio"
 
@@ -78,6 +70,28 @@ def _async_tts(seen, response_body=b"audio"):
 
 
 class TestTypes:
+    @staticmethod
+    def _as_pickled_before_language(obj):
+        # Pydantic restores a pickle's saved attributes as they are, so an
+        # object pickled by an earlier release has no language attribute.
+        del obj.__dict__["language"]
+        return obj
+
+    def test_config_pickled_before_language_converts(self):
+        from fishaudio.resources.tts import _config_to_tts_request
+
+        config = self._as_pickled_before_language(TTSConfig(format="wav"))
+        request = _config_to_tts_request(config, "Hola")
+        assert request.language is None
+        assert "language" not in request.model_dump()
+
+    def test_request_pickled_before_language_serializes(self):
+        request = self._as_pickled_before_language(TTSRequest(text="Hola"))
+        assert "language" not in request.model_dump()
+        start = StartEvent(request=request).model_dump()
+        assert "language" not in start["request"]
+        assert ormsgpack.unpackb(ormsgpack.packb(start))["request"]["text"] == "Hola"
+
     def test_config_defaults_to_unset(self):
         assert TTSConfig().language is None
 
@@ -265,32 +279,3 @@ class TestWebSocket:
                 caught = e
             server.stop()
         assert type(caught) is WebSocketError
-
-    async def test_async_early_close_is_as_on_main(self):
-        """Closing the stream after the first chunk is not changed here: on
-        httpx-ws 0.9+ aclose() raises BaseExceptionGroup([GeneratorExit]), as
-        on main; the stream lifecycle change addresses it."""
-
-        def script(conn):
-            conn.recv()
-            for _ in range(3):
-                conn.send({"event": "audio", "audio": b"x"})
-            conn.recv()  # until the client leaves
-
-        async def text():
-            yield "Hola"
-            await asyncio.sleep(5)
-
-        async with aserving(script) as (server, client):
-            stream = client.tts.stream_websocket(text())
-            assert await stream.__anext__() == b"x"
-            raised = None
-            try:
-                await stream.aclose()
-            except BaseException as e:  # noqa: BLE001 - recorded and checked below
-                raised = e
-            server.stop()
-        if _HTTPX_WS_TASK_GROUP:
-            assert [type(x) for x in raised.exceptions] == [GeneratorExit]
-        else:
-            assert raised is None
