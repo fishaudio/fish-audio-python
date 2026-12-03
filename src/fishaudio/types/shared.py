@@ -62,6 +62,17 @@ DEPRECATED_TTS_MODELS: dict[str, str] = {
     "speech-1.6": _SPEECH_1_MESSAGE.format(model="speech-1.6"),
     "s1": _S1_MESSAGE,
 }
+# A transcription sent without a model runs on the API default: transcribe-1
+# until 2026-12-31, transcribe-2-pro after.
+# The same words in every Fish Audio SDK.
+_NO_ASR_MODEL_MESSAGE = (
+    "No speech-to-text model was specified, so this request runs on the API's "
+    "default model. The default is 'transcribe-1' until it is retired on "
+    "December 31, 2026. After that date, requests without a model are served "
+    "by 'transcribe-2-pro' and billed as 'transcribe-2-pro', and transcripts "
+    "can include speaker markers and audio-event tags. Specify a model to "
+    "choose it yourself, for example 'transcribe-2-pro'."
+)
 DEPRECATED_ASR_MODELS: dict[str, str] = {
     "transcribe-1": _TRANSCRIBE_1_MESSAGE,
 }
@@ -118,6 +129,23 @@ def warn_if_deprecated_model(
     if message is None:
         return
     warnings.warn(message, FutureWarning, stacklevel=_stacklevel_outside_package())
+
+
+def warn_if_no_asr_model(model: Optional[str]) -> None:
+    """Emit a FutureWarning when a transcription is sent without a model.
+
+    ``model`` is the value the request sends; None or an empty string means
+    none, and the API then runs the request on its default model. Attributed to
+    the line that called the SDK method, as warn_if_deprecated_model is, so
+    Python's warning filters decide how often it is shown: by default once
+    per such line; under an "error" filter it raises on every call, before
+    the request is sent.
+    """
+    if model:
+        return
+    warnings.warn(
+        _NO_ASR_MODEL_MESSAGE, FutureWarning, stacklevel=_stacklevel_outside_package()
+    )
 
 
 # Audio format types
