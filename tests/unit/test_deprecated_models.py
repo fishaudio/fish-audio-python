@@ -396,56 +396,81 @@ def _asr_wrapper(make: Callable[[], Mock], headers: Any = None) -> Mock:
 
 
 class TestASRWithoutModel:
-    """No model on the request: the API runs it on transcribe-1, which
-    retires, so the caller is told, once per process."""
+    """No model on the request: the API runs it on its default model, which
+    is transcribe-1 until it retires, so the caller is told. Python's warning
+    filters decide how often, as for a named deprecated model."""
 
-    @pytest.fixture(autouse=True)
-    def fresh_process(self, monkeypatch):
-        # raising=False: the same tests also run against releases without it.
-        monkeypatch.setattr(shared, "_no_asr_model_warned", False, raising=False)
-
-    def test_sync_warns_once_at_the_call(self):
+    def test_sync_warns_at_the_call(self):
         client = ASRClient(_asr_wrapper(_sync_wrapper))
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
             with pytest.raises(_Stop):
                 line = _line() + 1
                 client.transcribe(audio=b"audio")
-            for _ in range(2):  # later calls, other lines: no repeat
-                with pytest.raises(_Stop):
-                    client.transcribe(audio=b"audio")
 
         emitted = _deprecation_warnings(record)
         assert [(w.filename, w.lineno) for w in emitted] == [(__file__, line)]
         assert str(emitted[0].message) == NO_MODEL_MESSAGE
 
     @pytest.mark.asyncio
-    async def test_async_warns_once_at_the_await(self):
+    async def test_async_warns_at_the_await(self):
         client = AsyncASRClient(_asr_wrapper(_async_wrapper))
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
             with pytest.raises(_Stop):
                 line = _line() + 1
                 await client.transcribe(audio=b"audio")
-            with pytest.raises(_Stop):
-                await client.transcribe(audio=b"audio")
 
         emitted = _deprecation_warnings(record)
         assert [(w.filename, w.lineno) for w in emitted] == [(__file__, line)]
         assert str(emitted[0].message) == NO_MODEL_MESSAGE
 
-    def test_sync_and_async_share_the_one_notice(self):
+    def test_default_filter_shows_it_once_per_calling_line(self):
+        client = ASRClient(_asr_wrapper(_sync_wrapper))
         with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
+            warnings.resetwarnings()
+            warnings.simplefilter("default")
+            for _ in range(3):  # one line, called three times
+                with pytest.raises(_Stop):
+                    client.transcribe(audio=b"audio")
             with pytest.raises(_Stop):
-                ASRClient(_asr_wrapper(_sync_wrapper)).transcribe(audio=b"audio")
+                client.transcribe(audio=b"audio")  # another line
+        assert len(_deprecation_warnings(record)) == 2
+
+    def test_error_filter_raises_on_every_call_and_sends_nothing(self):
+        wrapper = _asr_wrapper(_sync_wrapper)
+        client = ASRClient(wrapper)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            for _ in range(2):  # a retry does not get past it either
+                with pytest.raises(FutureWarning, match="No speech-to-text model"):
+                    client.transcribe(audio=b"audio")
+        wrapper.request.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_async_error_filter_raises_on_every_call_and_sends_nothing(self):
+        wrapper = _asr_wrapper(_async_wrapper)
+        client = AsyncASRClient(wrapper)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            for _ in range(2):
+                with pytest.raises(FutureWarning, match="No speech-to-text model"):
+                    await client.transcribe(audio=b"audio")
+        wrapper.request.assert_not_called()
+
+    def test_ignored_call_does_not_silence_a_later_one(self):
+        client = ASRClient(_asr_wrapper(_sync_wrapper))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
             with pytest.raises(_Stop):
-                asyncio.run(
-                    AsyncASRClient(_asr_wrapper(_async_wrapper)).transcribe(
-                        audio=b"audio"
-                    )
-                )
-        assert len(_deprecation_warnings(record)) == 1
+                client.transcribe(audio=b"audio")
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("default")
+            with pytest.raises(_Stop):
+                client.transcribe(audio=b"audio")
+        assert [str(w.message) for w in _deprecation_warnings(record)] == [
+            NO_MODEL_MESSAGE
+        ]
 
     @pytest.mark.parametrize(
         "how",
@@ -467,6 +492,45 @@ class TestASRWithoutModel:
             with pytest.raises(_Stop):
                 client.transcribe(audio=b"audio", **kwargs)
 
+    @pytest.mark.parametrize("client_model", [None, "transcribe-2-pro"])
+    @pytest.mark.parametrize("how", ["argument", "request_options"])
+    def test_empty_model_warns_whatever_the_client_default(self, how, client_model):
+        # httpx sends the request's empty header in place of the client's,
+        # so the request carries no model either way.
+        headers = {"Model": client_model} if client_model else None
+        client = ASRClient(_asr_wrapper(_sync_wrapper, headers))
+        kwargs: dict[str, Any] = (
+            {"model": ""}
+            if how == "argument"
+            else {"request_options": RequestOptions(additional_headers={"model": ""})}
+        )
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            with pytest.raises(_Stop):
+                client.transcribe(audio=b"audio", **kwargs)
+        assert [str(w.message) for w in _deprecation_warnings(record)] == [
+            NO_MODEL_MESSAGE
+        ]
+
+    def test_argument_wins_over_an_empty_request_options_header(self):
+        client = ASRClient(_asr_wrapper(_sync_wrapper))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(_Stop):
+                client.transcribe(
+                    audio=b"audio",
+                    model="transcribe-2-pro",
+                    request_options=RequestOptions(additional_headers={"model": ""}),
+                )
+
+    def test_empty_client_header_warns(self):
+        client = ASRClient(_asr_wrapper(_sync_wrapper, {"Model": ""}))
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            with pytest.raises(_Stop):
+                client.transcribe(audio=b"audio")
+        assert len(_deprecation_warnings(record)) == 1
+
     def test_named_transcribe_1_keeps_its_own_notice_only(self):
         client = ASRClient(_asr_wrapper(_sync_wrapper))
         with warnings.catch_warnings(record=True) as record:
@@ -479,22 +543,6 @@ class TestASRWithoutModel:
             TRANSCRIBE_1_MESSAGE,
             NO_MODEL_MESSAGE,
         ]
-
-    def test_concurrent_calls_warn_once(self):
-        client = ASRClient(_asr_wrapper(_sync_wrapper))
-
-        def call():
-            with pytest.raises(_Stop):
-                client.transcribe(audio=b"audio")
-
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            threads = [threading.Thread(target=call) for _ in range(8)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-        assert len(_deprecation_warnings(record)) == 1
 
 
 def _line() -> int:

@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterable, Iterable
 from typing import Optional, Union
 
+import httpx
 import ormsgpack
 from httpx_ws import aconnect_ws, connect_ws
 
@@ -46,6 +47,23 @@ def _requested_model(
         if name.lower() == "model":
             return value
     return None
+
+
+def _sent_model(
+    model: Optional[str],
+    request_options: Optional[RequestOptions],
+    client_headers: httpx.Headers,
+) -> Optional[str]:
+    """Return the model header the request sends, as httpx will merge it.
+
+    The method argument wins, then a model header in request_options, then a
+    model header on the httpx client itself. Each one is skipped only when it
+    is absent (None), so an empty value is sent as it is.
+    """
+    requested = _requested_model(model, request_options)
+    if requested is not None:
+        return requested
+    return client_headers.get("model")
 
 
 def _realtime_config(
@@ -111,8 +129,8 @@ class ASRClient:
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                A request that carries no model emits a FutureWarning, once
-                per process; pass any model (this argument or a ``model``
+                A request that carries no model, or an empty one, emits a
+                FutureWarning; pass a model (this argument or a ``model``
                 header) to silence it. A model that only an httpx request
                 hook adds is not seen, so such a request still gets it.
                 "transcribe-1" given as
@@ -142,9 +160,9 @@ class ASRClient:
         """
         requested = _requested_model(model, request_options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        # httpx adds the client's own headers to a request that has none of
-        # its own, so a model header there counts too.
-        warn_if_no_asr_model(requested or self._client.client.headers.get("model"))
+        warn_if_no_asr_model(
+            _sent_model(model, request_options, self._client.client.headers)
+        )
 
         # Build request payload
         payload = {
@@ -318,8 +336,8 @@ class AsyncASRClient:
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
                 with no ``model`` header, are served by transcribe-2-pro.
-                A request that carries no model emits a FutureWarning, once
-                per process; pass any model (this argument or a ``model``
+                A request that carries no model, or an empty one, emits a
+                FutureWarning; pass a model (this argument or a ``model``
                 header) to silence it. A model that only an httpx request
                 hook adds is not seen, so such a request still gets it.
                 "transcribe-1" given as
@@ -349,9 +367,9 @@ class AsyncASRClient:
         """
         requested = _requested_model(model, request_options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        # httpx adds the client's own headers to a request that has none of
-        # its own, so a model header there counts too.
-        warn_if_no_asr_model(requested or self._client.client.headers.get("model"))
+        warn_if_no_asr_model(
+            _sent_model(model, request_options, self._client.client.headers)
+        )
 
         # Build request payload
         payload = {

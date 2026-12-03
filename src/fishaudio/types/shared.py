@@ -1,7 +1,6 @@
 """Shared types used across the SDK."""
 
 import sys
-import threading
 import warnings
 from collections.abc import Mapping
 from types import FrameType
@@ -132,25 +131,18 @@ def warn_if_deprecated_model(
     warnings.warn(message, FutureWarning, stacklevel=_stacklevel_outside_package())
 
 
-_no_asr_model_warned = False
-_no_asr_model_lock = threading.Lock()
-
-
 def warn_if_no_asr_model(model: Optional[str]) -> None:
-    """Emit a FutureWarning, once per process, when a transcription names no
-    model: the API then runs it on its default, transcribe-1, which retires.
+    """Emit a FutureWarning when a transcription is sent without a model.
 
-    Once per process, not once per calling line as warn_if_deprecated_model:
-    the caller never wrote "transcribe-1", so one notice is enough. It is
-    attributed to the line that called the SDK method, as that one is.
+    ``model`` is the value the request sends; None or an empty string means
+    none, and the API then runs the request on its default model. Attributed to
+    the line that called the SDK method, as warn_if_deprecated_model is, so
+    Python's warning filters decide how often it is shown: by default once
+    per such line; under an "error" filter it raises on every call, before
+    the request is sent.
     """
-    global _no_asr_model_warned
     if model:
         return
-    with _no_asr_model_lock:
-        if _no_asr_model_warned:
-            return
-        _no_asr_model_warned = True
     warnings.warn(
         _NO_ASR_MODEL_MESSAGE, FutureWarning, stacklevel=_stacklevel_outside_package()
     )
