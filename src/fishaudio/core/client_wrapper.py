@@ -132,7 +132,7 @@ def _is_entry(item: object) -> bool:
 
 def _location(entry: dict) -> Optional[list]:
     """The entry's ``loc`` if it is a non-empty list of strings and numbers
-    that is not all empty strings; None otherwise."""
+    that is not all blank strings; None otherwise."""
     loc = entry.get("loc")
     if not isinstance(loc, list) or not loc:
         return None
@@ -141,24 +141,33 @@ def _location(entry: dict) -> Optional[list]:
         for part in loc
     ):
         return None
-    return loc if any(part != "" for part in loc) else None
+    return loc if any(not _blank(part) for part in loc) else None
+
+
+def _blank(value: object) -> bool:
+    """Whether ``value`` is a string with nothing but whitespace, or empty."""
+    # isspace stops at the first other character: a long body costs nothing.
+    return isinstance(value, str) and (not value or value.isspace())
+
+
+def _text(value: object) -> Optional[str]:
+    """``value`` if it is a string with something besides whitespace."""
+    return value if isinstance(value, str) and not _blank(value) else None
 
 
 def _shows_something(entry: object) -> bool:
-    """Whether a validation entry has a usable ``loc`` or a non-empty
-    string ``msg``. Checks only; builds no text."""
+    """Whether a validation entry has a usable ``loc`` or a string ``msg``
+    that is not blank. Checks only; builds no text."""
     if not isinstance(entry, dict) or not _is_entry(entry):
         return False
-    msg = entry.get("msg")
-    return bool(msg and isinstance(msg, str)) or _location(entry) is not None
+    return _text(entry.get("msg")) is not None or _location(entry) is not None
 
 
 def _entry_chunks(entry: dict) -> Iterator[str]:
     """``loc`` joined with ``.``, ``": "``, ``msg``: the only two fields of an
     entry that are ever read. Produced lazily, so ``_line`` stops early."""
     loc = _location(entry)
-    msg = entry.get("msg")
-    msg = msg if msg and isinstance(msg, str) else None
+    msg = _text(entry.get("msg"))
     if loc is not None:
         for index, part in enumerate(loc):
             if index:
@@ -226,14 +235,20 @@ def _media_type(response: httpx.Response) -> str:
     return ""
 
 
-def _is_json(response: httpx.Response, text: str) -> bool:
-    """Whether the body is JSON by what was sent, not by whether it parsed:
-    a JSON Content-Type (``application/json``, ``+json``), or bytes or text
-    that start, after an optional UTF-8, UTF-16 or UTF-32 BOM and whitespace,
-    with ``{`` or ``[``."""
-    media_type = _media_type(response)
-    if media_type == "application/json" or media_type.endswith("+json"):
-        return True
+def _shown_as_text(response: httpx.Response, text: str) -> bool:
+    """Whether the body may be shown as text: the server declared a text
+    type (``text/*``) and the body does not start like JSON (``_looks_like_json``).
+    Any other declared type, such as JSON or MessagePack, and a missing
+    Content-Type are never shown."""
+    return _media_type(response).startswith("text/") and not _looks_like_json(
+        response, text
+    )
+
+
+def _looks_like_json(response: httpx.Response, text: str) -> bool:
+    """Whether the bytes or text start, after an optional UTF-8, UTF-16 or
+    UTF-32 BOM and whitespace, with ``{`` or ``[``: JSON sent under a text
+    type, which may hold an ``input`` field."""
     try:
         raw = response.content
     except Exception:  # noqa: BLE001 - a body that was never read is not JSON
@@ -264,11 +279,13 @@ def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool)
        entry only ``loc`` and ``msg`` are read (``_entries_line``): its
        ``input`` field, which holds the value the caller sent, is never
        copied;
-    2. for a body that is not JSON (it did not parse, and ``_is_json``
-       says it was not sent as JSON), its text, such as an HTML page from a
+    2. for a body that did not parse as JSON and that the server declared
+       as text (``_shown_as_text``), its text, such as an HTML page from a
        proxy. Such text is shown as it is and can contain anything;
     3. the status phrase (``_status_phrase``): for every JSON body that no
-       source matches, whether or not it parsed, and for an empty body.
+       source matches, whether or not it parsed, for a body of any other
+       declared type (MessagePack, for one) or of no declared type, and for
+       a blank body.
 
     Every message is one line of at most ``_MESSAGE_LIMIT`` characters,
     with control characters and surrogates escaped and an ellipsis where it
@@ -298,11 +315,11 @@ def _field(data: Any, *keys: str) -> Any:
 
 
 def _string_at(*keys: str) -> Callable[[Any], str]:
-    """A message source: the non-empty string at ``keys``, fitted."""
+    """A message source: the string at ``keys``, fitted, unless it is blank."""
 
     def source(data: Any) -> str:
-        value = _field(data, *keys)
-        return _fit([value], _MESSAGE_LIMIT) if value and isinstance(value, str) else ""
+        value = _text(_field(data, *keys))
+        return _fit([value], _MESSAGE_LIMIT) if value is not None else ""
 
     return source
 
@@ -337,7 +354,7 @@ _MESSAGE_SOURCES: tuple[tuple[str, Callable[[Any], str]], ...] = (
     ("code", _string_at("code")),
 )
 """Where a JSON error body's message is taken from, in order; the first
-source that gives text wins. Each reads one fixed path, never a search, and
+source that gives text (not blank) wins. Each reads one fixed path, never a search, and
 never prints a structure it does not recognize. Validation entries come
 before any ``code``: a body that has both shows the field's problem, and
 the code stays in ``APIError.body``."""
@@ -351,10 +368,8 @@ def _compose_message(
         line = source(data)
         if line:
             return line
-    if not parsed and not _is_json(response, text):
-        line = _fit([text], _MESSAGE_LIMIT)
-        if line:
-            return line
+    if not parsed and _text(text) is not None and _shown_as_text(response, text):
+        return _fit([text], _MESSAGE_LIMIT)
     return _status_phrase(response)
 
 
@@ -366,7 +381,7 @@ def _raise_for_status(response: httpx.Response) -> None:
 
     The message is ``_error_message``: one bounded line, from the API's own
     message, its validation entries' ``loc`` and ``msg``, the text of a body
-    that is not JSON, or the status phrase. ``body`` is always the full text
+    the server declared as text, or the status phrase. ``body`` is always the full text
     as received.
     """
     data, text, parsed = _read_error_body(response)

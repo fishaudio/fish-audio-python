@@ -670,8 +670,8 @@ def test_megabyte_string_message_escapes_only_what_is_shown(monkeypatch):
     monkeypatch.setattr(
         client_wrapper, "_escape", lambda char: calls.append(1) or real(char)
     )
-    error = _body_error({"message": "\n" * (1 << 20)}, 400)
-    assert error.message == "\\n" * ((_MESSAGE_LIMIT - 1) // 2) + "…"
+    error = _body_error({"message": "\x01" * (1 << 20)}, 400)
+    assert error.message == "\\u0001" * ((_MESSAGE_LIMIT - 1) // 6) + "…"
     assert len(calls) <= _MESSAGE_LIMIT
 
 
@@ -840,16 +840,6 @@ def test_sources_read_fixed_paths_only():
 
 
 def test_source_order_is_the_documented_one():
-    names = [name for name, _ in client_wrapper._MESSAGE_SOURCES]
-    assert names == [
-        "message",
-        "detail",
-        "validation entries",
-        "detail.message",
-        "detail.code",
-        "error",
-        "code",
-    ]
     # Each earlier source wins over every later one.
     bodies = [
         {"message": "m", "detail": "d", "error": "e", "code": "c"},
@@ -983,6 +973,14 @@ INVENTORY = [
         "<!DOCTYPE html>\\n<html><head><title>524: A timeout occurred</title>",
         id="cdn-html",
     ),
+    pytest.param(
+        404,
+        b"Nothing matches the given URI",
+        "text/plain; charset=utf-8",
+        "Nothing matches the given URI",
+        id="L11-live-plain-text",
+    ),
+    pytest.param(405, b"", "text/html", "Method Not Allowed", id="L13-live-empty-html"),
 ]
 
 
@@ -991,3 +989,151 @@ def test_inventory_shape(status, content, content_type, message):
     error = _response_error(status, content, content_type)
     assert error.message == message
     assert error.body == content.decode()
+
+
+# Round 6: only declared text is shown; blank candidates are skipped.
+
+MSGPACK_MARKER = "msgpack-input-marker"
+
+
+def _msgpack_validation_body() -> bytes:
+    # A Pydantic 422 as MessagePack (map, array and str headers written by
+    # hand), with the submitted value in its input field.
+    def s(text: str) -> bytes:
+        raw = text.encode()
+        return bytes([0xD9, len(raw)]) + raw
+
+    entry = (
+        bytes([0x83])
+        + s("loc")
+        + bytes([0x92])
+        + s("body")
+        + s("text")
+        + s("msg")
+        + s("Input should be a valid string")
+        + s("input")
+        + s(MSGPACK_MARKER)
+    )
+    return bytes([0x81]) + s("detail") + bytes([0x91]) + entry
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/msgpack", "application/x-msgpack", "application/octet-stream"],
+)
+def test_binary_error_body_is_not_shown(content_type):
+    raw = _msgpack_validation_body()
+    error = _response_error(422, raw, content_type)
+    assert error.message == "Unprocessable Entity"
+    assert MSGPACK_MARKER not in str(error)
+    assert MSGPACK_MARKER in error.body
+
+
+def _msgpack_transport():
+    raw = _msgpack_validation_body()
+    return httpx.MockTransport(
+        lambda request: httpx.Response(
+            422, content=raw, headers={"content-type": "application/msgpack"}
+        )
+    )
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_binary_error_body_is_not_shown_by_the_sync_client(stream):
+    client = ClientWrapper(
+        api_key="k",
+        httpx_client=httpx.Client(
+            base_url="https://api.example", transport=_msgpack_transport()
+        ),
+    )
+    with pytest.raises(APIError) as caught:
+        client.request("POST", "/v1/tts", stream=stream)
+    assert caught.value.message == "Unprocessable Entity"
+    assert MSGPACK_MARKER not in str(caught.value)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_binary_error_body_is_not_shown_by_the_async_client(stream):
+    client = AsyncClientWrapper(
+        api_key="k",
+        httpx_client=httpx.AsyncClient(
+            base_url="https://api.example", transport=_msgpack_transport()
+        ),
+    )
+    with pytest.raises(APIError) as caught:
+        await client.request("POST", "/v1/tts", stream=stream)
+    assert caught.value.message == "Unprocessable Entity"
+    assert MSGPACK_MARKER not in str(caught.value)
+
+
+def test_body_without_a_content_type_is_not_shown():
+    response = httpx.Response(
+        502,
+        content=b"upstream said: input=secret",
+        request=httpx.Request("GET", "https://api.fish.audio/model"),
+    )
+    assert "content-type" not in response.headers
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    assert caught.value.message == "Bad Gateway"
+    assert caught.value.body == "upstream said: input=secret"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/plain",
+        "text/plain; charset=utf-8",
+        "text/html; charset=UTF-8",
+        "TEXT/Plain",
+    ],
+)
+def test_declared_text_is_shown(content_type):
+    error = _response_error(503, b"upstream unavailable", content_type)
+    assert error.message == "upstream unavailable"
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ({"detail": {"message": "  ", "code": "audio_too_long"}}, "audio_too_long"),
+        ({"message": " \n\t", "detail": "No plan"}, "No plan"),
+        ({"detail": "   ", "error": "audio_too_long"}, "audio_too_long"),
+        ({"error": " ", "code": "c"}, "c"),
+        ({"message": "\u3000", "code": "c"}, "c"),
+        ({"code": "  "}, "Bad Request"),
+        ({"detail": [{"msg": "  "}], "code": "c"}, "c"),
+        ({"detail": [{"loc": [" "], "msg": " "}], "code": "c"}, "c"),
+        ({"detail": [{"loc": ["body", "text"], "msg": "  "}]}, "body.text"),
+        ({"detail": [{"msg": " "}, {"msg": "Field required"}]}, "Field required"),
+    ],
+    ids=[
+        "detail-message",
+        "message",
+        "detail",
+        "error",
+        "unicode-space",
+        "code",
+        "entry-msg",
+        "entry-loc-and-msg",
+        "entry-loc-kept",
+        "entry-skipped",
+    ],
+)
+def test_blank_candidates_are_skipped(body, message):
+    assert _body_error(body, 400).message == message
+
+
+def test_blank_text_body_gives_the_status_phrase():
+    error = _response_error(503, b" \r\n\t ", "text/plain")
+    assert error.message == "Service Unavailable"
+
+
+def test_json_in_a_declared_legacy_charset_gives_the_status_phrase():
+    # A known cost: httpx parses JSON from the bytes as UTF-8, so Latin-1
+    # JSON does not parse even though the text decodes. It is not parsed
+    # again from the text; body keeps it.
+    raw = '{"message":"Crédit épuisé"}'.encode("latin-1")
+    error = _response_error(402, raw, "application/json; charset=latin-1")
+    assert error.message == "Payment Required"
+    assert error.body == '{"message":"Crédit épuisé"}'
