@@ -523,9 +523,11 @@ class TTSClient:
             Exception: Whatever ``text_stream`` raises, as the same object.
 
         To stop early (for example when the user interrupts), close the stream:
-        ``stream.close()`` or ``with contextlib.closing(stream)``. A ``break`` in a
-        ``for`` loop written over the call closes it as well; a stream kept in a
-        variable stays open until it is closed or the session ends on its own.
+        ``stream.close()`` or ``with contextlib.closing(stream)``. On CPython, a
+        ``break`` in a ``for`` loop written over the call closes it as well (other
+        Python implementations close it only when it is garbage collected); a
+        stream kept in a variable stays open until it is closed or the session
+        ends on its own.
 
         Example:
             ```python
