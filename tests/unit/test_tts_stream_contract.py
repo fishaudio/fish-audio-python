@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import importlib.metadata
 import logging
+import pickle
 import socket
 import subprocess
 import sys
@@ -279,6 +280,21 @@ class Boom(Exception):
 
     def __bool__(self) -> bool:
         return False
+
+
+def assert_caught_as_on_1_9(error: BaseException) -> None:
+    """1.9.0 raised httpx-ws's WebSocketNetworkError for a lost connection.
+    The SDK's error is also one, so a handler written for 1.9.0 still runs."""
+    assert isinstance(error, WebSocketError)
+    assert isinstance(error, WebSocketNetworkError)
+    assert str(error) == "WebSocket connection lost"
+    assert repr(error) == "WebSocketError('WebSocket connection lost')"
+    assert isinstance(error.__cause__, WebSocketNetworkError)
+    assert type(error.__cause__) is WebSocketNetworkError  # the original
+    copy = pickle.loads(pickle.dumps(error))
+    assert isinstance(copy, WebSocketError)
+    assert isinstance(copy, WebSocketNetworkError)
+    assert str(copy) == str(error)
 
 
 # 1. Normal finish
@@ -1302,9 +1318,7 @@ class TestNetworkDrops:
                 )
             await settle()
         await asyncio.to_thread(server.stop)
-        assert isinstance(error, WebSocketError)
-        assert "connection lost" in str(error)
-        assert isinstance(error.__cause__, WebSocketNetworkError)
+        assert_caught_as_on_1_9(error)
         assert chunks == [b"a"]
         assert elapsed < WAIT_LIMIT + SLACK
         assert source.closed
@@ -1461,9 +1475,7 @@ class TestNetworkDrops:
                 )
             await settle()
         await asyncio.to_thread(server.stop)
-        assert isinstance(error, WebSocketError)
-        assert str(error) == "WebSocket connection lost"
-        assert isinstance(error.__cause__, WebSocketNetworkError)  # httpx-ws's own
+        assert_caught_as_on_1_9(error)  # the cause is httpx-ws's own
         assert writes  # the start message was the write that failed
         assert source.pulled == 0
         assert watch.unhandled == []
@@ -1492,9 +1504,7 @@ class TestNetworkDrops:
             mp.setattr(SyncStream, "write", failing)
             error, _ = in_thread(lambda: list(client.tts.stream_websocket(source)))
         server.stop()
-        assert isinstance(error, WebSocketError)
-        assert str(error) == "WebSocket connection lost"
-        assert isinstance(error.__cause__, WebSocketNetworkError)  # httpx-ws's own
+        assert_caught_as_on_1_9(error)  # the cause is httpx-ws's own
         assert writes  # the start message was the write that failed
         assert source.pulled == 0
 
@@ -1537,9 +1547,47 @@ class TestNetworkDrops:
         with client:
             error, _ = in_thread(lambda: list(client.tts.stream_websocket(source)))
         server.stop()
-        assert isinstance(error, WebSocketError)
-        assert "connection lost" in str(error)
-        assert error.__cause__ is not None
+        assert_caught_as_on_1_9(error)
+
+    async def test_async_a_1_9_handler_still_catches_the_drop(self):
+        server = RealtimeServer(drop_after_first_text)
+        caught = []
+
+        async def as_on_1_9(client: AsyncFishAudio) -> None:
+            try:
+                async for _ in client.tts.stream_websocket(
+                    AsyncSource("Hello", then=forever)
+                ):
+                    pass
+            except WebSocketNetworkError as e:  # 1.9.0 code
+                caught.append(e)
+
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            result, _ = await deadline(as_on_1_9(client))
+        await asyncio.to_thread(server.stop)
+        assert result is None
+        assert len(caught) == 1
+        assert_caught_as_on_1_9(caught[0])
+
+    def test_sync_a_1_9_handler_still_catches_the_drop(self):
+        server, client = serve(drop_after_first_text)
+        caught = []
+
+        def as_on_1_9() -> None:
+            try:
+                for _ in client.tts.stream_websocket(
+                    SyncSource("Hello", then=lambda: time.sleep(10))
+                ):
+                    pass
+            except WebSocketNetworkError as e:  # 1.9.0 code
+                caught.append(e)
+
+        with client:
+            result, _ = in_thread(as_on_1_9)
+        server.stop()
+        assert result is None
+        assert len(caught) == 1
+        assert_caught_as_on_1_9(caught[0])
 
 
 # 8. A write fails after the server's error has been read

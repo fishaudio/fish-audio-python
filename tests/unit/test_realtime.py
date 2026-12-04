@@ -4,11 +4,16 @@ from unittest.mock import Mock
 
 import ormsgpack
 import pytest
-from httpx_ws import WebSocketDisconnect, WebSocketInvalidTypeReceived
+from httpx_ws import (
+    WebSocketDisconnect,
+    WebSocketInvalidTypeReceived,
+    WebSocketNetworkError,
+)
 
 from fishaudio.exceptions import WebSocketError
 from fishaudio.resources.realtime import (
     _FINISHED,
+    _connection_lost,
     _decode,
     _encode,
     _process_audio_event,
@@ -207,6 +212,23 @@ def test_the_1_9_helpers_are_deprecated(name):
 
     with pytest.warns(DeprecationWarning, match=name):
         getattr(realtime, name)(Mock())
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [WebSocketDisconnect(1009, "Message too big"), OSError("reset"), RuntimeError()],
+    ids=["disconnect", "os error", "other"],
+)
+def test_only_a_network_error_is_also_a_network_error(cause):
+    """1.9.0 raised WebSocketNetworkError raw, and the SDK's error is also
+    one only for that cause: nothing else changes type."""
+    for make in (_receive_failure, _connection_lost):
+        failure = make(cause)
+        assert type(failure) is WebSocketError
+        assert failure.__cause__ is cause
+    network = WebSocketNetworkError("read failed")
+    for make in (_receive_failure, _connection_lost):
+        assert isinstance(make(network), WebSocketNetworkError)
 
 
 @pytest.mark.parametrize("name", ["iter_websocket_audio", "aiter_websocket_audio"])

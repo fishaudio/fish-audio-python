@@ -24,6 +24,7 @@ from httpx_ws import (
     AsyncWebSocketSession,
     WebSocketDisconnect,
     WebSocketInvalidTypeReceived,
+    WebSocketNetworkError,
     WebSocketSession,
 )
 from wsproto.utilities import LocalProtocolError
@@ -124,7 +125,7 @@ def _receive_failure(error: Exception) -> Exception:
     elif isinstance(error, WebSocketInvalidTypeReceived):
         return error  # a text frame where audio was expected: as before
     else:
-        failure = WebSocketError("WebSocket connection lost")
+        return _connection_lost(error)
     failure.__cause__ = error
     return failure
 
@@ -177,9 +178,40 @@ def _special(obj: Any, name: str) -> Any:
 
 
 def _connection_lost(error: BaseException) -> WebSocketError:
-    failure = WebSocketError("WebSocket connection lost")
+    """The exception the caller gets when the connection is gone.
+
+    1.9.0 let httpx-ws's ``WebSocketNetworkError`` reach the caller. For that
+    cause the error is also a ``WebSocketNetworkError``, so an ``except``
+    written for 1.9.0 still catches it. Nothing else changes type.
+    """
+    if isinstance(error, WebSocketNetworkError):
+        failure: WebSocketError = _AlsoNetworkError("WebSocket connection lost")
+    else:
+        failure = WebSocketError("WebSocket connection lost")
     failure.__cause__ = error
     return failure
+
+
+class _AlsoNetworkError(WebSocketError, WebSocketNetworkError):
+    """A ``WebSocketError`` that is also httpx-ws's ``WebSocketNetworkError``.
+
+    Named and shown as ``WebSocketError``. One fixed pair of the
+    (SDK class, original class) mechanism of the unified errors.
+    """
+
+    def __reduce__(self) -> Any:
+        return (_rebuild_also_network_error, (self.args,), vars(self))
+
+
+def _rebuild_also_network_error(args: tuple[Any, ...]) -> WebSocketError:
+    error = _AlsoNetworkError.__new__(_AlsoNetworkError)
+    error.args = args
+    return error
+
+
+_AlsoNetworkError.__name__ = WebSocketError.__name__
+_AlsoNetworkError.__qualname__ = WebSocketError.__qualname__
+_AlsoNetworkError.__module__ = WebSocketError.__module__
 
 
 # Asynchronous
