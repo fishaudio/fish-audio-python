@@ -29,14 +29,18 @@ from httpx_ws import (
     HTTPXWSException,
     WebSocketDisconnect,
     WebSocketSession,
-    WebSocketUpgradeError,
 )
 from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type_hints
 
 from fishaudio.core._ws_utils import drain_reader, interrupt_writes
-from fishaudio.core.client_wrapper import _api_error
+from fishaudio.core.client_wrapper import _stamp_trace_id
 from fishaudio.core.websocket_options import MESSAGE_TOO_BIG, disconnect_message
-from fishaudio.exceptions import ASRRealtimeError, WebSocketError
+from fishaudio.exceptions import (
+    ASRRealtimeError,
+    FishAudioError,
+    WebSocketConnectionError,
+    WebSocketError,
+)
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
@@ -134,17 +138,6 @@ def decode_event(message: bytes) -> Optional[ASRRealtimeEvent]:
     data = ormsgpack.unpackb(message)
     event_type = _EVENT_TYPES.get(data.get("type")) if isinstance(data, dict) else None
     return event_type.model_validate(data) if event_type else None
-
-
-def _upgrade_error(response: httpx.Response) -> Exception:
-    """The WebSocket upgrade was refused (401, 402, 429, ...): map the HTTP status."""
-    status = response.status_code
-    # httpx-ws closes the response before the body can be read.
-    return _api_error(
-        status,
-        httpx.codes.get_reason_phrase(status) or "Upgrade failed",
-        headers=response.headers,
-    )
 
 
 def _handshake_headers(
@@ -250,7 +243,9 @@ class _Link:
             try:
                 self._ws.send_bytes(data)
             except HTTPXWSException as e:
-                raise WebSocketError("Failed to send: WebSocket closed") from e
+                raise WebSocketConnectionError(
+                    "Failed to send: WebSocket closed"
+                ) from e
 
 
 def _send_audio(
@@ -296,7 +291,7 @@ def _iter_session(
                 try:
                     ws.send_bytes(config)
                 except HTTPXWSException as e:
-                    raise WebSocketError("WebSocket connection lost") from e
+                    raise WebSocketConnectionError("WebSocket connection lost") from e
                 while done is None:
                     if failure and drain_until is None:
                         # One deadline for the whole drain: events that keep
@@ -320,7 +315,9 @@ def _iter_session(
                             raise failure[0] from None
                         return
                     except HTTPXWSException as e:
-                        raise WebSocketError("WebSocket connection lost") from e
+                        raise WebSocketConnectionError(
+                            "WebSocket connection lost"
+                        ) from e
 
                     event = protocol.on_message(message)
                     if event is None:
@@ -347,8 +344,9 @@ def _iter_session(
         # caller that stops at session_done does not leave it open.
         if done is not None:
             yield done
-    except WebSocketUpgradeError as e:
-        raise _upgrade_error(e.response) from e
+    except FishAudioError as e:
+        _stamp_trace_id(e, link.headers)  # of the handshake, once accepted
+        raise
 
 
 class ASRRealtimeStream:
@@ -474,7 +472,7 @@ class _AsyncLink:
         try:
             await self._ws.send_bytes(data)
         except HTTPXWSException as e:
-            raise WebSocketError("Failed to send: WebSocket closed") from e
+            raise WebSocketConnectionError("Failed to send: WebSocket closed") from e
 
 
 async def _asend_audio(
@@ -543,7 +541,7 @@ async def _run_session(
                 try:
                     await ws.send_bytes(config)
                 except HTTPXWSException as e:
-                    raise WebSocketError("WebSocket connection lost") from e
+                    raise WebSocketConnectionError("WebSocket connection lost") from e
                 drain_until: Optional[float] = None
                 while True:
                     failure = _failure(sender)
@@ -574,7 +572,9 @@ async def _run_session(
                             raise failure from None
                         break
                     except HTTPXWSException as e:
-                        raise WebSocketError("WebSocket connection lost") from e
+                        raise WebSocketConnectionError(
+                            "WebSocket connection lost"
+                        ) from e
 
                     event = protocol.on_message(message)
                     if event is None:
@@ -605,11 +605,10 @@ async def _run_session(
                     await asyncio.wait_for(ws.close(), _CLOSE_WRITE_SECONDS)
                 except Exception:  # includes the timeout
                     logger.debug("Close frame was not sent", exc_info=True)
-    except WebSocketUpgradeError as e:
-        error = _upgrade_error(e.response)
-        error.__cause__ = e
     except Exception as e:  # noqa: BLE001 - re-raised to the consumer
         error = error or e  # keep the session's own error over one from closing
+    if error is not None:
+        _stamp_trace_id(error, link.headers)  # of the handshake, once accepted
     # The connection is closed by now. If the queue is full this waits for the
     # consumer; one that has left cancels the task (aclose, or garbage collection).
     await events.put(_End(error))

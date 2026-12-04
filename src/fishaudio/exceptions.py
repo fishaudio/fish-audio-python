@@ -1,7 +1,7 @@
 """Custom exceptions for the Fish Audio SDK."""
 
 from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar, cast
 
 import httpx
 
@@ -18,8 +18,94 @@ def _builds_as(error: BaseException, cls: type) -> bool:
     )
 
 
+_E = TypeVar("_E", bound=BaseException)
+
+# (SDK class, original class) -> the class that is both; built on first use.
+_ALSO_CLASSES: dict[
+    tuple[type[BaseException], type[BaseException]], type[BaseException]
+] = {}
+
+
+def _also_class(
+    sdk_class: type[BaseException], original_class: type[BaseException]
+) -> Optional[type[BaseException]]:
+    """The class that is both ``sdk_class`` and ``original_class``, named as
+    ``sdk_class``; None if Python cannot combine them."""
+    key = (sdk_class, original_class)
+    if key not in _ALSO_CLASSES:
+        try:
+            _ALSO_CLASSES[key] = type(
+                sdk_class.__name__,
+                (sdk_class, original_class),
+                {
+                    "__module__": sdk_class.__module__,
+                    "__qualname__": sdk_class.__qualname__,
+                    "__doc__": sdk_class.__doc__,
+                    "__reduce__": _reduce_also,
+                },
+            )
+        except TypeError:  # an instance layout Python cannot merge
+            return None
+    return _ALSO_CLASSES[key]
+
+
+def _reduce_also(self: BaseException) -> Any:
+    sdk_class, original_class = type(self).__bases__[:2]
+    return (_rebuild_also, (sdk_class, original_class, self.args), vars(self))
+
+
+def _rebuild_also(
+    sdk_class: type[BaseException], original_class: type[BaseException], args: tuple
+) -> BaseException:
+    cls = _also_class(sdk_class, original_class) or sdk_class
+    error = cls.__new__(cls)
+    error.args = args
+    return error
+
+
+def _also_catchable_as(error: _E, original: BaseException) -> _E:
+    """``error``, made also an instance of ``original``'s class, with its
+    attributes.
+
+    The SDK raises its own classes where it used to let an httpx or httpx-ws
+    error through (a refused handshake, a failed connection). Code written
+    for the old behaviour, such as ``except httpx.ConnectError`` or
+    ``except WebSocketUpgradeError as e: e.response``, keeps working. The
+    message, ``args`` and the SDK's attributes are ``error``'s; the
+    original's attributes (``response``, ``request``) are kept too.
+    """
+    if isinstance(error, type(original)):
+        return error
+    cls = _also_class(type(error), type(original))
+    if cls is None:
+        return error
+    both = cls.__new__(cls)
+    both.args = error.args
+    both.__dict__.update(vars(error))
+    for name, value in vars(original).items():
+        # httpx's __init__ gave error a request of None; the original has it.
+        if both.__dict__.get(name) is None:
+            both.__dict__[name] = value
+    return cast("_E", both)
+
+
 class FishAudioError(Exception):
-    """Base exception for all Fish Audio SDK errors."""
+    """Base exception for all Fish Audio SDK errors.
+
+    Attributes:
+        trace_id: The ``x-fish-trace-id`` of the response the error belongs
+            to: the error response, or the handshake of the WebSocket session
+            it happened in. Quote it when you contact support. None when
+            there was no response (the connection failed) or the server sent
+            none.
+        error_code: A machine-readable code from the server: the
+            ``x-fish-error-code`` header of an error response, or the
+            ``error_type`` of a realtime speech-to-text error. None if the
+            server sent none.
+    """
+
+    trace_id: Optional[str] = None
+    error_code: Optional[str] = None
 
 
 class APIError(FishAudioError):
@@ -31,6 +117,8 @@ class APIError(FishAudioError):
             for a refused WebSocket handshake
         body: Response body, if it was read
         headers: Headers of the error response (empty if there are none)
+        trace_id: ``headers["x-fish-trace-id"]``, or None
+        error_code: ``headers["x-fish-error-code"]``, or None
     """
 
     def __init__(
@@ -48,6 +136,8 @@ class APIError(FishAudioError):
         else:
             # httpx encodes str values as ASCII unless told otherwise.
             self.headers = httpx.Headers(headers, encoding="utf-8")
+        self.trace_id = self.headers.get("x-fish-trace-id")
+        self.error_code = self.headers.get("x-fish-error-code")
         super().__init__(f"HTTP {status}: {message}")
 
     def __reduce__(self) -> Any:
@@ -62,8 +152,16 @@ class APIError(FishAudioError):
         return super().__reduce__()
 
 
+class BadRequestError(APIError):
+    """Raised when the API rejects the request as invalid (400)."""
+
+
 class AuthenticationError(APIError):
     """Raised when authentication fails (401)."""
+
+
+class PaymentRequiredError(APIError):
+    """Raised when the account has no credit or plan for the request (402)."""
 
 
 class PermissionError(APIError):
@@ -74,6 +172,10 @@ class NotFoundError(APIError):
     """Raised when a resource is not found (404)."""
 
 
+class UnprocessableEntityError(APIError):
+    """Raised when the API cannot process the request's values (422)."""
+
+
 class RateLimitError(APIError):
     """Raised when rate limit is exceeded (429)."""
 
@@ -82,8 +184,36 @@ class ServerError(APIError):
     """Raised when the server encounters an error (5xx)."""
 
 
+class APIConnectionError(FishAudioError, httpx.TransportError):
+    """Raised when the connection to the API fails or breaks: refused, DNS,
+    TLS, or lost in the middle of a response or a WebSocket session.
+
+    The httpx (or httpx-ws) error is the ``__cause__``. The error raised is
+    also an instance of that error's class (``httpx.ConnectError``,
+    ``httpx.ReadError``, ...), so code that caught httpx's errors keeps
+    working.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class APITimeoutError(APIConnectionError, httpx.TimeoutException):
+    """Raised when a request or a WebSocket handshake times out.
+
+    Also an ``httpx.TimeoutException``.
+    """
+
+
 class WebSocketError(FishAudioError):
     """Raised when WebSocket connection or streaming fails."""
+
+
+class WebSocketConnectionError(WebSocketError, APIConnectionError):
+    """Raised when a WebSocket session's connection is lost.
+
+    Both a ``WebSocketError`` and an ``APIConnectionError``.
+    """
 
 
 class ASRRealtimeError(WebSocketError):
@@ -93,7 +223,7 @@ class ASRRealtimeError(WebSocketError):
         message: A short English description, for humans
         error_type: Machine-readable error type from the server's error event
             (e.g., "invalid_config", "idle_timeout"). None if the connection closed
-            without one
+            without one. Also available as ``error_code``
         code: HTTP-style status from the server's error event. None if not sent
         request_id: Identifier of the request; quote it when reporting a problem
         close_code: WebSocket close code (e.g., 4400, 4408, 1012). None if the error
@@ -111,6 +241,7 @@ class ASRRealtimeError(WebSocketError):
     ):
         self.message = message
         self.error_type = error_type
+        self.error_code = error_type
         self.code = code
         self.request_id = request_id
         self.close_code = close_code

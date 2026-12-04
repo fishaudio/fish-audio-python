@@ -5,23 +5,40 @@ import os
 import platform
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from typing import Any, Optional, Union
 
 import httpx
 
 from fishaudio._version import __version__
 from fishaudio.exceptions import (
+    APIConnectionError,
     APIError,
+    APITimeoutError,
     AuthenticationError,
+    BadRequestError,
+    FishAudioError,
     NotFoundError,
+    PaymentRequiredError,
     PermissionError,
     RateLimitError,
     ServerError,
+    UnprocessableEntityError,
+    _also_catchable_as,
 )
 
 from .request_options import RequestOptions
 from .websocket_options import WebSocketOptions
+
+_STATUS_ERRORS: dict[int, type[APIError]] = {
+    400: BadRequestError,
+    401: AuthenticationError,
+    402: PaymentRequiredError,
+    403: PermissionError,
+    404: NotFoundError,
+    422: UnprocessableEntityError,
+    429: RateLimitError,
+}
 
 
 def _api_error(
@@ -30,19 +47,94 @@ def _api_error(
     body: Optional[str] = None,
     headers: Optional[httpx.Headers] = None,
 ) -> APIError:
-    """Build the exception that matches an HTTP error status."""
-    error_class = APIError
-    if status == 401:
-        error_class = AuthenticationError
-    elif status == 403:
-        error_class = PermissionError
-    elif status == 404:
-        error_class = NotFoundError
-    elif status == 429:
-        error_class = RateLimitError
-    elif status >= 500:
-        error_class = ServerError
+    """Build the exception that matches an HTTP error status.
+
+    The one status table of the SDK: HTTP responses and refused WebSocket
+    handshakes (``_handshake_error``) both come through here.
+    """
+    error_class = _STATUS_ERRORS.get(status, ServerError if status >= 500 else APIError)
     return error_class(status, message, body, headers)
+
+
+def _handshake_error(response: httpx.Response) -> APIError:
+    """The error for a WebSocket handshake the server refused (401, 402, 429, ...).
+
+    The same class, status, headers, trace id and error code as an HTTP call
+    that got this response. The message is the status phrase: httpx-ws
+    closes the response before its body can be read, so ``body`` is None.
+    """
+    return _api_error(
+        response.status_code, _status_phrase(response), None, response.headers
+    )
+
+
+def _transport_error(error: httpx.TransportError) -> APIConnectionError:
+    """The error for a connection that failed or broke (not a response):
+    ``APITimeoutError`` for a timeout, ``APIConnectionError`` otherwise. The
+    caller raises it ``from error``."""
+    mapped: APIConnectionError
+    if isinstance(error, httpx.TimeoutException):
+        mapped = APITimeoutError(f"Request timed out: {error}")
+    else:
+        mapped = APIConnectionError(f"Connection failed: {error}")
+    # Also an instance of error's class: `except httpx.ConnectError` still works.
+    return _also_catchable_as(mapped, error)
+
+
+class _MappedConnect:
+    """Wrap ``connect_ws(...)`` / ``aconnect_ws(...)``: a failure to connect
+    raises ``_connect_error``'s error, as an HTTP call would. Only entering
+    is mapped; anything raised inside the ``with`` block, such as an error of
+    the caller's own text or audio source, passes through unchanged."""
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+
+    def __enter__(self) -> Any:
+        try:
+            return self._connection.__enter__()
+        except BaseException as e:
+            mapped = _connect_error(e)
+            if mapped is e:
+                raise
+            raise mapped from e
+
+    def __exit__(self, *exc_info: object) -> Any:
+        return self._connection.__exit__(*exc_info)
+
+    async def __aenter__(self) -> Any:
+        try:
+            return await self._connection.__aenter__()
+        except BaseException as e:
+            mapped = _connect_error(e)
+            if mapped is e:
+                raise
+            raise mapped from e
+
+    async def __aexit__(self, *exc_info: object) -> Any:
+        return await self._connection.__aexit__(*exc_info)
+
+
+def _connect_error(error: BaseException) -> BaseException:
+    """What a failed WebSocket connect raises: the status class for a refused
+    handshake, ``_transport_error`` for a network failure, else the error
+    itself. The original is the ``__cause__``."""
+    # Imported here: httpx-ws is only needed once a WebSocket is used.
+    from httpx_ws import WebSocketUpgradeError
+
+    if isinstance(error, WebSocketUpgradeError):
+        # Also a WebSocketUpgradeError with .response, as in 1.9 and before.
+        mapped: BaseException = _also_catchable_as(
+            _handshake_error(error.response), error
+        )
+    elif isinstance(error, httpx.TransportError) and not isinstance(
+        error, APIConnectionError
+    ):
+        mapped = _transport_error(error)
+    else:
+        return error
+    mapped.__cause__ = error
+    return mapped
 
 
 def _read_error_body(response: httpx.Response) -> tuple[Any, str, bool]:
@@ -514,6 +606,36 @@ def _raise_for_status(response: httpx.Response) -> None:
     )
 
 
+def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
+    """Give an SDK error raised during a response or WebSocket session the
+    trace id of that response or handshake, unless it has one."""
+    if isinstance(error, FishAudioError) and error.trace_id is None:
+        error.trace_id = headers.get("x-fish-trace-id")
+
+
+def iter_body(response: httpx.Response) -> Iterator[bytes]:
+    """``response.iter_bytes()``, with a connection that breaks off raising
+    ``APIConnectionError`` as on the request itself, with the response's
+    trace id."""
+    try:
+        yield from response.iter_bytes()
+    except httpx.TransportError as e:
+        error = _transport_error(e)
+        _stamp_trace_id(error, response.headers)
+        raise error from e
+
+
+async def aiter_body(response: httpx.Response) -> AsyncIterator[bytes]:
+    """``response.aiter_bytes()``, as ``iter_body``."""
+    try:
+        async for chunk in response.aiter_bytes():
+            yield chunk
+    except httpx.TransportError as e:
+        error = _transport_error(e)
+        _stamp_trace_id(error, response.headers)
+        raise error from e
+
+
 PRODUCT = f"fish-audio-python/{__version__}"
 """The SDK's product, ``fish-audio-<language>/<version>``: the format every Fish
 Audio SDK sends, so the API can tell which SDK and version made a request."""
@@ -749,26 +871,31 @@ class ClientWrapper(BaseClientWrapper):
             httpx.Response object
 
         Raises:
-            APIError: On non-2xx responses
+            APIError: On non-2xx responses (the subclass for the status)
+            APIConnectionError: If the connection fails, breaks or times out
+                (APITimeoutError)
         """
         self._prepare_request_kwargs(request_options, kwargs)
 
-        if stream:
-            timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-            http_request = self._client.build_request(
-                method, path, timeout=timeout, **kwargs
-            )
-            response = self._client.send(http_request, stream=True)
-            if not response.is_success:
-                try:
-                    response.read()
-                finally:
-                    response.close()
-                _raise_for_status(response)
-            return response
+        try:
+            if stream:
+                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
+                http_request = self._client.build_request(
+                    method, path, timeout=timeout, **kwargs
+                )
+                response = self._client.send(http_request, stream=True)
+                if not response.is_success:
+                    try:
+                        response.read()
+                    finally:
+                        response.close()
+                    _raise_for_status(response)
+                return response
 
-        # Make the request
-        response = self._client.request(method, path, **kwargs)
+            # Make the request
+            response = self._client.request(method, path, **kwargs)
+        except httpx.TransportError as e:
+            raise _transport_error(e) from e
 
         # Handle errors
         if not response.is_success:
@@ -839,26 +966,31 @@ class AsyncClientWrapper(BaseClientWrapper):
             httpx.Response object
 
         Raises:
-            APIError: On non-2xx responses
+            APIError: On non-2xx responses (the subclass for the status)
+            APIConnectionError: If the connection fails, breaks or times out
+                (APITimeoutError)
         """
         self._prepare_request_kwargs(request_options, kwargs)
 
-        if stream:
-            timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-            http_request = self._client.build_request(
-                method, path, timeout=timeout, **kwargs
-            )
-            response = await self._client.send(http_request, stream=True)
-            if not response.is_success:
-                try:
-                    await response.aread()
-                finally:
-                    await response.aclose()
-                _raise_for_status(response)
-            return response
+        try:
+            if stream:
+                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
+                http_request = self._client.build_request(
+                    method, path, timeout=timeout, **kwargs
+                )
+                response = await self._client.send(http_request, stream=True)
+                if not response.is_success:
+                    try:
+                        await response.aread()
+                    finally:
+                        await response.aclose()
+                    _raise_for_status(response)
+                return response
 
-        # Make the request
-        response = await self._client.request(method, path, **kwargs)
+            # Make the request
+            response = await self._client.request(method, path, **kwargs)
+        except httpx.TransportError as e:
+            raise _transport_error(e) from e
 
         # Handle errors
         if not response.is_success:

@@ -9,6 +9,7 @@ from collections.abc import AsyncGenerator, AsyncIterable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional, TypeVar, Union, cast
 
+import httpx
 import ormsgpack
 from httpx_ws import WebSocketSession, aconnect_ws, connect_ws
 
@@ -20,7 +21,12 @@ from fishaudio.core import (
 )
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
 from fishaudio.core._ws_utils import drain_reader
-from fishaudio.core.client_wrapper import _handshake_headers
+from fishaudio.core.client_wrapper import (
+    _handshake_headers,
+    _MappedConnect,
+    aiter_body,
+    iter_body,
+)
 from fishaudio.core.iterators import (
     AsyncAudioStream,
     AsyncTTSTimestampStream,
@@ -135,10 +141,17 @@ def _build_tts_payload(
     return ormsgpack.packb(request.model_dump(exclude_none=True))
 
 
-def _parse_timestamp_event(sse: ServerSentEvent) -> Optional[TTSTimestampEvent]:
-    """Turn one SSE event into a TTSTimestampEvent; None for events to skip."""
+def _parse_timestamp_event(
+    sse: ServerSentEvent, headers: Optional[httpx.Headers] = None
+) -> Optional[TTSTimestampEvent]:
+    """Turn one SSE event into a TTSTimestampEvent; None for events to skip.
+
+    An error carries the trace id from ``headers``, the stream's response.
+    """
     if sse.event == "error":
-        raise FishAudioError(f"Text-to-speech stream failed: {sse.data}")
+        error = FishAudioError(f"Text-to-speech stream failed: {sse.data}")
+        error.trace_id = (headers or {}).get("x-fish-trace-id")
+        raise error
     if sse.event != "message":
         return None
     try:
@@ -148,9 +161,11 @@ def _parse_timestamp_event(sse: ServerSentEvent) -> Optional[TTSTimestampEvent]:
         payload["audio"] = base64.b64decode(payload.pop("audio_base64"), validate=True)
         return TTSTimestampEvent.model_validate(payload)
     except (ValueError, KeyError, TypeError, binascii.Error) as exc:
-        raise FishAudioError(
+        error = FishAudioError(
             f"Unexpected event in text-to-speech stream: {sse.data[:200]}"
-        ) from exc
+        )
+        error.trace_id = (headers or {}).get("x-fish-trace-id")
+        raise error from exc
 
 
 class TTSClient:
@@ -247,7 +262,7 @@ class TTSClient:
         # Create generator and wrap with AudioStream
         def _stream():
             try:
-                for chunk in response.iter_bytes():
+                for chunk in iter_body(response):
                     if chunk:
                         yield chunk
             finally:
@@ -402,9 +417,9 @@ class TTSClient:
         def _events():
             decoder = SSEDecoder()
             try:
-                for chunk in response.iter_bytes():
+                for chunk in iter_body(response):
                     for sse in decoder.feed(chunk):
-                        event = _parse_timestamp_event(sse)
+                        event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
             finally:
@@ -525,8 +540,15 @@ class TTSClient:
             Iterator of audio bytes
 
         Raises:
-            WebSocketError: The server reported an error (its message is kept), or
-                the connection was lost (the underlying error is the ``__cause__``).
+            APIError: The server refused the connection, as the class for its
+                status (for example ``AuthenticationError`` for 401). It is
+                also an ``httpx_ws.WebSocketUpgradeError`` with ``.response``,
+                as raised before 1.10; the original is the ``__cause__``.
+            APIConnectionError: The connection could not be opened
+                (``APITimeoutError`` if it timed out).
+            WebSocketConnectionError: The connection was lost (the underlying
+                error is the ``__cause__``).
+            WebSocketError: The server reported an error (its message is kept).
             Exception: Whatever ``text_stream`` raises, as the same object.
 
         To stop early (for example when the user interrupts), close the stream:
@@ -630,13 +652,16 @@ class TTSClient:
         try:
             ws: WebSocketSession
             with closing_after_outcome(
-                connect_ws(
-                    "/v1/tts/live",
-                    client=self._client.client,
-                    headers=headers,
-                    **ws_kwargs,
+                _MappedConnect(
+                    connect_ws(
+                        "/v1/tts/live",
+                        client=self._client.client,
+                        headers=headers,
+                        **ws_kwargs,
+                    )
                 )
             ) as ws:
+                session.connected(ws)
                 executor.submit(session.send, ws)
                 try:
                     yield from session.receive(ws)
@@ -744,7 +769,7 @@ class AsyncTTSClient:
         # Create async generator and wrap with AsyncAudioStream
         async def _stream():
             try:
-                async for chunk in response.aiter_bytes():
+                async for chunk in aiter_body(response):
                     if chunk:
                         yield chunk
             finally:
@@ -903,9 +928,9 @@ class AsyncTTSClient:
         async def _events():
             decoder = SSEDecoder()
             try:
-                async for chunk in response.aiter_bytes():
+                async for chunk in aiter_body(response):
                     for sse in decoder.feed(chunk):
-                        event = _parse_timestamp_event(sse)
+                        event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
             finally:
@@ -1025,8 +1050,15 @@ class AsyncTTSClient:
             Async iterator of audio bytes
 
         Raises:
-            WebSocketError: The server reported an error (its message is kept), or
-                the connection was lost (the underlying error is the ``__cause__``).
+            APIError: The server refused the connection, as the class for its
+                status (for example ``AuthenticationError`` for 401). It is
+                also an ``httpx_ws.WebSocketUpgradeError`` with ``.response``,
+                as raised before 1.10; the original is the ``__cause__``.
+            APIConnectionError: The connection could not be opened
+                (``APITimeoutError`` if it timed out).
+            WebSocketConnectionError: The connection was lost (the underlying
+                error is the ``__cause__``).
+            WebSocketError: The server reported an error (its message is kept).
             Exception: Any ``Exception`` that ``text_stream`` raises, as the same
                 object. A ``CancelledError`` from it becomes ``WebSocketError``.
 
@@ -1125,11 +1157,13 @@ class AsyncTTSClient:
         headers = _handshake_headers(self._client, model, ws_options)
 
         session = AsyncTTSSession(
-            lambda: aconnect_ws(
-                "/v1/tts/live",
-                client=self._client.client,
-                headers=headers,
-                **ws_kwargs,
+            lambda: _MappedConnect(
+                aconnect_ws(
+                    "/v1/tts/live",
+                    client=self._client.client,
+                    headers=headers,
+                    **ws_kwargs,
+                )
             ),
             ormsgpack.packb(StartEvent(request=tts_request).model_dump()),
             text_stream,

@@ -31,7 +31,7 @@ from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError
 
 from fishaudio import AsyncFishAudio, FishAudio
 from fishaudio.core import WebSocketOptions
-from fishaudio.exceptions import WebSocketError
+from fishaudio.exceptions import WebSocketConnectionError, WebSocketError
 
 from .realtime_server import CAN_SEE_UNREAD_BYTES, Connection, RealtimeServer
 
@@ -288,7 +288,8 @@ def assert_caught_as_on_1_9(error: BaseException) -> None:
     assert isinstance(error, WebSocketError)
     assert isinstance(error, WebSocketNetworkError)
     assert str(error) == "WebSocket connection lost"
-    assert repr(error) == "WebSocketError('WebSocket connection lost')"
+    assert isinstance(error, WebSocketConnectionError)
+    assert repr(error) == "WebSocketConnectionError('WebSocket connection lost')"
     assert isinstance(error.__cause__, WebSocketNetworkError)
     assert type(error.__cause__) is WebSocketNetworkError  # the original
     copy = pickle.loads(pickle.dumps(error))

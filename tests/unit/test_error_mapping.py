@@ -1,0 +1,324 @@
+"""One situation raises one exception class, on every surface.
+
+HTTP calls, the TTS and ASR WebSocket handshakes, streamed bodies and
+WebSocket streams all map a status, a refused or broken connection and a
+timeout the same way, keep the original exception as ``__cause__``, and expose
+``trace_id`` and ``error_code`` as attributes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from typing import Any
+
+import httpx
+import pytest
+from httpx_ws import WebSocketUpgradeError
+
+from fishaudio import (
+    APIConnectionError,
+    APIError,
+    APITimeoutError,
+    AsyncFishAudio,
+    AuthenticationError,
+    BadRequestError,
+    FishAudio,
+    FishAudioError,
+    NotFoundError,
+    PaymentRequiredError,
+    PermissionError,
+    RateLimitError,
+    ServerError,
+    UnprocessableEntityError,
+    WebSocketConnectionError,
+    WebSocketError,
+)
+
+from .realtime_server import WS_PATHS, RealtimeServer, consume, open_stream
+
+STATUS_CLASSES = [
+    (400, BadRequestError),
+    (401, AuthenticationError),
+    (402, PaymentRequiredError),
+    (403, PermissionError),
+    (404, NotFoundError),
+    (418, APIError),
+    (422, UnprocessableEntityError),
+    (429, RateLimitError),
+    (500, ServerError),
+    (503, ServerError),
+]
+
+HEADERS = {"x-fish-trace-id": "trace-123", "x-fish-error-code": "invalid_api_key"}
+
+
+def _client(url: str, is_async: bool) -> Any:
+    if is_async:
+        return AsyncFishAudio(api_key="test-key", base_url=url)
+    return FishAudio(api_key="test-key", base_url=url)
+
+
+def _close(client: Any) -> None:
+    if isinstance(client, AsyncFishAudio):
+        asyncio.run(client.close())
+    else:
+        client.close()
+
+
+def _http_client(transport: httpx.MockTransport, is_async: bool) -> Any:
+    if is_async:
+        return AsyncFishAudio(
+            api_key="k",
+            httpx_client=httpx.AsyncClient(
+                base_url="https://api.example", transport=transport
+            ),
+        )
+    return FishAudio(
+        api_key="k",
+        httpx_client=httpx.Client(base_url="https://api.example", transport=transport),
+    )
+
+
+def _call(client: Any, surface: str) -> None:
+    """Run one HTTP surface to its end (a stream is read through)."""
+
+    async def run_async() -> None:
+        if surface == "credits":
+            await client.account.get_credits()
+        elif surface == "convert":
+            await client.tts.convert(text="hi")
+        else:
+            async for _ in await client.tts.stream(text="hi"):
+                pass
+
+    if isinstance(client, AsyncFishAudio):
+        asyncio.run(run_async())
+    elif surface == "credits":
+        client.account.get_credits()
+    elif surface == "convert":
+        client.tts.convert(text="hi")
+    else:
+        client.tts.stream(text="hi").collect()
+
+
+HTTP_SURFACES = [
+    (surface, is_async)
+    for surface in ("credits", "convert", "stream")
+    for is_async in (False, True)
+]
+
+
+def _closed_port_url() -> str:
+    """A local URL nothing listens on, so connecting is refused."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
+
+
+class TestStatus:
+    @pytest.mark.parametrize(("surface", "is_async"), HTTP_SURFACES)
+    @pytest.mark.parametrize(("status", "error_class"), STATUS_CLASSES)
+    def test_http_status_raises_its_class(self, surface, is_async, status, error_class):
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(
+                status, headers=HEADERS, json={"message": "refused"}
+            )
+        )
+        client = _http_client(transport, is_async)
+        with pytest.raises(APIError) as caught:
+            _call(client, surface)
+        _close(client)
+        assert type(caught.value) is error_class
+        assert caught.value.status == status
+        assert caught.value.trace_id == "trace-123"
+        assert caught.value.error_code == "invalid_api_key"
+
+    @pytest.mark.parametrize("path", WS_PATHS)
+    @pytest.mark.parametrize(("status", "error_class"), STATUS_CLASSES)
+    def test_refused_handshake_raises_the_same_class(self, path, status, error_class):
+        server = RealtimeServer(lambda conn: None, reject_status=status)
+        client = _client(server.url, path.startswith("async"))
+        try:
+            with pytest.raises(APIError) as caught:
+                consume(open_stream(client, path))
+        finally:
+            _close(client)
+            server.close()
+        assert isinstance(caught.value, error_class)
+        assert type(caught.value).__name__ == error_class.__name__
+        assert caught.value.status == status
+        assert caught.value.trace_id == "trace-123"
+        assert caught.value.error_code == "invalid_api_key"
+        assert isinstance(caught.value.__cause__, WebSocketUpgradeError)
+        # Code written for 1.9, which let httpx-ws's error through, still works.
+        assert isinstance(caught.value, WebSocketUpgradeError)
+        assert caught.value.response.status_code == status
+        assert caught.value.response.headers["x-fish-trace-id"] == "trace-123"
+
+    def test_an_error_without_the_headers_has_none(self):
+        error = APIError(400, "Bad Request")
+        assert error.trace_id is None
+        assert error.error_code is None
+
+    def test_every_sdk_error_has_the_attributes(self):
+        error = FishAudioError("anything")
+        assert error.trace_id is None
+        assert error.error_code is None
+
+
+class TestConnection:
+    @pytest.mark.parametrize(("surface", "is_async"), HTTP_SURFACES)
+    def test_refused_http_connection(self, surface, is_async):
+        client = _client(_closed_port_url(), is_async)
+        with pytest.raises(APIConnectionError) as caught:
+            _call(client, surface)
+        _close(client)
+        assert not isinstance(caught.value, APITimeoutError)
+        # Code that caught httpx's errors still catches it.
+        assert isinstance(caught.value, httpx.ConnectError)
+        assert caught.value.request.url.host == "127.0.0.1"
+        assert isinstance(caught.value.__cause__, httpx.ConnectError)
+
+    @pytest.mark.parametrize("path", WS_PATHS)
+    def test_refused_websocket_connection(self, path):
+        client = _client(_closed_port_url(), path.startswith("async"))
+        with pytest.raises(APIConnectionError) as caught:
+            consume(open_stream(client, path))
+        _close(client)
+        assert isinstance(caught.value, httpx.ConnectError)
+        assert isinstance(caught.value.__cause__, httpx.ConnectError)
+
+    @pytest.mark.parametrize(("surface", "is_async"), HTTP_SURFACES)
+    def test_http_timeout(self, surface, is_async):
+        def timeout(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("timed out", request=request)
+
+        client = _http_client(httpx.MockTransport(timeout), is_async)
+        with pytest.raises(APITimeoutError) as caught:
+            _call(client, surface)
+        _close(client)
+        assert isinstance(caught.value, APIConnectionError)
+        assert isinstance(caught.value, httpx.ReadTimeout)
+        assert isinstance(caught.value.__cause__, httpx.ReadTimeout)
+
+    def test_old_catches_still_work(self):
+        """The 1.9 README pattern and an httpx catch, unchanged."""
+        server = RealtimeServer(lambda conn: None, reject_status=401)
+        client = FishAudio(api_key="k", base_url=server.url)
+        try:
+            try:
+                list(client.tts.stream_websocket(iter(["hi"])))
+            except WebSocketUpgradeError as e:
+                assert e.response.status_code == 401
+                assert e.response.headers["x-fish-trace-id"] == "trace-123"
+            else:
+                pytest.fail("not raised")
+        finally:
+            client.close()
+            server.close()
+
+        client = FishAudio(api_key="k", base_url=_closed_port_url())
+        try:
+            client.account.get_credits()
+        except httpx.ConnectError as e:
+            assert e.request.method == "GET"
+        else:
+            pytest.fail("not raised")
+        finally:
+            client.close()
+
+    def test_a_handshake_error_pickles_with_both_classes(self):
+        import pickle
+
+        server = RealtimeServer(lambda conn: None, reject_status=402)
+        client = FishAudio(api_key="k", base_url=server.url)
+        try:
+            with pytest.raises(PaymentRequiredError) as caught:
+                list(client.tts.stream_websocket(iter(["hi"])))
+        finally:
+            client.close()
+            server.close()
+        copy = pickle.loads(pickle.dumps(caught.value))
+        assert isinstance(copy, PaymentRequiredError)
+        assert isinstance(copy, WebSocketUpgradeError)
+        assert copy.status == 402
+        assert copy.trace_id == "trace-123"
+        assert copy.response.status_code == 402
+        assert str(copy) == str(caught.value)
+
+    def test_the_error_pickles(self):
+        import pickle
+
+        error = APITimeoutError("Request timed out: read")
+        error.trace_id = "trace-1"
+        copy = pickle.loads(pickle.dumps(error))
+        assert type(copy) is APITimeoutError
+        assert str(copy) == "Request timed out: read"
+
+
+def _drop_after_audio(conn: Any) -> None:
+    conn.recv()  # start
+    conn.send({"event": "audio", "audio": b"aa"})
+    conn.drop()
+
+
+def _error_event(conn: Any) -> None:
+    conn.recv()
+    conn.send({"event": "error", "error": "Reference not found"})
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+class TestTTSWebSocketStream:
+    def test_a_dropped_connection_is_a_connection_error(self, is_async):
+        server = RealtimeServer(_drop_after_audio)
+        client = _client(server.url, is_async)
+        try:
+            with pytest.raises(WebSocketConnectionError) as caught:
+                consume(open_stream(client, "async tts" if is_async else "tts"))
+        finally:
+            _close(client)
+            server.close()
+        assert isinstance(caught.value, WebSocketError)
+        assert isinstance(caught.value, APIConnectionError)
+        assert caught.value.trace_id == "trace-123"
+        assert caught.value.__cause__ is not None
+
+    def test_a_server_error_event_carries_the_trace_id(self, is_async):
+        server = RealtimeServer(_error_event)
+        client = _client(server.url, is_async)
+        try:
+            with pytest.raises(WebSocketError) as caught:
+                consume(open_stream(client, "async tts" if is_async else "tts"))
+        finally:
+            _close(client)
+            server.close()
+        assert not isinstance(caught.value, APIConnectionError)
+        assert "Reference not found" in str(caught.value)
+        assert caught.value.trace_id == "trace-123"
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_an_sse_error_event_carries_the_trace_id(is_async):
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            headers={"x-fish-trace-id": "trace-9", "content-type": "text/event-stream"},
+            content=b"event: error\ndata: backend unavailable\n\n",
+        )
+    )
+    client = _http_client(transport, is_async)
+
+    async def run_async() -> None:
+        async for _ in await client.tts.stream_with_timestamps(text="hi"):
+            pass
+
+    with pytest.raises(FishAudioError) as caught:
+        if is_async:
+            asyncio.run(run_async())
+        else:
+            for _ in client.tts.stream_with_timestamps(text="hi"):
+                pass
+    _close(client)
+    assert caught.value.trace_id == "trace-9"

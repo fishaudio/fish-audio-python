@@ -14,7 +14,7 @@ from fishaudio.core import (
     RequestOptions,
     WebSocketOptions,
 )
-from fishaudio.core.client_wrapper import _handshake_headers
+from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 from fishaudio.types import (
     ASRContext,
@@ -335,8 +335,11 @@ class ASRClient:
         Raises:
             ASRRealtimeError: If the server reports an error that ends the session, or
                 closes the connection abnormally (see error_type and close_code)
-            APIError: If the connection is refused (e.g. AuthenticationError for 401)
-            WebSocketError: If the connection is lost
+            APIError: If the connection is refused, as the class for its status
+                (e.g. AuthenticationError for 401)
+            APIConnectionError: If the connection cannot be opened
+                (APITimeoutError if it timed out)
+            WebSocketConnectionError: If the connection is lost
 
         Example:
             ```python
@@ -378,8 +381,8 @@ class ASRClient:
         client = self._client.client
 
         return ASRRealtimeStream(
-            lambda: connect_ws(
-                REALTIME_PATH, client=client, headers=headers, **ws_kwargs
+            lambda: _MappedConnect(
+                connect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs)
             ),
             _realtime_config(
                 config,
@@ -586,8 +589,11 @@ class AsyncASRClient:
         Raises:
             ASRRealtimeError: If the server reports an error that ends the session, or
                 closes the connection abnormally (see error_type and close_code)
-            APIError: If the connection is refused (e.g. AuthenticationError for 401)
-            WebSocketError: If the connection is lost
+            APIError: If the connection is refused, as the class for its status
+                (e.g. AuthenticationError for 401)
+            APIConnectionError: If the connection cannot be opened
+                (APITimeoutError if it timed out)
+            WebSocketConnectionError: If the connection is lost
 
         Example:
             ```python
@@ -629,8 +635,8 @@ class AsyncASRClient:
         client = self._client.client
 
         return AsyncASRRealtimeStream(
-            lambda: aconnect_ws(
-                REALTIME_PATH, client=client, headers=headers, **ws_kwargs
+            lambda: _MappedConnect(
+                aconnect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs)
             ),
             _realtime_config(
                 config,

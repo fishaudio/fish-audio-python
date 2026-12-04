@@ -19,6 +19,7 @@ import threading
 import warnings
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
+import httpx
 import ormsgpack
 from httpx_ws import (
     AsyncWebSocketSession,
@@ -29,8 +30,13 @@ from httpx_ws import (
 )
 from wsproto.utilities import LocalProtocolError
 
+from fishaudio.core.client_wrapper import _stamp_trace_id
 from fishaudio.core.websocket_options import disconnect_message
-from fishaudio.exceptions import WebSocketError
+from fishaudio.exceptions import (
+    WebSocketConnectionError,
+    WebSocketError,
+    _also_catchable_as,
+)
 from fishaudio.types import CloseEvent, FlushEvent, TextEvent
 
 if TYPE_CHECKING:
@@ -177,41 +183,18 @@ def _special(obj: Any, name: str) -> Any:
 # write that fails on the socket raises WebSocketNetworkError and is recorded.
 
 
-def _connection_lost(error: BaseException) -> WebSocketError:
+def _connection_lost(error: BaseException) -> WebSocketConnectionError:
     """The exception the caller gets when the connection is gone.
 
     1.9.0 let httpx-ws's ``WebSocketNetworkError`` reach the caller. For that
-    cause the error is also a ``WebSocketNetworkError``, so an ``except``
-    written for 1.9.0 still catches it. Nothing else changes type.
+    cause the error is also a ``WebSocketNetworkError`` (``_also_catchable_as``),
+    so an ``except`` written for 1.9.0 still catches it.
     """
+    failure = WebSocketConnectionError("WebSocket connection lost")
     if isinstance(error, WebSocketNetworkError):
-        failure: WebSocketError = _AlsoNetworkError("WebSocket connection lost")
-    else:
-        failure = WebSocketError("WebSocket connection lost")
+        failure = _also_catchable_as(failure, error)
     failure.__cause__ = error
     return failure
-
-
-class _AlsoNetworkError(WebSocketError, WebSocketNetworkError):
-    """A ``WebSocketError`` that is also httpx-ws's ``WebSocketNetworkError``.
-
-    Named and shown as ``WebSocketError``. One fixed pair of the
-    (SDK class, original class) mechanism of the unified errors.
-    """
-
-    def __reduce__(self) -> Any:
-        return (_rebuild_also_network_error, (self.args,), vars(self))
-
-
-def _rebuild_also_network_error(args: tuple[Any, ...]) -> WebSocketError:
-    error = _AlsoNetworkError.__new__(_AlsoNetworkError)
-    error.args = args
-    return error
-
-
-_AlsoNetworkError.__name__ = WebSocketError.__name__
-_AlsoNetworkError.__qualname__ = WebSocketError.__qualname__
-_AlsoNetworkError.__module__ = WebSocketError.__module__
 
 
 # Asynchronous
@@ -276,9 +259,12 @@ class AsyncTTSSession:
         self._tasks_stopped = False
         self._stopping_sender = False  # set before the SDK cancels the sender
         self._sender_closing = False  # the sender is closing the text source
+        self._handshake = httpx.Headers()  # of the accepted handshake
 
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins."""
+        if error is not None:
+            _stamp_trace_id(error, self._handshake)
         if self._outcome.done():
             if error is not None and not isinstance(error, asyncio.CancelledError):
                 logger.debug("After the stream had ended", exc_info=_exc_info(error))
@@ -331,6 +317,7 @@ class AsyncTTSSession:
         try:
             async with self._connect() as ws:
                 self._connected = True
+                self._handshake = _response_headers(ws)
                 try:
                     if not self._outcome.done():  # the caller may have left already
                         self._receiver = self._spawn(self._receive(ws))
@@ -510,6 +497,11 @@ class SyncTTSSession:
         self._lock = threading.Lock()
         # One value, so the reader can never see the end without its error.
         self._outcome: Any = _RUNNING_SESSION
+        self._handshake = httpx.Headers()  # of the accepted handshake
+
+    def connected(self, ws: WebSocketSession) -> None:
+        """Called once the handshake is accepted, before anything is sent."""
+        self._handshake = _response_headers(ws)
 
     @property
     def _ended(self) -> bool:
@@ -517,6 +509,8 @@ class SyncTTSSession:
 
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins."""
+        if error is not None:
+            _stamp_trace_id(error, self._handshake)
         with self._lock:
             if self._outcome is _RUNNING_SESSION:
                 self._outcome = error
@@ -593,6 +587,16 @@ class SyncTTSSession:
             self.record(_connection_lost(e))
             return False
         return True
+
+
+def _response_headers(
+    ws: Union[WebSocketSession, AsyncWebSocketSession],
+) -> httpx.Headers:
+    """The headers of the accepted handshake (empty if httpx-ws has none)."""
+    response = getattr(ws, "response", None)
+    if isinstance(response, httpx.Response):
+        return response.headers
+    return httpx.Headers()
 
 
 @contextlib.contextmanager
