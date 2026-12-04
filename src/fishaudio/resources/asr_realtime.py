@@ -35,6 +35,7 @@ from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type
 
 from fishaudio.core._ws_utils import drain_reader, interrupt_writes
 from fishaudio.core.client_wrapper import _api_error
+from fishaudio.core.websocket_options import MESSAGE_TOO_BIG, disconnect_message
 from fishaudio.exceptions import ASRRealtimeError, WebSocketError
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
@@ -179,6 +180,10 @@ class _Protocol:
     def on_close(self, code: int, reason: str) -> None:
         if code == 1000:
             return
+        if code == MESSAGE_TOO_BIG:
+            # httpx-ws closed the connection itself, whatever the server said
+            # before; its reason does not say which option to change.
+            raise ASRRealtimeError(disconnect_message(code), close_code=code)
         error = self._last_error
         raise ASRRealtimeError(
             (error.message if error else reason) or "WebSocket closed unexpectedly",

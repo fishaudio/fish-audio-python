@@ -12,6 +12,7 @@ from fishaudio.core import (
     RequestOptions,
     WebSocketOptions,
 )
+from fishaudio.core.websocket_options import DEFAULT_MAX_MESSAGE_SIZE_BYTES
 
 
 class TestOMIT:
@@ -81,13 +82,19 @@ class TestWebSocketOptions:
         """Test to_httpx_ws_kwargs with only some options set."""
         options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
         kwargs = options.to_httpx_ws_kwargs()
-        assert kwargs == {"keepalive_ping_timeout_seconds": 60.0}
+        assert kwargs == {
+            "keepalive_ping_timeout_seconds": 60.0,
+            "max_message_size_bytes": DEFAULT_MAX_MESSAGE_SIZE_BYTES,
+        }
         assert "keepalive_ping_interval_seconds" not in kwargs
 
     def test_to_httpx_ws_kwargs_no_options(self):
-        """Test to_httpx_ws_kwargs with no options set."""
+        """With no options set, only the SDK's message size limit is passed:
+        httpx-ws's own default (64 KiB) is never used."""
         options = WebSocketOptions()
-        assert options.to_httpx_ws_kwargs() == {}
+        assert options.to_httpx_ws_kwargs() == {
+            "max_message_size_bytes": DEFAULT_MAX_MESSAGE_SIZE_BYTES
+        }
 
 
 class TestClientWrapper:

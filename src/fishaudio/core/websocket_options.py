@@ -2,6 +2,36 @@
 
 from typing import Any, Optional
 
+DEFAULT_MAX_MESSAGE_SIZE_BYTES = 64 * 1024 * 1024
+"""The largest message the SDK accepts from the server unless
+``WebSocketOptions.max_message_size_bytes`` says otherwise: 64 MiB.
+
+The server sends each piece of audio as one message, and how big that is
+depends on the request. With ``latency="balanced"`` or ``"low"`` a message
+holds at most about 3 seconds of audio (measured: 512 KiB of PCM at speed
+0.5). With ``latency="normal"`` a message holds a whole generated segment,
+which grows with the text up to the next sentence break: 540 KB of PCM for
+ordinary sentences, 7.1 MB for 100 words without punctuation at speed 0.5.
+httpx-ws 0.10 closes the connection (code 1009) on a larger message than
+its own default of 64 KiB, which is too small for any of these.
+
+64 MiB is about 12 minutes of 44.1 kHz PCM in one message. It is a guard
+against a broken server or proxy, not a budget: the SDK holds each message
+whole anyway, so memory follows what the server sends, and that follows the
+text you send.
+"""
+
+MESSAGE_TOO_BIG = 1009
+"""WebSocket close code for a message larger than the receiver accepts."""
+
+MESSAGE_TOO_BIG_ERROR = (
+    "The server sent a message larger than the WebSocket message size limit "
+    "(WebSocketOptions.max_message_size_bytes, 64 MiB unless you set it), "
+    "so the connection was closed. Pass a larger limit, for example "
+    "ws_options=WebSocketOptions(max_message_size_bytes=256 * 1024 * 1024)."
+)
+"""The error text for a connection closed with ``MESSAGE_TOO_BIG``."""
+
 
 class WebSocketOptions:
     """
@@ -18,8 +48,12 @@ class WebSocketOptions:
         keepalive_ping_interval_seconds: Interval at which the client will automatically
             send a Ping event to keep the connection alive. Set to None to disable this
             mechanism. Default: 20 seconds.
-        max_message_size_bytes: Message size in bytes to receive from the server.
-            Default: 65536 bytes (64 KiB).
+        max_message_size_bytes: The largest message, in bytes, accepted from the
+            server. A larger one closes the connection with a WebSocketError
+            that says so (with httpx-ws 0.10 and later; older httpx-ws accepts
+            any size). Default: 64 MiB, see ``DEFAULT_MAX_MESSAGE_SIZE_BYTES``.
+            The SDK passes this default itself, so httpx-ws's own default of
+            64 KiB is never used.
         queue_size: Size of the queue where received messages will be held until they
             are consumed. If the queue is full, the client will stop receiving messages
             from the server until the queue has room available. Default: 512.
@@ -51,8 +85,18 @@ class WebSocketOptions:
         self.additional_headers = additional_headers
 
     def to_httpx_ws_kwargs(self) -> dict[str, Any]:
-        """Convert to kwargs dict for httpx_ws aconnect_ws/connect_ws."""
-        kwargs = {}
+        """Convert to kwargs dict for httpx_ws aconnect_ws/connect_ws.
+
+        ``max_message_size_bytes`` is always included: the value set here, or
+        ``DEFAULT_MAX_MESSAGE_SIZE_BYTES``.
+        """
+        kwargs: dict[str, Any] = {
+            "max_message_size_bytes": (
+                self.max_message_size_bytes
+                if self.max_message_size_bytes is not None
+                else DEFAULT_MAX_MESSAGE_SIZE_BYTES
+            )
+        }
         if self.keepalive_ping_timeout_seconds is not None:
             kwargs["keepalive_ping_timeout_seconds"] = (
                 self.keepalive_ping_timeout_seconds
@@ -61,8 +105,20 @@ class WebSocketOptions:
             kwargs["keepalive_ping_interval_seconds"] = (
                 self.keepalive_ping_interval_seconds
             )
-        if self.max_message_size_bytes is not None:
-            kwargs["max_message_size_bytes"] = self.max_message_size_bytes
         if self.queue_size is not None:
             kwargs["queue_size"] = self.queue_size
         return kwargs
+
+
+def httpx_ws_kwargs(ws_options: Optional[WebSocketOptions]) -> dict[str, Any]:
+    """The httpx-ws connect arguments for ``ws_options``, or for the defaults
+    when it is None. Every WebSocket connection of the SDK is opened with these."""
+    return (ws_options or WebSocketOptions()).to_httpx_ws_kwargs()
+
+
+def disconnect_message(code: int) -> str:
+    """The error text for a connection the server or httpx-ws closed with
+    ``code`` while the SDK still expected messages."""
+    if code == MESSAGE_TOO_BIG:
+        return MESSAGE_TOO_BIG_ERROR
+    return "WebSocket disconnected unexpectedly"
