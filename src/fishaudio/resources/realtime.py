@@ -1,12 +1,61 @@
-"""Real-time WebSocket streaming helpers."""
+"""Real-time text-to-speech sessions over WebSocket (``tts.stream_websocket``).
 
-from collections.abc import AsyncIterator, Iterator
-from typing import Any, Optional
+How a session ends is decided in one place: ``record()``. Whatever sees the
+end first (the server's ``finish`` or ``error``, the connection breaking, the
+text source failing, the caller stopping) records it there, at the moment it
+sees it, and that first outcome is what the caller gets. Anything that goes
+wrong afterwards, while closing, is logged and never raised.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import contextlib
+import inspect
+import logging
+import queue
+import threading
+from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 import ormsgpack
-from httpx_ws import WebSocketDisconnect
+from httpx_ws import (
+    AsyncWebSocketSession,
+    WebSocketDisconnect,
+    WebSocketInvalidTypeReceived,
+    WebSocketSession,
+)
 
 from fishaudio.exceptions import WebSocketError
+from fishaudio.types import CloseEvent, FlushEvent, TextEvent
+
+if TYPE_CHECKING:
+    from collections.abc import (
+        AsyncIterable,
+        AsyncIterator,
+        Generator,
+        Iterable,
+        Iterator,
+    )
+    from contextlib import AbstractAsyncContextManager, AbstractContextManager
+
+logger = logging.getLogger(__name__)
+
+TextItem = Union[str, TextEvent, FlushEvent]
+
+# How long closing waits for the sender to stop, which includes the text
+# source's own cleanup when the stream ends early (same value as realtime ASR).
+_SENDER_STOP_SECONDS = 1.0
+# How long closing waits for the close frame to be written. A write does not
+# finish while the server is not reading (same value as realtime ASR).
+_CLOSE_FRAME_SECONDS = 0.5
+# How long the caller waits, once the stream has ended, for the closing above.
+_CALLER_WAIT_SECONDS = _SENDER_STOP_SECONDS + _CLOSE_FRAME_SECONDS
+# How often the sync stream wakes up to check whether the text source failed.
+_POLL_SECONDS = 0.25
+
+_CLOSE_MESSAGE = ormsgpack.packb(CloseEvent().model_dump())
+_FINISHED = object()  # what _decode returns for the server's finish
 
 
 def _should_stop(data: dict[str, Any]) -> bool:
@@ -48,65 +97,422 @@ def _process_audio_event(data: dict[str, Any]) -> Optional[bytes]:
     return None  # Ignore unknown events
 
 
-def iter_websocket_audio(ws) -> Iterator[bytes]:
+def _decode(message: bytes) -> Any:
+    """Audio bytes, _FINISHED, or None for events to skip. Raises the server's error."""
+    data = ormsgpack.unpackb(message)
+    if _should_stop(data):
+        return _FINISHED
+    return _process_audio_event(data)
+
+
+def _encode(item: TextItem) -> bytes:
+    """Pack one item of the text source; raises for an item that cannot be sent."""
+    event = item if isinstance(item, (TextEvent, FlushEvent)) else TextEvent(text=item)
+    return ormsgpack.packb(event.model_dump())
+
+
+def _receive_failure(error: Exception) -> Exception:
+    """The exception the caller gets when reading from the socket fails."""
+    if isinstance(error, WebSocketDisconnect):
+        # The server closed the connection before its finish event.
+        failure = WebSocketError("WebSocket disconnected unexpectedly")
+    elif isinstance(error, WebSocketInvalidTypeReceived):
+        return error  # a text frame where audio was expected: as before
+    else:
+        failure = WebSocketError("WebSocket connection lost")
+    failure.__cause__ = error
+    return failure
+
+
+def _connection_lost(error: BaseException) -> WebSocketError:
+    failure = WebSocketError("WebSocket connection lost")
+    failure.__cause__ = error
+    return failure
+
+
+# Asynchronous
+
+# Tasks the SDK starts are held here until they end, so that one that outlives
+# the wait for it (a text source whose cleanup takes longer, a close frame the
+# server does not read) is neither destroyed while pending nor leaves an
+# exception nobody retrieves.
+_RUNNING: set[asyncio.Future[Any]] = set()
+
+
+def _retrieve_exception(task: asyncio.Future[Any]) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        logger.debug("Background task failed", exc_info=task.exception())
+
+
+def _keep(task: asyncio.Future[Any]) -> None:
+    _RUNNING.add(task)
+    task.add_done_callback(_RUNNING.discard)
+    task.add_done_callback(_retrieve_exception)
+
+
+class AsyncTTSSession:
+    """One text-to-speech session: connect, send the text, receive the audio.
+
+    httpx-ws keeps an anyio task group open while the connection is open, and a
+    task group must be left by the task that entered it. An async generator
+    cannot promise that (Python finalizes an abandoned one from another task),
+    so the connection lives in ``run()``, one task the SDK owns. The caller's
+    generator only reads the audio and the outcome.
     """
-    Process WebSocket audio messages (sync).
 
-    Receives messages from WebSocket, yields audio chunks, handles errors.
-    Unknown events are ignored and iteration continues.
+    def __init__(
+        self,
+        connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
+        start: bytes,
+        text_stream: AsyncIterable[TextItem],
+    ) -> None:
+        self._connect = connect
+        self._start = start
+        self._text_stream = text_stream
+        # At most one chunk waits here, as before. The receiver waits for room
+        # *before* it reads, so a chunk it has read is never held anywhere else
+        # and cannot be lost when the stream ends.
+        self._audio: collections.deque[bytes] = collections.deque()
+        self._room = asyncio.Event()
+        self._wake = asyncio.Event()
+        self._outcome: asyncio.Future[Optional[BaseException]] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._owner: Optional[asyncio.Future[None]] = None
+        self._receiver: Optional[asyncio.Task[None]] = None
+        self._sender: Optional[asyncio.Task[None]] = None
+        self._connected = False
+        self._tasks_stopped = False
+        self._stopping_sender = False  # set before the SDK cancels the sender
+        self._sender_closing = False  # the sender is closing the text source
 
-    Args:
-        ws: WebSocket connection from httpx_ws.connect_ws
+    def record(self, error: Optional[BaseException]) -> None:
+        """Record how the session ends: None for a normal end. The first one wins."""
+        if self._outcome.done():
+            if error is not None and not isinstance(error, asyncio.CancelledError):
+                logger.debug("After the stream had ended", exc_info=error)
+            return
+        self._outcome.set_result(error)
+        self._wake.set()
 
-    Yields:
-        Audio bytes
+    async def next_audio(self) -> Optional[bytes]:
+        """The next audio chunk; None at the end; raises the recorded error."""
+        while True:
+            # Audio read before the outcome is handed out first.
+            if self._audio:
+                chunk = self._audio.popleft()
+                self._room.set()
+                return chunk
+            if self._outcome.done():
+                error = self._outcome.result()
+                if error is None:
+                    return None
+                raise error
+            self._wake.clear()
+            await self._wake.wait()
 
-    Raises:
-        WebSocketError: On disconnect or error finish event
-    """
-    while True:
+    def start(self) -> None:
+        """Start the task that owns the connection.
+
+        The task copies the caller's context, so a tracing span reaches the
+        handshake as before.
+        """
+        self._owner = asyncio.ensure_future(self.run())
+        _keep(self._owner)
+
+    async def aclose(self) -> None:
+        """Stop, if nothing else has ended the session, and wait for the close (bounded).
+
+        Whatever is still closing after the wait goes on in the background.
+        """
+        self.record(None)
+        if self._owner is None:
+            return
+        if not self._connected:
+            # Still connecting (or not started): the handshake is abandoned
+            # instead of finishing after the caller has gone. The owner is
+            # inside the connect here, so the cancel lands there.
+            self._owner.cancel()
+        await asyncio.wait({self._owner}, timeout=_CALLER_WAIT_SECONDS)
+
+    async def run(self) -> None:
+        """Owns the connection, from connect to close."""
         try:
-            message = ws.receive_bytes()
-            data = ormsgpack.unpackb(message)
+            async with self._connect() as ws:
+                self._connected = True
+                try:
+                    if not self._outcome.done():  # the caller may have left already
+                        self._receiver = self._spawn(self._receive(ws))
+                        self._sender = self._spawn(self._send(ws))
+                        await asyncio.wait({self._outcome})
+                finally:
+                    await self._close(ws)
+        except BaseException as e:
+            if self._connected:
+                # Anything that leaves the connection block, a failure of
+                # httpx-ws's own background task included, means the
+                # connection is gone.
+                self.record(_connection_lost(e))
+            else:
+                self.record(e)  # refused or failed to connect: as before
+            if isinstance(e, asyncio.CancelledError):
+                raise
+        finally:
+            self._stop_tasks()
+            if not self._outcome.done():
+                self.record(WebSocketError("WebSocket session ended unexpectedly"))
 
-            if _should_stop(data):
-                break
+    def _spawn(self, work: Any) -> asyncio.Task[None]:
+        task = asyncio.create_task(work)
+        _keep(task)
+        task.add_done_callback(self._worker_ended)
+        return task
 
-            audio = _process_audio_event(data)
-            if audio is not None:
-                yield audio
+    def _worker_ended(self, task: asyncio.Future[None]) -> None:
+        # Each worker records what it sees; this catches one that ends for a
+        # reason nobody recorded, so the caller is never left waiting.
+        if task is self._sender and not task.cancelled() and task.exception() is None:
+            return  # the sender is done after the stop message: normal
+        if not self._outcome.done():
+            cause = None if task.cancelled() else task.exception()
+            error = WebSocketError("WebSocket session ended unexpectedly")
+            error.__cause__ = cause
+            self.record(error)
 
-        except WebSocketDisconnect:
-            raise WebSocketError("WebSocket disconnected unexpectedly")
+    def _stop_tasks(self) -> None:
+        """Cancel the receiver and a pending pull, once. Does not wait."""
+        if self._tasks_stopped:
+            return
+        self._tasks_stopped = True
+        if self._receiver is not None:
+            self._receiver.cancel()
+        if self._sender is not None and not self._sender_closing:
+            # A pending pull or write is interrupted. A text source that is
+            # already closing itself is left to finish, and is never
+            # cancelled a second time.
+            self._stopping_sender = True
+            self._sender.cancel()
 
+    async def _close(self, ws: AsyncWebSocketSession) -> None:
+        self._stop_tasks()
+        if self._sender is not None:
+            await asyncio.wait({self._sender}, timeout=_SENDER_STOP_SECONDS)
+        # Bounded: the close frame is a write and does not finish while the
+        # server is not reading. close() marks the connection as closing before
+        # it writes, so httpx-ws's own close when the block is left only shuts
+        # the stream instead of trying the frame again.
+        closing = asyncio.ensure_future(ws.close())
+        _keep(closing)
+        await asyncio.wait({closing}, timeout=_CLOSE_FRAME_SECONDS)
 
-async def aiter_websocket_audio(ws) -> AsyncIterator[bytes]:
-    """
-    Process WebSocket audio messages (async).
+    async def _receive(self, ws: AsyncWebSocketSession) -> None:
+        while not self._outcome.done():
+            while self._audio:  # room first, then read
+                self._room.clear()
+                await self._room.wait()
+            try:
+                message = await ws.receive_bytes()
+            except Exception as e:  # noqa: BLE001 - recorded as the outcome
+                self.record(_receive_failure(e))
+                return
+            # From here to the end of the loop nothing awaits: what was read
+            # is recorded or queued before anything else can run.
+            try:
+                audio = _decode(message)
+            except Exception as e:  # noqa: BLE001 - the server error, or undecodable data
+                self.record(e)
+                return
+            if audio is _FINISHED:
+                self.record(None)
+                return
+            if audio is not None and not self._outcome.done():
+                self._audio.append(audio)
+                self._wake.set()
 
-    Receives messages from WebSocket, yields audio chunks, handles errors.
-    Unknown events are ignored and iteration continues.
-
-    Args:
-        ws: WebSocket connection from httpx_ws.aconnect_ws
-
-    Yields:
-        Audio bytes
-
-    Raises:
-        WebSocketError: On disconnect or error finish event
-    """
-    while True:
+    async def _send(self, ws: AsyncWebSocketSession) -> None:
+        iterator: Optional[AsyncIterator[TextItem]] = None
         try:
-            message = await ws.receive_bytes()
-            data = ormsgpack.unpackb(message)
+            if not await self._write(ws, self._start):
+                return
+            try:
+                iterator = self._text_stream.__aiter__()
+            except Exception as e:  # noqa: BLE001 - the text source's own error
+                self.record(e)
+                return
+            while not self._outcome.done():  # no new pull once the stream has ended
+                try:
+                    item = await iterator.__anext__()
+                except StopAsyncIteration:
+                    if not self._outcome.done():
+                        await self._write(ws, _CLOSE_MESSAGE)
+                    return
+                except asyncio.CancelledError as e:
+                    if self._stopping_sender:
+                        raise
+                    # The text source awaited something that was cancelled.
+                    # Raising CancelledError to the caller would look as if
+                    # the caller's own task had been cancelled.
+                    error = WebSocketError("text_stream was cancelled")
+                    error.__cause__ = e
+                    self.record(error)
+                    return
+                except Exception as e:  # noqa: BLE001 - the text source's own error
+                    self.record(e)
+                    return
+                try:
+                    message = _encode(item)
+                except Exception as e:  # noqa: BLE001 - recorded as the outcome
+                    self.record(e)
+                    return
+                if self._outcome.done():  # pulled while the stream ended: dropped
+                    return
+                if not await self._write(ws, message):
+                    return
+        finally:
+            self._sender_closing = True
+            # Closed here, by the task that pulled from it.
+            if inspect.isasyncgen(iterator):
+                try:
+                    await iterator.aclose()
+                except Exception:
+                    logger.debug("Closing the text stream failed", exc_info=True)
 
-            if _should_stop(data):
+    async def _write(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
+        try:
+            await ws.send_bytes(data)
+        except Exception as e:  # noqa: BLE001 - recorded as the outcome
+            self.record(_connection_lost(e))
+            return False
+        return True
+
+
+# Synchronous
+
+
+class SyncTTSSession:
+    """The sync stream: the caller's thread reads, an executor thread sends.
+
+    A sync generator is closed in the thread that closes it, so the connection
+    can stay in the caller's generator. The receive loop polls so that a text
+    source that fails while the server is silent is noticed.
+
+    Order between the two threads: the outcome is whichever is recorded first.
+    Audio the caller's thread has read is always handed out before it. A write
+    that fails is not recorded at once: the connection is gone, and the
+    server's own message (an ``error`` sent just before) may still be waiting
+    to be read, so the caller's thread records the failure only once a read
+    brings nothing more.
+    """
+
+    def __init__(self, start: bytes, text_stream: Iterable[TextItem]) -> None:
+        self._start = start
+        self._text_stream = text_stream
+        self._lock = threading.Lock()
+        self._ended = False
+        self._error: Optional[BaseException] = None
+        self._write_failure: Optional[BaseException] = None
+
+    def done(self) -> bool:
+        return self._ended
+
+    def record(self, error: Optional[BaseException]) -> None:
+        """Record how the session ends: None for a normal end. The first one wins."""
+        with self._lock:
+            if not self._ended:
+                self._ended, self._error = True, error
+                return
+        if error is not None:
+            logger.debug("After the stream had ended", exc_info=error)
+
+    def receive(self, ws: WebSocketSession) -> Iterator[bytes]:
+        while not self._ended:
+            try:
+                message = ws.receive_bytes(timeout=_POLL_SECONDS)
+            except (queue.Empty, TimeoutError):  # httpx-ws <= 0.9 / 0.10
+                if self._write_failure is not None:
+                    self.record(self._write_failure)  # nothing more is coming
+                continue
+            except Exception as e:  # noqa: BLE001 - recorded as the outcome
+                self.record(_receive_failure(e))
                 break
-
-            audio = _process_audio_event(data)
+            try:
+                audio = _decode(message)
+            except Exception as e:  # noqa: BLE001 - recorded as the outcome
+                self.record(e)
+                break
+            if audio is _FINISHED:
+                self.record(None)
+                break
             if audio is not None:
-                yield audio
+                yield audio  # read, so handed out even if the stream ended meanwhile
+        if self._error is not None:
+            raise self._error
 
-        except WebSocketDisconnect:
-            raise WebSocketError("WebSocket disconnected unexpectedly")
+    def send(self, ws: WebSocketSession) -> None:
+        """The sender thread."""
+        iterator: Optional[Iterator[TextItem]] = None
+        try:
+            if not self._write(ws, self._start):
+                return
+            iterator = iter(self._text_stream)
+            while not self._ended:  # no new pull once the stream has ended
+                try:
+                    item = next(iterator)
+                except StopIteration:
+                    if not self._ended:
+                        self._write(ws, _CLOSE_MESSAGE)
+                    return
+                try:
+                    message = _encode(item)
+                except Exception as e:  # noqa: BLE001 - recorded as the outcome
+                    self.record(e)
+                    return
+                if self._ended:  # pulled while the stream ended: dropped
+                    return
+                if not self._write(ws, message):
+                    return
+        except BaseException as e:  # noqa: BLE001 - the text source's own error
+            self.record(e)  # iter() or next() raised: the caller gets this object
+        finally:
+            # Closed here: a generator cannot be closed from another thread
+            # while it is running.
+            if inspect.isgenerator(iterator):
+                try:
+                    iterator.close()
+                except Exception:
+                    logger.debug("Closing the text stream failed", exc_info=True)
+
+    def _write(self, ws: WebSocketSession, data: bytes) -> bool:
+        try:
+            ws.send_bytes(data)
+        except Exception as e:  # noqa: BLE001 - recorded by the reader
+            self._write_failure = _connection_lost(e)
+            return False
+        return True
+
+
+@contextlib.contextmanager
+def closing_after_outcome(
+    connection: AbstractContextManager[WebSocketSession],
+) -> Generator[WebSocketSession, None, None]:
+    """Enter a sync connection; an error while leaving it never replaces the outcome.
+
+    By the time the connection is left the stream has ended one way or
+    another, so a failure while closing is logged instead.
+    """
+    ws = connection.__enter__()
+    try:
+        yield ws
+    except BaseException as e:
+        try:
+            suppressed = connection.__exit__(type(e), e, e.__traceback__)
+        except Exception:
+            logger.debug("Closing the connection failed", exc_info=True)
+            suppressed = False
+        if not suppressed:
+            raise  # the outcome, unchanged
+    else:
+        try:
+            connection.__exit__(None, None, None)
+        except Exception:
+            logger.debug("Closing the connection failed", exc_info=True)

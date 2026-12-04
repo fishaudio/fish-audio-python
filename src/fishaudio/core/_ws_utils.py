@@ -6,8 +6,8 @@ import contextlib
 import logging
 import queue
 import socket
+import sys
 import threading
-import time
 from typing import Any
 
 import wsproto.events
@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 # How long a close frame may take to be written before the socket is shut down
 # without it.
 _CLOSE_FRAME_SECONDS = 0.5
+# How long to wait for httpx-ws's reader thread once the socket is shut down.
+_READER_EXIT_SECONDS = 0.5
 
 
 def _send_close_frame(ws: Any) -> None:
@@ -102,29 +104,25 @@ def drain_reader(ws: Any) -> None:
         closer.join(timeout=_CLOSE_FRAME_SECONDS)
 
         events = getattr(ws, "_events", None)
-
-        def discard_unread_events() -> None:
-            if isinstance(events, queue.Queue):
-                with contextlib.suppress(queue.Empty):
-                    while True:
-                        events.get_nowait()
-
         thread = getattr(ws, "_background_receive_task", None)
+        if isinstance(events, queue.Queue):
+            # The reader thread puts each event it parses into httpx-ws's
+            # bounded queue, and waits for room while the queue is full. Nobody
+            # reads it any more, so lift the bound: the reader then parses what
+            # it already has, meets the shutdown, and exits, instead of
+            # waiting for room one event at a time (or for ever, since
+            # httpx-ws's __exit__ joins it without a timeout). The keepalive
+            # thread writes to the same queue and is freed the same way. A
+            # putter that is already waiting re-checks ``qsize >= maxsize``,
+            # so the new bound must be large rather than 0 ("no bound").
+            with events.mutex:
+                events.maxsize = sys.maxsize
+                events.not_full.notify_all()
         if thread is not None:
-            # The reader can also be blocked putting an event into httpx-ws's
-            # bounded queue (the consumer stopped reading). Nothing will read
-            # those events any more, so discard them until the thread exits;
-            # httpx-ws's own untimed join in __exit__ would hang otherwise.
-            deadline = time.monotonic() + 5
-            thread.join(timeout=0.02)
-            while thread.is_alive() is True and time.monotonic() < deadline:
-                discard_unread_events()
-                thread.join(timeout=0.02)
-
-        # The keepalive thread writes to the same queue: after a ping timeout it
-        # closes the transport and puts an error. With the queue still full and
-        # the reader gone it would block there, and httpx-ws joins it without a
-        # timeout too. Make room once more now that the reader adds nothing.
-        discard_unread_events()
+            thread.join(timeout=_READER_EXIT_SECONDS)
+        if isinstance(events, queue.Queue):
+            with contextlib.suppress(queue.Empty):
+                while True:  # nothing will read them; free them now
+                    events.get_nowait()
     except Exception:
         logger.debug("drain_reader failed; falling back to plain close", exc_info=True)

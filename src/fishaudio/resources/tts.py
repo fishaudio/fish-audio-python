@@ -1,6 +1,5 @@
 """TTS (Text-to-Speech) namespace client."""
 
-import asyncio
 import base64
 import binascii
 import functools
@@ -8,11 +7,10 @@ import inspect
 import json
 from collections.abc import AsyncIterable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from types import TracebackType
 from typing import Any, Callable, Optional, TypeVar, Union, cast
 
 import ormsgpack
-from httpx_ws import AsyncWebSocketSession, WebSocketSession, aconnect_ws, connect_ws
+from httpx_ws import WebSocketSession, aconnect_ws, connect_ws
 
 from fishaudio.core import (
     AsyncClientWrapper,
@@ -32,7 +30,6 @@ from fishaudio.core.iterators import (
 from fishaudio.exceptions import FishAudioError
 from fishaudio.types import (
     AudioFormat,
-    CloseEvent,
     FlushEvent,
     LatencyMode,
     Model,
@@ -47,53 +44,9 @@ from fishaudio.types import (
 )
 from fishaudio.types.shared import warn_if_deprecated_model
 
-from .realtime import aiter_websocket_audio, iter_websocket_audio
+from .realtime import AsyncTTSSession, SyncTTSSession, closing_after_outcome
 
 _F = TypeVar("_F", bound=Callable[..., Any])
-
-
-class _GroupUnwrapped:
-    """Wrap aconnect_ws so the stream's own error is not left in a group.
-
-    httpx-ws 0.9+ runs the connection in an anyio task group, which wraps an
-    error raised inside the ``async with`` block (a server error event, a
-    text_stream failure) in an ExceptionGroup. When the group that leaves the
-    block holds exactly that one exception, the same object, it is raised as
-    itself, as on httpx-ws 0.7/0.8 and in the sync stream. Any other group,
-    such as a failure while the connection is closed or the GeneratorExit of
-    an early close, passes through unchanged.
-    """
-
-    def __init__(self, connection: Any) -> None:
-        self._connection = connection
-
-    async def __aenter__(self) -> AsyncWebSocketSession:
-        return await self._connection.__aenter__()
-
-    async def __aexit__(
-        self,
-        exc_type: Optional[type[BaseException]],
-        exc: Optional[BaseException],
-        tb: Optional[TracebackType],
-    ) -> Any:
-        try:
-            return await self._connection.__aexit__(exc_type, exc, tb)
-        except Exception as group:
-            # Recognized by its ``exceptions`` (the builtin ExceptionGroup, or
-            # the exceptiongroup backport anyio uses before Python 3.11), so
-            # the SDK imports neither. Identity, not type: only a group whose
-            # one member is the exception raised in the block. Returning
-            # False lets Python propagate that exception as it was, so its
-            # traceback does not show the group.
-            members = getattr(group, "exceptions", None)
-            if (
-                group is not exc
-                and isinstance(members, tuple)
-                and len(members) == 1
-                and members[0] is exc
-            ):
-                return False
-            raise
 
 
 def _warns_when_called(stream_function: _F) -> _F:
@@ -138,15 +91,6 @@ def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
         condition_on_previous_chunks=config.condition_on_previous_chunks,
         early_stop_threshold=config.early_stop_threshold,
     )
-
-
-def _normalize_to_event(
-    item: Union[str, TextEvent, FlushEvent],
-) -> Union[TextEvent, FlushEvent]:
-    """Normalize string input to TextEvent, pass through event types unchanged."""
-    if isinstance(item, (TextEvent, FlushEvent)):
-        return item
-    return TextEvent(text=item)
 
 
 _TIMESTAMP_PATH = "/v1/tts/stream/with-timestamp"
@@ -573,6 +517,16 @@ class TTSClient:
         Returns:
             Iterator of audio bytes
 
+        Raises:
+            WebSocketError: The server reported an error (its message is kept), or
+                the connection was lost (the underlying error is the ``__cause__``).
+            Exception: Whatever ``text_stream`` raises, as the same object.
+
+        To stop early (for example when the user interrupts), close the stream:
+        ``stream.close()`` or ``with contextlib.closing(stream)``. A ``break`` in a
+        ``for`` loop written over the call closes it as well; a stream kept in a
+        variable stays open until it is closed.
+
         Example:
             ```python
             from fishaudio import FishAudio, TTSConfig, ReferenceAudio, WebSocketOptions
@@ -660,35 +614,25 @@ class TTSClient:
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
         headers = _handshake_headers(self._client, model, ws_options)
 
+        start = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
+        session = SyncTTSSession(start, text_stream)
         executor = ThreadPoolExecutor(max_workers=max_workers)
 
         try:
             ws: WebSocketSession
-            with connect_ws(
-                "/v1/tts/live",
-                client=self._client.client,
-                headers=headers,
-                **ws_kwargs,
+            with closing_after_outcome(
+                connect_ws(
+                    "/v1/tts/live",
+                    client=self._client.client,
+                    headers=headers,
+                    **ws_kwargs,
+                )
             ) as ws:
-
-                def sender():
-                    ws.send_bytes(
-                        ormsgpack.packb(StartEvent(request=tts_request).model_dump())
-                    )
-                    # Normalize strings to TextEvent
-                    for item in text_stream:
-                        event = _normalize_to_event(item)
-                        ws.send_bytes(ormsgpack.packb(event.model_dump()))
-                    ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
-
-                sender_future = executor.submit(sender)
-
+                executor.submit(session.send, ws)
                 try:
-                    # Process incoming audio messages
-                    yield from iter_websocket_audio(ws)
-
-                    sender_future.result()
+                    yield from session.receive(ws)
                 finally:
+                    session.record(None)  # the caller stopped, if nothing else ended it
                     # Stop httpx-ws's reader thread before the socket is closed so it
                     # cannot read from a reused fd belonging to the next connection.
                     drain_reader(ws)
@@ -1071,6 +1015,17 @@ class AsyncTTSClient:
         Returns:
             Async iterator of audio bytes
 
+        Raises:
+            WebSocketError: The server reported an error (its message is kept), or
+                the connection was lost (the underlying error is the ``__cause__``).
+            Exception: Whatever ``text_stream`` raises, as the same object.
+
+        To stop early (for example when the user interrupts), close the stream:
+        ``await stream.aclose()`` in a ``finally``, or
+        ``async with contextlib.aclosing(stream)`` on Python 3.10+. Without it,
+        a ``break`` leaves the closing to Python's garbage collection, and a
+        stream kept in a variable stays open until it is closed.
+
         Example:
             ```python
             from fishaudio import AsyncFishAudio, TTSConfig, ReferenceAudio, WebSocketOptions
@@ -1158,30 +1113,22 @@ class AsyncTTSClient:
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
         headers = _handshake_headers(self._client, model, ws_options)
 
-        ws: AsyncWebSocketSession
-        async with _GroupUnwrapped(
-            aconnect_ws(
+        session = AsyncTTSSession(
+            lambda: aconnect_ws(
                 "/v1/tts/live",
                 client=self._client.client,
                 headers=headers,
                 **ws_kwargs,
-            )
-        ) as ws:
-
-            async def sender():
-                await ws.send_bytes(
-                    ormsgpack.packb(StartEvent(request=tts_request).model_dump())
-                )
-                # Normalize strings to TextEvent
-                async for item in text_stream:
-                    event = _normalize_to_event(item)
-                    await ws.send_bytes(ormsgpack.packb(event.model_dump()))
-                await ws.send_bytes(ormsgpack.packb(CloseEvent().model_dump()))
-
-            sender_task = asyncio.create_task(sender())
-
-            # Process incoming audio messages
-            async for audio_chunk in aiter_websocket_audio(ws):
+            ),
+            ormsgpack.packb(StartEvent(request=tts_request).model_dump()),
+            text_stream,
+        )
+        session.start()
+        try:
+            while True:
+                audio_chunk = await session.next_audio()
+                if audio_chunk is None:
+                    return
                 yield audio_chunk
-
-            await sender_task
+        finally:
+            await session.aclose()

@@ -1,0 +1,922 @@
+"""What a developer can rely on from tts.stream_websocket(), one test per situation.
+
+Each test drives the real transport (httpx + httpx-ws) against the scripted
+server in realtime_server.py, and runs the stream under a hard deadline so that
+a hang fails the test instead of blocking the run.
+
+The situations: a normal finish; the server's error event; the text source
+raising; a slow text source; the caller stopping early; the caller's task being
+cancelled; the network dropping; a failed write after the server's error.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import socket
+import threading
+import time
+from typing import Any, Callable
+
+import ormsgpack
+import pytest
+from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError
+from wsproto.events import BytesMessage
+
+from fishaudio import AsyncFishAudio, FishAudio
+from fishaudio.core import WebSocketOptions
+from fishaudio.exceptions import WebSocketError
+
+from .realtime_server import Connection, RealtimeServer
+
+# The contract: once the outcome is known, the stream ends within this (async).
+WAIT_LIMIT = 1.5
+# Allowance for a slow test machine on top of a promised bound.
+SLACK = 0.75
+# How long a test waits before it calls the stream hung.
+HANG = 6.0
+
+
+# Server scripts
+
+
+def finishing(conn: Connection) -> None:
+    """One audio chunk per text; finish after the client's stop."""
+    assert conn.recv()["event"] == "start"
+    while True:
+        message = conn.recv()
+        if message["event"] == "stop":
+            conn.send({"event": "finish", "reason": "stop"})
+            return
+        conn.send({"event": "audio", "audio": b"<" + message["text"].encode() + b">"})
+
+
+def finish_after_first_text(conn: Connection) -> None:
+    """The server ends the session on its own while the source still waits."""
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "audio", "audio": b"a"})
+    conn.send({"event": "finish", "reason": "stop"})
+
+
+def error_after_first_text(conn: Connection) -> None:
+    """What the API does for an unknown reference_id: an error event, then
+    silence with the socket left open (seen live on 2026-12-03)."""
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "audio", "audio": b"a"})
+    conn.send({"event": "error", "error": "Reference not found"})
+
+
+def quiet(conn: Connection) -> None:
+    """Accepts the session and never answers."""
+    conn.recv()
+
+
+def drop_after_first_text(conn: Connection) -> None:
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "audio", "audio": b"a"})
+    time.sleep(0.05)
+    conn.drop()
+
+
+def three_chunks_after_first_text(conn: Connection) -> None:
+    conn.recv()
+    conn.recv()
+    for chunk in (b"A", b"B", b"C"):
+        conn.send({"event": "audio", "audio": chunk})
+    conn.wait_gone()
+
+
+def audio_error_then_drop(conn: Connection) -> None:
+    """Audio, the server's error, then the connection goes at once."""
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "audio", "audio": b"a"})
+    conn.send({"event": "error", "error": "Reference not found"})
+    time.sleep(0.05)
+    conn.drop()
+
+
+def backlog(conn: Connection) -> None:
+    """Many small audio frames at once, then keeps reading: the caller stops
+    while frames it never asked for are still arriving."""
+    conn.recv()
+    conn.recv()
+    frame = conn._ws.send(  # one write, so the client reads them all at once
+        BytesMessage(data=ormsgpack.packb({"event": "audio", "audio": b"a"}))
+    )
+    conn._sock.sendall(frame * 450)
+    conn.wait_gone()
+
+
+def error_then_drop(conn: Connection) -> None:
+    """The server's error, then the connection goes: the client's next write fails."""
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "error", "error": "Reference not found"})
+    time.sleep(0.2)
+    conn.drop()
+
+
+# Async helpers
+
+
+class Watch:
+    """Collects what the event loop's exception handler would print."""
+
+    def __init__(self) -> None:
+        self.unhandled: list[dict[str, Any]] = []
+
+    def __enter__(self) -> Watch:  # noqa: PYI034 - py3.9 has no typing.Self
+        self._loop = asyncio.get_running_loop()
+        self._previous = self._loop.get_exception_handler()
+        self._loop.set_exception_handler(lambda _loop, ctx: self.unhandled.append(ctx))
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._loop.set_exception_handler(self._previous)
+
+
+async def settle() -> None:
+    """Let background work end and garbage collection report leftovers."""
+    import gc
+
+    await asyncio.sleep(0.2)
+    gc.collect()
+    await asyncio.sleep(0.05)
+
+
+async def deadline(coro: Any, seconds: float = HANG) -> tuple[Any, float]:
+    """Run ``coro``; fail if it is still running after ``seconds``.
+
+    Returns (result or raised exception, elapsed seconds). Uses asyncio.wait, not
+    wait_for, so that a task that ignores cancellation cannot hold the test.
+    """
+    task = asyncio.ensure_future(coro)
+    started = time.monotonic()
+    await asyncio.wait({task}, timeout=seconds)
+    elapsed = time.monotonic() - started
+    if not task.done():
+        task.cancel()
+        pytest.fail(f"still running after {seconds} s (hang)")
+    if task.cancelled():
+        return asyncio.CancelledError(), elapsed
+    error = task.exception()
+    return (error if error is not None else task.result()), elapsed
+
+
+class AsyncSource:
+    """An async text source that records what happened to it."""
+
+    def __init__(self, *items: Any, then: Callable[[], Any] | None = None) -> None:
+        self.items = items
+        self.then = then  # awaited after the items (wait, or raise)
+        self.pulled = 0
+        self.cancelled = False
+        self.closed = False
+
+    async def __aiter__(self) -> Any:
+        try:
+            for item in self.items:
+                self.pulled += 1
+                yield item
+            if self.then is not None:
+                await self.then()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        finally:
+            self.closed = True
+
+
+async def forever() -> None:
+    await asyncio.Event().wait()
+
+
+async def collect(stream: Any, into: list[bytes]) -> None:
+    async for chunk in stream:
+        into.append(chunk)
+
+
+# Sync helpers
+
+
+def in_thread(fn: Callable[[], Any], seconds: float = HANG) -> tuple[Any, float]:
+    """Run ``fn`` in a daemon thread; fail if it is still running after ``seconds``."""
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["result"] = fn()
+        except BaseException as e:  # noqa: BLE001 - handed to the test
+            box["result"] = e
+
+    thread = threading.Thread(target=run, daemon=True)
+    started = time.monotonic()
+    thread.start()
+    thread.join(seconds)
+    elapsed = time.monotonic() - started
+    if thread.is_alive():
+        pytest.fail(f"still running after {seconds} s (hang)")
+    return box.get("result"), elapsed
+
+
+class SyncSource:
+    """A sync text source that records what happened to it."""
+
+    def __init__(
+        self, *items: Any, then: Callable[[], Any] | None = None, delay: float = 0
+    ) -> None:
+        self.items = items
+        self.then = then
+        self.delay = delay  # between items, like a model producing text
+        self.pulled = 0
+        self.closed = threading.Event()
+
+    def __iter__(self) -> Any:
+        try:
+            for item in self.items:
+                self.pulled += 1
+                yield item
+                time.sleep(self.delay)
+            if self.then is not None:
+                self.then()
+        finally:
+            self.closed.set()
+
+
+def serve(script: Callable[[Connection], None]) -> tuple[RealtimeServer, FishAudio]:
+    server = RealtimeServer(script)
+    return server, FishAudio(api_key="test-key", base_url=server.url)
+
+
+class Boom(Exception):
+    """A text source's own error. Falsy on purpose: it must still be reported."""
+
+    def __bool__(self) -> bool:
+        return False
+
+
+# 1. Normal finish
+
+
+class TestNormalFinish:
+    async def test_async_all_audio_then_normal_end(self):
+        server = RealtimeServer(finishing)
+        source = AsyncSource("Hello", "world")
+        chunks: list[bytes] = []
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                result, _ = await deadline(
+                    collect(client.tts.stream_websocket(source), chunks)
+                )
+            await settle()
+        conn = await asyncio.to_thread(server.stop)
+        assert result is None
+        assert chunks == [b"<Hello>", b"<world>"]
+        assert [m["event"] for m in conn.received] == ["start", "text", "text", "stop"]
+        assert conn.close_code == 1000
+        assert watch.unhandled == []
+
+    async def test_async_finish_while_the_source_waits(self):
+        server = RealtimeServer(finish_after_first_text)
+        source = AsyncSource("Hello", then=forever)
+        chunks: list[bytes] = []
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                result, elapsed = await deadline(
+                    collect(client.tts.stream_websocket(source), chunks)
+                )
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert result is None
+        assert chunks == [b"a"]
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert source.cancelled and source.closed
+        assert watch.unhandled == []
+
+    def test_sync_all_audio_then_normal_end(self):
+        server, client = serve(finishing)
+        with client:
+            result, _ = in_thread(
+                lambda: list(client.tts.stream_websocket(SyncSource("Hello", "world")))
+            )
+        conn = server.stop()
+        assert result == [b"<Hello>", b"<world>"]
+        assert [m["event"] for m in conn.received] == ["start", "text", "text", "stop"]
+        assert conn.close_code == 1000
+
+    def test_sync_finish_while_the_source_waits(self):
+        release = threading.Event()
+        source = SyncSource("Hello", then=lambda: release.wait(10))
+        server, client = serve(finish_after_first_text)
+        try:
+            with client:
+                result, elapsed = in_thread(
+                    lambda: list(client.tts.stream_websocket(source))
+                )
+        finally:
+            release.set()
+        conn = server.stop()
+        assert result == [b"a"]
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert source.closed.wait(2)  # closed in the sender thread once next() returned
+        assert [m["event"] for m in conn.received] == ["start", "text"]
+
+
+# 2. The server's error event
+
+
+class TestServerError:
+    async def test_async_server_error_stops_and_closes_the_source(self):
+        server = RealtimeServer(error_after_first_text)
+        source = AsyncSource("Hello", then=forever)
+        chunks: list[bytes] = []
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, elapsed = await deadline(
+                    collect(client.tts.stream_websocket(source), chunks)
+                )
+            await settle()
+        conn = await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert "Reference not found" in str(error)
+        assert chunks == [b"a"]
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert source.closed
+        assert conn.close_code == 1000
+        assert watch.unhandled == []
+
+    def test_sync_server_error_stops_the_source(self):
+        source = SyncSource("Hello", *["more"] * 50, delay=0.02)
+        server, client = serve(error_after_first_text)
+        with client:
+            error, _ = in_thread(lambda: list(client.tts.stream_websocket(source)))
+        conn = server.stop()
+        assert isinstance(error, WebSocketError)
+        assert "Reference not found" in str(error)
+        assert source.closed.wait(2)
+        # The sender stops at its next item: at most one pull after the error.
+        assert source.pulled < 50
+        assert conn.close_code == 1000
+
+
+# 3. The text source raises
+
+
+class TestSourceRaises:
+    async def test_async_the_source_s_own_exception_object(self):
+        boom = Boom("model call failed")
+
+        async def fail() -> None:
+            raise boom
+
+        server = RealtimeServer(quiet)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, elapsed = await deadline(
+                    collect(
+                        client.tts.stream_websocket(AsyncSource("Hello", then=fail)),
+                        [],
+                    )
+                )
+            await settle()
+        conn = await asyncio.to_thread(server.stop)
+        assert error is boom
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert conn.close_code == 1000
+        assert watch.unhandled == []
+
+    async def test_async_a_finish_right_after_the_error_does_not_hide_it(self):
+        def finish_soon(conn: Connection) -> None:
+            conn.recv()
+            conn.recv()
+            time.sleep(0.05)
+            conn.send({"event": "finish", "reason": "stop"})
+
+        boom = Boom("model call failed")
+
+        async def fail() -> None:
+            raise boom
+
+        server = RealtimeServer(finish_soon)
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            error, _ = await deadline(
+                collect(
+                    client.tts.stream_websocket(AsyncSource("Hello", then=fail)), []
+                )
+            )
+        await asyncio.to_thread(server.stop)
+        assert error is boom
+
+    async def test_async_a_source_cancelled_by_itself(self):
+        async def cancelled() -> None:
+            raise asyncio.CancelledError
+
+        server = RealtimeServer(quiet)
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            error, _ = await deadline(
+                collect(
+                    client.tts.stream_websocket(AsyncSource("Hello", then=cancelled)),
+                    [],
+                )
+            )
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert "cancelled" in str(error)
+
+    async def test_async_an_item_that_cannot_be_sent(self):
+        server = RealtimeServer(quiet)
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            error, _ = await deadline(
+                collect(client.tts.stream_websocket(AsyncSource("Hello", 42)), [])
+            )
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, Exception) and not isinstance(error, WebSocketError)
+
+    async def test_async_a_source_that_fails_to_start(self):
+        boom = Boom("cannot start")
+
+        class Source:
+            def __aiter__(self) -> Any:
+                raise boom
+
+        server = RealtimeServer(finishing)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, elapsed = await deadline(
+                    collect(client.tts.stream_websocket(Source()), [])
+                )
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert error is boom
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert watch.unhandled == []
+
+    async def test_async_all_audio_read_before_the_error_is_delivered(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Whatever the SDK has read from the socket reaches the caller, even
+        while the caller is still busy with an earlier chunk."""
+        read: list[bytes] = []
+        receive_bytes = AsyncWebSocketSession.receive_bytes
+
+        async def recording(self: Any, *args: Any, **kwargs: Any) -> bytes:
+            message = await receive_bytes(self, *args, **kwargs)
+            event = ormsgpack.unpackb(message)
+            if event.get("event") == "audio":
+                read.append(event["audio"])
+            return message
+
+        monkeypatch.setattr(AsyncWebSocketSession, "receive_bytes", recording)
+        boom = Boom("source failed")
+
+        async def fail_later() -> None:
+            await asyncio.sleep(0.3)
+            raise boom
+
+        server = RealtimeServer(three_chunks_after_first_text)
+        received: list[bytes] = []
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                stream = client.tts.stream_websocket(
+                    AsyncSource("word", then=fail_later)
+                )
+
+                async def slow_caller() -> None:
+                    async for chunk in stream:
+                        received.append(chunk)
+                        await asyncio.sleep(0.6)  # busy while the rest arrives
+
+                error, _ = await deadline(slow_caller())
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert error is boom
+        assert received == read
+        assert received[:1] == [b"A"]
+        assert watch.unhandled == []
+
+    def test_sync_a_source_that_fails_to_start(self):
+        boom = Boom("cannot start")
+
+        class Source:
+            def __iter__(self) -> Any:
+                raise boom
+
+        server, client = serve(finishing)
+        with client:
+            error, elapsed = in_thread(
+                lambda: list(client.tts.stream_websocket(Source()))
+            )
+        server.stop()
+        assert error is boom
+        assert elapsed < WAIT_LIMIT + SLACK
+
+    def test_sync_the_source_s_own_exception_object(self):
+        boom = Boom("model call failed")
+
+        def fail() -> None:
+            raise boom
+
+        server, client = serve(quiet)
+        with client:
+            error, elapsed = in_thread(
+                lambda: list(
+                    client.tts.stream_websocket(SyncSource("Hello", then=fail))
+                )
+            )
+        conn = server.stop()
+        assert error is boom
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert conn.close_code == 1000
+
+
+# 4. A slow text source
+
+
+class TestSlowSource:
+    async def test_async_audio_flows_while_the_source_waits_then_stop_cancels_it(self):
+        server = RealtimeServer(finishing)
+        source = AsyncSource("Hello", then=forever)
+        got_first = 0.0
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            stream = client.tts.stream_websocket(source)
+            started = time.monotonic()
+            first = await stream.__anext__()
+            got_first = time.monotonic() - started
+            result, elapsed = await deadline(stream.aclose())
+        await asyncio.to_thread(server.stop)
+        assert first == b"<Hello>"
+        assert got_first < 2
+        assert result is None
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert source.cancelled and source.closed
+
+    def test_sync_stopping_while_the_source_blocks_returns_at_once(self):
+        release = threading.Event()
+        closed = threading.Event()
+        pulled_after_release = []
+
+        def source() -> Any:
+            try:
+                yield "Hello"
+                release.wait(10)  # blocked in next(): the SDK cannot interrupt this
+                while True:
+                    pulled_after_release.append(1)
+                    yield "more"
+                    time.sleep(0.01)
+            finally:
+                closed.set()
+
+        server, client = serve(finishing)
+
+        def take_one() -> bytes:
+            stream = client.tts.stream_websocket(source())
+            first = next(stream)
+            stream.close()
+            return first
+
+        with client:
+            first, elapsed = in_thread(take_one)
+            release.set()
+            # The pull in flight may finish; then the SDK closes the generator.
+            assert closed.wait(2)
+        conn = server.stop()
+        assert first == b"<Hello>"
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert len(pulled_after_release) <= 1
+        assert [m["event"] for m in conn.received] == ["start", "text"]
+
+
+# 5. The caller stops early
+
+
+class TestCallerStops:
+    async def test_async_aclose_returns_none_and_closes_everything(self):
+        server = RealtimeServer(finishing)
+        source = AsyncSource(*["word"] * 20, then=forever)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                stream = client.tts.stream_websocket(source)
+                await stream.__anext__()
+                result, elapsed = await deadline(stream.aclose())
+            await settle()
+        conn = await asyncio.to_thread(server.stop)
+        assert result is None  # not BaseExceptionGroup([GeneratorExit])
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert source.closed
+        assert conn.close_code == 1000
+        assert watch.unhandled == []
+
+    async def test_async_a_slow_source_cleanup_is_left_to_finish(self):
+        """aclose() returns within the wait limit; the source's own cleanup,
+        if it takes longer, carries on in the background and is not cut."""
+        cleanup: list[str] = []
+
+        async def source() -> Any:
+            try:
+                yield "word"
+                await forever()
+            finally:
+                cleanup.append("started")
+                await asyncio.sleep(1.5)
+                cleanup.append("finished")
+
+        server = RealtimeServer(finishing)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                stream = client.tts.stream_websocket(source())
+                await stream.__anext__()
+                result, elapsed = await deadline(stream.aclose())
+                await asyncio.sleep(1.5)
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert result is None
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert cleanup == ["started", "finished"]
+        assert watch.unhandled == []
+
+    async def test_async_break_does_not_cancel_the_caller(self):
+        server = RealtimeServer(finishing)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+
+                async def leave_early() -> str:
+                    async for _ in client.tts.stream_websocket(
+                        AsyncSource(*["word"] * 20, then=forever)
+                    ):
+                        break
+                    await asyncio.sleep(
+                        0.5
+                    )  # main on httpx-ws 0.9+: CancelledError here
+                    return "carried on"
+
+                result, _ = await deadline(leave_early())
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert result == "carried on"
+        assert watch.unhandled == []
+
+    def test_sync_close_with_unread_audio_is_prompt(self):
+        """httpx-ws's reader thread puts each frame in a bounded queue; with
+        nobody reading it, the reader must not hold up the close."""
+        server = RealtimeServer(backlog)
+        client = FishAudio(api_key="test-key", base_url=server.url)
+
+        def leave_early() -> float:
+            stream = client.tts.stream_websocket(
+                SyncSource(*["word"] * 5, delay=0.5),
+                ws_options=WebSocketOptions(queue_size=1),
+            )
+            next(stream)
+            time.sleep(0.3)  # the backlog arrives
+            started = time.monotonic()
+            stream.close()
+            return time.monotonic() - started
+
+        with client:
+            closing, _ = in_thread(leave_early, seconds=12)
+        conn = server.stop()
+        assert closing < 1.0 + SLACK
+        assert conn.close_code == 1000
+
+    def test_sync_break_stops_the_sender_and_closes(self):
+        source = SyncSource(*["word"] * 50, delay=0.02)
+        server, client = serve(finishing)
+
+        def leave_early() -> None:
+            for _ in client.tts.stream_websocket(source):
+                break
+
+        with client:
+            result, _ = in_thread(leave_early)
+            assert source.closed.wait(2)
+        conn = server.stop()
+        assert result is None
+        assert source.pulled < 50
+        assert conn.close_code == 1000
+
+
+# 6. The caller's task is cancelled
+
+
+class TestCallerCancelled:
+    async def test_async_cancel_is_delivered_and_the_source_closed(self):
+        server = RealtimeServer(finishing)
+        source = AsyncSource("Hello", then=forever)
+        chunks: list[bytes] = []
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                task = asyncio.ensure_future(
+                    collect(client.tts.stream_websocket(source), chunks)
+                )
+                while not chunks:
+                    await asyncio.sleep(0.01)
+                task.cancel()
+                result, elapsed = await deadline(task)
+            await settle()
+        conn = await asyncio.to_thread(server.stop)
+        assert isinstance(result, asyncio.CancelledError)
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert source.closed
+        assert conn.close_code == 1000
+        assert watch.unhandled == []
+
+    async def test_async_second_cancel_during_cleanup_is_raised_at_once(self):
+        release = asyncio.Event()
+
+        async def slow_cleanup_source() -> Any:
+            try:
+                yield "Hello"
+                await forever()
+            finally:
+                await release.wait()  # a cleanup that takes its time
+
+        server = RealtimeServer(finishing)
+        chunks: list[bytes] = []
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                task = asyncio.ensure_future(
+                    collect(client.tts.stream_websocket(slow_cleanup_source()), chunks)
+                )
+                while not chunks:
+                    await asyncio.sleep(0.01)
+                task.cancel()
+                await asyncio.sleep(0.1)
+                task.cancel()
+                result, elapsed = await deadline(task)
+                release.set()
+                await asyncio.sleep(1.6)  # let the SDK finish closing
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(result, asyncio.CancelledError)
+        assert elapsed < 0.5
+        assert watch.unhandled == []
+
+
+class TestCallerCancelledWhileConnecting:
+    async def test_async_the_handshake_does_not_outlive_the_call(self):
+        """A server that accepts the TCP connection and never answers the
+        upgrade: once the caller is cancelled, nothing keeps connecting."""
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        accepted: list[socket.socket] = []
+
+        def accept() -> None:
+            conn, _ = listener.accept()
+            accepted.append(conn)
+
+        acceptor = threading.Thread(target=accept, daemon=True)
+        acceptor.start()
+        try:
+            with Watch() as watch:
+                async with AsyncFishAudio(
+                    api_key="k", base_url=f"http://127.0.0.1:{port}"
+                ) as client:
+                    task = asyncio.ensure_future(
+                        collect(client.tts.stream_websocket(AsyncSource("word")), [])
+                    )
+                    await asyncio.sleep(0.3)  # connected, waiting for the upgrade
+                    task.cancel()
+                    _, elapsed = await deadline(asyncio.wait({task}))
+                    assert task.cancelled()
+                    assert elapsed < WAIT_LIMIT + SLACK
+
+                    # The connection attempt was dropped with the call.
+                    await asyncio.to_thread(acceptor.join, 2)
+                    conn = accepted[0]
+                    conn.settimeout(WAIT_LIMIT)
+                    with contextlib.suppress(ConnectionError):
+                        while conn.recv(65536):
+                            pass  # the upgrade request, then EOF
+                await settle()
+            assert watch.unhandled == []
+        finally:
+            listener.close()
+            for conn in accepted:
+                conn.close()
+
+
+# 7. The network drops
+
+
+class TestNetworkDrops:
+    async def test_async_connection_lost(self):
+        server = RealtimeServer(drop_after_first_text)
+        source = AsyncSource("Hello", then=forever)
+        chunks: list[bytes] = []
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, elapsed = await deadline(
+                    collect(client.tts.stream_websocket(source), chunks)
+                )
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert "connection lost" in str(error)
+        assert isinstance(error.__cause__, WebSocketNetworkError)
+        assert chunks == [b"a"]
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert source.closed
+        assert watch.unhandled == []
+
+    def test_sync_connection_lost(self):
+        source = SyncSource("Hello", then=lambda: time.sleep(10))
+        server, client = serve(drop_after_first_text)
+        with client:
+            error, _ = in_thread(lambda: list(client.tts.stream_websocket(source)))
+        server.stop()
+        assert isinstance(error, WebSocketError)
+        assert "connection lost" in str(error)
+        assert error.__cause__ is not None
+
+
+# 8. A write fails after the server's error has been read
+
+
+class TestWriteFailsAfterServerError:
+    async def test_async_the_server_s_error_is_kept(self):
+        closed = []
+
+        async def chatty() -> Any:
+            try:
+                while True:
+                    yield "more text"
+                    await asyncio.sleep(0.02)
+            finally:
+                closed.append(True)
+
+        server = RealtimeServer(error_then_drop)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, _ = await deadline(
+                    collect(client.tts.stream_websocket(chatty()), [])
+                )
+                assert closed  # stopped and closed by the time the error is raised
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert "Reference not found" in str(error)
+        assert watch.unhandled == []
+
+    def test_sync_the_server_s_error_is_kept(self):
+        def chatty() -> Any:
+            while True:
+                yield "more text"
+                time.sleep(0.02)
+
+        server, client = serve(error_then_drop)
+        with client:
+            error, _ = in_thread(lambda: list(client.tts.stream_websocket(chatty())))
+        server.stop()
+        assert isinstance(error, WebSocketError)
+        assert "Reference not found" in str(error)
+
+    def test_sync_the_server_s_error_is_kept_when_the_caller_is_late(self):
+        """The caller is busy with a chunk while the server reports its error
+        and the connection drops; writes fail meanwhile. The server's own
+        message still wins over "connection lost"."""
+
+        def chatty() -> Any:
+            while True:
+                yield "more text"
+                time.sleep(0.02)
+
+        def late_caller() -> None:
+            for _ in client.tts.stream_websocket(chatty()):
+                time.sleep(0.6)
+
+        server, client = serve(audio_error_then_drop)
+        with client:
+            error, _ = in_thread(late_caller)
+        server.stop()
+        assert isinstance(error, WebSocketError)
+        assert "Reference not found" in str(error)
+
+
+# The close is bounded even when the server has stopped reading
+
+
+class TestStalledServer:
+    async def test_async_server_error_while_the_server_does_not_read(self):
+        def stall(conn: Connection) -> None:
+            conn.recv()
+            conn.send({"event": "error", "error": "Reference not found"})
+            time.sleep(4)  # reads nothing: the client's large writes fill the buffers
+
+        async def flood() -> Any:
+            while True:
+                yield "x" * 1_000_000
+
+        server = RealtimeServer(stall)
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            error, elapsed = await deadline(
+                collect(client.tts.stream_websocket(flood()), [])
+            )
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert elapsed < WAIT_LIMIT + SLACK

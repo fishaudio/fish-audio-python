@@ -1,19 +1,49 @@
 """Tests for TTS realtime streaming."""
 
-import sys
-import traceback
+import asyncio
+import contextlib
+import gc
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import ormsgpack
 import pytest
 
+from fishaudio import AsyncFishAudio
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, WebSocketOptions
 from fishaudio.exceptions import WebSocketError
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import FlushEvent, Prosody, ReferenceAudio, TextEvent, TTSConfig
 
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup, ExceptionGroup
+from .realtime_server import RealtimeServer
+
+
+@contextlib.contextmanager
+def _serving(mock_ws, chunks):
+    """Make the mocked socket answer like the server: once the start message is
+    written, each chunk as an audio event, then the finish event."""
+    started = asyncio.Event()
+    sent = mock_ws.send_bytes
+
+    async def send_bytes(data):
+        started.set()
+        return await sent(data)
+
+    async def messages():
+        await started.wait()
+        async for chunk in chunks:
+            yield ormsgpack.packb({"event": "audio", "audio": chunk})
+        yield ormsgpack.packb({"event": "finish", "reason": "stop"})
+
+    stream = messages()
+
+    async def receive_bytes():
+        return await stream.__anext__()
+
+    mock_ws.send_bytes = AsyncMock(side_effect=send_bytes)
+    mock_ws.send_bytes.call_args_list = sent.call_args_list
+    mock_ws.receive_bytes = receive_bytes
+    mock_ws.close = AsyncMock()
+    yield
 
 
 @pytest.fixture
@@ -83,7 +113,9 @@ class TestTTSRealtimeClient:
         mock_executor.return_value = mock_executor_instance
 
         # Mock the audio receiver (iter_websocket_audio)
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio1", b"audio2", b"audio3"])
 
             # Create text stream
@@ -119,7 +151,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.return_value = mock_future
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio"])
 
             # Custom config
@@ -158,7 +192,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.return_value = mock_future
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio1", b"audio2"])
 
             # Mix of strings and events
@@ -194,7 +230,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.return_value = mock_future
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio"])
 
             text_stream = iter(["Test"])
@@ -217,8 +255,8 @@ class TestTTSRealtimeClient:
         mock_connect_ws.return_value = mock_ws
 
         # Make executor.submit actually run the function
-        def submit_side_effect(fn):
-            fn()  # Execute the sender function
+        def submit_side_effect(fn, *args):
+            fn(*args)  # Execute the sender function
             mock_future = Mock()
             mock_future.result.return_value = None
             return mock_future
@@ -227,7 +265,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.side_effect = submit_side_effect
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio"])
 
             text_stream = iter(["Test"])
@@ -254,8 +294,8 @@ class TestTTSRealtimeClient:
         mock_connect_ws.return_value = mock_ws
 
         # Make executor.submit actually run the function
-        def submit_side_effect(fn):
-            fn()  # Execute the sender function
+        def submit_side_effect(fn, *args):
+            fn(*args)  # Execute the sender function
             mock_future = Mock()
             mock_future.result.return_value = None
             return mock_future
@@ -264,7 +304,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.side_effect = submit_side_effect
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio"])
 
             config = TTSConfig(reference_id="voice_from_config")
@@ -294,8 +336,8 @@ class TestTTSRealtimeClient:
         mock_connect_ws.return_value = mock_ws
 
         # Make executor.submit actually run the function
-        def submit_side_effect(fn):
-            fn()  # Execute the sender function
+        def submit_side_effect(fn, *args):
+            fn(*args)  # Execute the sender function
             mock_future = Mock()
             mock_future.result.return_value = None
             return mock_future
@@ -304,7 +346,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.side_effect = submit_side_effect
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio"])
 
             references = [
@@ -336,8 +380,8 @@ class TestTTSRealtimeClient:
         mock_connect_ws.return_value = mock_ws
 
         # Make executor.submit actually run the function
-        def submit_side_effect(fn):
-            fn()  # Execute the sender function
+        def submit_side_effect(fn, *args):
+            fn(*args)  # Execute the sender function
             mock_future = Mock()
             mock_future.result.return_value = None
             return mock_future
@@ -346,7 +390,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.side_effect = submit_side_effect
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio"])
 
             config_refs = [ReferenceAudio(audio=b"config_audio", text="Config")]
@@ -382,7 +428,9 @@ class TestTTSRealtimeClient:
         mock_executor_instance.submit.return_value = mock_future
         mock_executor.return_value = mock_executor_instance
 
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as mock_receiver:
+        with patch(
+            "fishaudio.resources.realtime.SyncTTSSession.receive"
+        ) as mock_receiver:
             mock_receiver.return_value = iter([b"audio"])
             ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
             list(tts_client.stream_websocket(iter(["Test"]), ws_options=ws_options))
@@ -412,10 +460,7 @@ class TestAsyncTTSRealtimeClient:
             for chunk in [b"audio1", b"audio2", b"audio3"]:
                 yield chunk
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
             # Create async text stream
             async def text_stream():
                 for text in ["Hello ", "world", "!"]:
@@ -451,10 +496,7 @@ class TestAsyncTTSRealtimeClient:
         async def mock_audio_receiver(ws):
             yield b"audio"
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
             # Custom config
             config = TTSConfig(
                 reference_id="voice_123",
@@ -492,10 +534,7 @@ class TestAsyncTTSRealtimeClient:
             yield b"audio1"
             yield b"audio2"
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
             # Mix of strings and events
             async def text_stream():
                 yield "Hello "
@@ -527,10 +566,7 @@ class TestAsyncTTSRealtimeClient:
             return
             yield  # Make it a generator
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
 
             async def text_stream():
                 return
@@ -559,10 +595,7 @@ class TestAsyncTTSRealtimeClient:
         async def mock_audio_receiver(ws):
             yield b"audio"
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
 
             async def text_stream():
                 yield "Test"
@@ -596,10 +629,7 @@ class TestAsyncTTSRealtimeClient:
         async def mock_audio_receiver(ws):
             yield b"audio"
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
             config = TTSConfig(reference_id="voice_from_config")
 
             async def text_stream():
@@ -632,10 +662,7 @@ class TestAsyncTTSRealtimeClient:
         async def mock_audio_receiver(ws):
             yield b"audio"
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
             references = [
                 ReferenceAudio(audio=b"ref_audio_1", text="Sample 1"),
                 ReferenceAudio(audio=b"ref_audio_2", text="Sample 2"),
@@ -673,10 +700,7 @@ class TestAsyncTTSRealtimeClient:
         async def mock_audio_receiver(ws):
             yield b"audio"
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
             config_refs = [ReferenceAudio(audio=b"config_audio", text="Config")]
             param_refs = [ReferenceAudio(audio=b"param_audio", text="Param")]
 
@@ -712,10 +736,7 @@ class TestAsyncTTSRealtimeClient:
         async def mock_audio_receiver(ws):
             yield b"audio"
 
-        with patch(
-            "fishaudio.resources.tts.aiter_websocket_audio",
-            return_value=mock_audio_receiver(mock_ws),
-        ):
+        with _serving(mock_ws, mock_audio_receiver(mock_ws)):
             ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
 
             async def text_stream():
@@ -730,82 +751,143 @@ class TestAsyncTTSRealtimeClient:
             )
 
 
-class TestAsyncErrorIsNotWrapped:
-    """httpx-ws 0.9+ runs the connection in an anyio task group, which wraps an
-    error raised inside it in an ExceptionGroup. Only a group holding exactly
-    the exception raised in the stream is unwrapped; any other passes."""
-
-    @staticmethod
-    def _connection(error: BaseException):
-        class Connection:
-            async def __aenter__(self):
-                return None
-
-            async def __aexit__(self, *exc_info):
-                raise error
-
-        return Connection()
+class TestAsyncTTSRealtimeCleanup:
+    """Real-transport cleanup tests for AsyncTTSClient.stream_websocket."""
 
     @pytest.mark.asyncio
-    async def test_the_stream_s_own_error_is_raised_as_itself(self):
-        from fishaudio.resources.tts import _GroupUnwrapped
+    async def test_stream_websocket_cancels_sender_on_server_error(self):
+        unhandled = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
 
-        inner = WebSocketError("WebSocket stream failed: Invalid language")
-        group = ExceptionGroup("", [inner])
-        with pytest.raises(WebSocketError) as exc_info:
-            async with _GroupUnwrapped(self._connection(group)):
-                raise inner
-        assert exc_info.value is inner
-        # Propagated as it was: the group is not chained to it, so logs and
-        # tracebacks do not show it.
-        assert exc_info.value.__context__ is None
-        assert "ExceptionGroup" not in "".join(
-            traceback.format_exception(
-                type(exc_info.value), exc_info.value, exc_info.value.__traceback__
-            )
-        )
+        def error_script(conn):
+            start = conn.recv()
+            assert start["event"] == "start"
+            conn.send({"event": "audio", "audio": b"chunk1"})
+            conn.send({"event": "finish", "reason": "error"})
 
-    @pytest.mark.asyncio
-    async def test_a_group_from_closing_the_connection_stays_a_group(self):
-        """Nothing raised in the block: a one-item group from cleanup (for
-        example the response stream failing as it closes) is left as it is."""
-        from fishaudio.resources.tts import _GroupUnwrapped
+        server = RealtimeServer(error_script)
+        stream_closed = False
 
-        group = ExceptionGroup("", [ValueError("response stream failed")])
-        with pytest.raises(ExceptionGroup) as exc_info:
-            async with _GroupUnwrapped(self._connection(group)):
-                pass
-        assert exc_info.value is group
+        async def slow_text_stream():
+            nonlocal stream_closed
+            try:
+                for i in range(5):
+                    yield f"word {i}"
+                    await asyncio.sleep(0.05)
+            finally:
+                stream_closed = True
 
-    @pytest.mark.asyncio
-    async def test_another_error_in_the_group_stays_a_group(self):
-        from fishaudio.resources.tts import _GroupUnwrapped
+        try:
+            async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+                received = []
+                with pytest.raises(WebSocketError):
+                    async for chunk in client.tts.stream_websocket(slow_text_stream()):
+                        received.append(chunk)
 
-        group = ExceptionGroup("", [ValueError("from cleanup")])
-        with pytest.raises(ExceptionGroup) as exc_info:
-            async with _GroupUnwrapped(self._connection(group)):
-                raise WebSocketError("raised in the block")
-        assert exc_info.value is group
+            await asyncio.sleep(0.15)
+            gc.collect()
+            await asyncio.sleep(0)
+            await asyncio.to_thread(server.stop)
+        finally:
+            loop.set_exception_handler(previous_handler)
 
-    @pytest.mark.asyncio
-    async def test_several_errors_stay_grouped(self):
-        from fishaudio.resources.tts import _GroupUnwrapped
-
-        inner = WebSocketError("raised in the block")
-        group = ExceptionGroup("", [inner, ValueError("from cleanup")])
-        with pytest.raises(ExceptionGroup) as exc_info:
-            async with _GroupUnwrapped(self._connection(group)):
-                raise inner
-        assert exc_info.value is group
+        assert received == [b"chunk1"]
+        assert stream_closed is True
+        assert unhandled == []
 
     @pytest.mark.asyncio
-    async def test_early_close_group_passes_through(self):
-        """The GeneratorExit of an early aclose() is not unwrapped."""
-        from fishaudio.resources.tts import _GroupUnwrapped
+    async def test_stream_websocket_cancels_sender_on_early_close(self):
+        unhandled = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
 
-        exit_ = GeneratorExit()
-        group = BaseExceptionGroup("", [exit_])
-        with pytest.raises(BaseExceptionGroup) as exc_info:
-            async with _GroupUnwrapped(self._connection(group)):
-                raise exit_
-        assert exc_info.value is group
+        def streaming_script(conn):
+            start = conn.recv()
+            assert start["event"] == "start"
+            conn.send({"event": "audio", "audio": b"chunk1"})
+            conn.send({"event": "audio", "audio": b"chunk2"})
+            conn.wait_gone()
+
+        server = RealtimeServer(streaming_script)
+        stream_closed = False
+
+        async def slow_text_stream():
+            nonlocal stream_closed
+            try:
+                for i in range(10):
+                    yield f"word {i}"
+                    await asyncio.sleep(0.05)
+            finally:
+                stream_closed = True
+
+        try:
+            async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+                gen = client.tts.stream_websocket(slow_text_stream())
+                try:
+                    received = []
+                    async for chunk in gen:
+                        received.append(chunk)
+                        break
+                finally:
+                    await gen.aclose()
+
+            await asyncio.sleep(0.15)
+            gc.collect()
+            await asyncio.sleep(0)
+            await asyncio.to_thread(server.stop)
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert received == [b"chunk1"]
+        assert stream_closed is True
+        assert unhandled == []
+
+    @pytest.mark.asyncio
+    async def test_stream_websocket_propagates_sender_error_without_hanging(self):
+        unhandled = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+
+        def wait_for_stop(conn):
+            start = conn.recv()
+            assert start["event"] == "start"
+            while True:
+                msg = conn.recv()
+                if msg["event"] == "stop":
+                    conn.send({"event": "finish", "reason": "stop"})
+                    break
+                conn.send({"event": "audio", "audio": b"chunk1"})
+
+        server = RealtimeServer(wait_for_stop)
+
+        async def failing_text_stream():
+            yield "hello"
+            await asyncio.sleep(0.02)
+            raise ValueError("text stream failed")
+
+        try:
+            async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+
+                async def consume():
+                    chunks = []
+                    async for chunk in client.tts.stream_websocket(
+                        failing_text_stream()
+                    ):
+                        chunks.append(chunk)
+                    return chunks
+
+                with pytest.raises(ValueError, match="text stream failed"):
+                    await asyncio.wait_for(consume(), timeout=2.0)
+
+            await asyncio.sleep(0.05)
+            gc.collect()
+            await asyncio.sleep(0)
+            await asyncio.to_thread(server.stop)
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert unhandled == []

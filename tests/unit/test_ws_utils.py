@@ -10,7 +10,7 @@ import pytest
 import wsproto
 from httpcore._backends.sync import SyncStream
 
-from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core._ws_utils import _READER_EXIT_SECONDS, drain_reader
 
 
 def _make_ws(sock=None, thread=None):
@@ -40,7 +40,7 @@ class TestDrainReader:
         assert isinstance(event, wsproto.events.CloseConnection)
         assert event.code == 1000
         sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
-        thread.join.assert_called_once_with(timeout=0.02)
+        thread.join.assert_called_once_with(timeout=_READER_EXIT_SECONDS)
 
     def test_falls_back_to_response_network_stream(self):
         sock = Mock()
@@ -66,7 +66,7 @@ class TestDrainReader:
         thread = Mock()
         thread.is_alive.return_value = False
         drain_reader(_make_ws(sock, thread))
-        thread.join.assert_called_once_with(timeout=0.02)
+        thread.join.assert_called_once_with(timeout=_READER_EXIT_SECONDS)
 
     def test_releases_keepalive_thread_blocked_on_full_queue_after_reader_exited(
         self,
@@ -200,7 +200,7 @@ class TestDrainReaderIsCalledFromSyncPaths:
         parent.attach_mock(ws.__exit__, "exit")
 
         client = TTSClient(ClientWrapper(api_key="k", base_url="https://x"))
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as recv:
+        with patch("fishaudio.resources.realtime.SyncTTSSession.receive") as recv:
             recv.return_value = iter([b"a"])
             assert list(client.stream_websocket(iter(["hi"]))) == [b"a"]
 
@@ -223,7 +223,7 @@ class TestDrainReaderIsCalledFromSyncPaths:
         mock_connect_ws.return_value = ws
 
         client = TTSClient(ClientWrapper(api_key="k", base_url="https://x"))
-        with patch("fishaudio.resources.tts.iter_websocket_audio") as recv:
+        with patch("fishaudio.resources.realtime.SyncTTSSession.receive") as recv:
             recv.side_effect = RuntimeError("boom")
             with pytest.raises(RuntimeError):
                 list(client.stream_websocket(iter(["hi"])))
