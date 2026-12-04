@@ -134,6 +134,52 @@ def test_asr_message_over_the_limit_names_the_option(path: str) -> None:
         _run(path, 200_000, options)
     assert info.value.close_code == 1009
     assert "max_message_size_bytes" in str(info.value)
+    # httpx-ws's disconnect is kept, as on the TTS side.
+    assert getattr(info.value.__cause__, "code", None) == 1009
+
+
+def _server_refuses_what_was_sent(path: str):
+    """The server closes with 1009 itself: something the client sent was too big."""
+
+    def script(conn: Connection) -> None:
+        conn.recv()
+        if path.endswith("asr"):
+            conn.send(SESSION_STARTED)
+        conn.close(1009, "audio chunk over 64 KiB")
+
+    return script
+
+
+@pytest.mark.parametrize("path", WS_PATHS)
+def test_a_1009_from_the_server_is_not_called_a_receive_limit(path: str) -> None:
+    """Close code 1009 alone does not say which side refused a message: here
+    the server did, so the receive limit is not the thing to change."""
+    server = RealtimeServer(_server_refuses_what_was_sent(path))
+    error_class = ASRRealtimeError if path.endswith("asr") else WebSocketError
+    try:
+        with pytest.raises(error_class) as info:
+            if path.startswith("async"):
+
+                async def drain() -> None:
+                    client = AsyncFishAudio(api_key="test-key", base_url=server.url)
+                    try:
+                        async for _ in open_stream(client, path):
+                            pass
+                    finally:
+                        await client.close()
+
+                asyncio.run(drain())
+            else:
+                with FishAudio(api_key="test-key", base_url=server.url) as client:
+                    for _ in open_stream(client, path):
+                        pass
+    finally:
+        server.close()
+    message = str(info.value)
+    assert "max_message_size_bytes" not in message
+    assert "sent" in message
+    assert "audio chunk over 64 KiB" in message
+    assert getattr(info.value.__cause__, "code", None) == 1009
 
 
 def _big_audio_at_once(conn: Connection) -> None:

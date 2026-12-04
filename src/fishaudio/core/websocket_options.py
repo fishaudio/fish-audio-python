@@ -30,7 +30,13 @@ MESSAGE_TOO_BIG_ERROR = (
     "so the connection was closed. Pass a larger limit, for example "
     "ws_options=WebSocketOptions(max_message_size_bytes=256 * 1024 * 1024)."
 )
-"""The error text for a connection closed with ``MESSAGE_TOO_BIG``."""
+"""The error text when httpx-ws closed the connection over a server message."""
+
+# The reason httpx-ws (0.10+) gives when it closes the connection itself
+# because a message from the server is over max_message_size_bytes. A 1009
+# close frame from the server carries the server's own reason instead, and
+# means the server refused something the SDK sent (RFC 6455, 7.4.1).
+_RECEIVE_LIMIT_REASON = "Message too big"
 
 
 class WebSocketOptions:
@@ -116,9 +122,15 @@ def httpx_ws_kwargs(ws_options: Optional[WebSocketOptions]) -> dict[str, Any]:
     return (ws_options or WebSocketOptions()).to_httpx_ws_kwargs()
 
 
-def disconnect_message(code: int) -> str:
-    """The error text for a connection the server or httpx-ws closed with
-    ``code`` while the SDK still expected messages."""
-    if code == MESSAGE_TOO_BIG:
+def disconnect_message(code: int, reason: Optional[str]) -> str:
+    """The error text for a connection that closed with ``code`` and ``reason``
+    while the SDK still expected messages."""
+    if code == MESSAGE_TOO_BIG and reason == _RECEIVE_LIMIT_REASON:
         return MESSAGE_TOO_BIG_ERROR
+    if code == MESSAGE_TOO_BIG:
+        detail = f": {reason}" if reason else ""
+        return (
+            "The server closed the connection because a message the SDK sent "
+            f"was larger than the server accepts (close code 1009{detail})."
+        )
     return "WebSocket disconnected unexpectedly"

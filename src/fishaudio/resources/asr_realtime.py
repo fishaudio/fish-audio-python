@@ -35,7 +35,11 @@ from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type
 
 from fishaudio.core._ws_utils import drain_reader, interrupt_writes
 from fishaudio.core.client_wrapper import _api_error
-from fishaudio.core.websocket_options import MESSAGE_TOO_BIG, disconnect_message
+from fishaudio.core.websocket_options import (
+    _RECEIVE_LIMIT_REASON,
+    MESSAGE_TOO_BIG,
+    disconnect_message,
+)
 from fishaudio.exceptions import ASRRealtimeError, WebSocketError
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
@@ -177,21 +181,26 @@ class _Protocol:
         self._last_error = event
         return event
 
-    def on_close(self, code: int, reason: str) -> None:
+    def on_close(self, disconnect: WebSocketDisconnect) -> None:
+        code, reason = disconnect.code, disconnect.reason
         if code == 1000:
             return
-        if code == MESSAGE_TOO_BIG:
-            # httpx-ws closed the connection itself, whatever the server said
-            # before; its reason does not say which option to change.
-            raise ASRRealtimeError(disconnect_message(code), close_code=code)
         error = self._last_error
+        if code == MESSAGE_TOO_BIG and (
+            error is None or reason == _RECEIVE_LIMIT_REASON
+        ):
+            # A 1009 says which option to change, or that the server refused
+            # what was sent; httpx-ws's own close wins over an earlier error.
+            raise ASRRealtimeError(
+                disconnect_message(code, reason), close_code=code
+            ) from disconnect
         raise ASRRealtimeError(
             (error.message if error else reason) or "WebSocket closed unexpectedly",
             error_type=error.error_type if error else None,
             code=error.code if error else None,
             request_id=error.request_id if error else None,
             close_code=code,
-        )
+        ) from disconnect
 
 
 def _configure_event(
@@ -310,7 +319,7 @@ def _iter_session(
                     except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
                         continue
                     except WebSocketDisconnect as e:
-                        protocol.on_close(e.code, e.reason)
+                        protocol.on_close(e)
                         if (
                             failure
                         ):  # a normal close does not hide a failed audio stream
@@ -563,7 +572,7 @@ async def _run_session(
                     except TimeoutError:
                         continue
                     except WebSocketDisconnect as e:
-                        protocol.on_close(e.code, e.reason)
+                        protocol.on_close(e)
                         failure = _failure(sender)
                         if (
                             failure

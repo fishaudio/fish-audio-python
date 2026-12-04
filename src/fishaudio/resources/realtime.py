@@ -80,7 +80,7 @@ def iter_websocket_audio(ws) -> Iterator[bytes]:
                 yield audio
 
         except WebSocketDisconnect as e:
-            raise WebSocketError(disconnect_message(e.code)) from e
+            raise WebSocketError(disconnect_message(e.code, e.reason)) from e
 
 
 async def aiter_websocket_audio(ws) -> AsyncIterator[bytes]:
@@ -114,4 +114,4 @@ async def aiter_websocket_audio(ws) -> AsyncIterator[bytes]:
                 yield audio
 
         except WebSocketDisconnect as e:
-            raise WebSocketError(disconnect_message(e.code)) from e
+            raise WebSocketError(disconnect_message(e.code, e.reason)) from e
