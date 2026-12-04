@@ -55,29 +55,39 @@ from .realtime import (
     AsyncTTSSession,
     SyncTTSSession,
     aiter_websocket_audio,  # noqa: F401 - deprecated; 1.9.0 code imports it from here
+    async_text_source,
     closing_after_outcome,
     iter_websocket_audio,  # noqa: F401 - deprecated; 1.9.0 code imports it from here
+    sync_text_source,
 )
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
 
-def _warns_when_called(stream_function: _F) -> _F:
-    """Check the model when the method is called, not when its stream is used.
+def _checked_when_called(
+    text_source: Callable[[Any], Any],
+) -> Callable[[_F], _F]:
+    """Check the model and the text source when the method is called.
 
     The body of a generator function runs only when its stream is first
-    iterated, so a check inside it would warn at the consumer's line, or never.
+    iterated, so a check inside it would warn or fail at the consumer's line,
+    or never. ``text_source`` checks ``text_stream`` and returns what to read.
     """
-    signature = inspect.signature(stream_function)
 
-    @functools.wraps(stream_function)
-    def call(*args: Any, **kwargs: Any) -> Any:
-        bound = signature.bind(*args, **kwargs)
-        bound.apply_defaults()
-        warn_if_deprecated_model(bound.arguments["model"])
-        return stream_function(*args, **kwargs)
+    def decorate(stream_function: _F) -> _F:
+        signature = inspect.signature(stream_function)
 
-    return cast("_F", call)
+        @functools.wraps(stream_function)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            warn_if_deprecated_model(bound.arguments["model"])
+            bound.arguments["text_stream"] = text_source(bound.arguments["text_stream"])
+            return stream_function(*bound.args, **bound.kwargs)
+
+        return cast("_F", call)
+
+    return decorate
 
 
 def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
@@ -498,10 +508,10 @@ class TTSClient:
             request_options=request_options,
         ).collect()
 
-    @_warns_when_called
+    @_checked_when_called(sync_text_source)
     def stream_websocket(
         self,
-        text_stream: Iterable[Union[str, TextEvent, FlushEvent]],
+        text_stream: Union[str, Iterable[Union[str, TextEvent, FlushEvent]]],
         *,
         reference_id: Optional[str] = None,
         references: Optional[list[ReferenceAudio]] = None,
@@ -520,7 +530,9 @@ class TTSClient:
         Perfect for conversational AI, live captioning, and streaming applications.
 
         Args:
-            text_stream: Iterator of text chunks to stream
+            text_stream: Text chunks to stream: a list, a generator or any other
+                iterable of str, TextEvent and FlushEvent. A single str is sent as
+                one text, not one character at a time.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -1010,10 +1022,10 @@ class AsyncTTSClient:
         )
         return await stream.collect()
 
-    @_warns_when_called
+    @_checked_when_called(async_text_source)
     async def stream_websocket(
         self,
-        text_stream: AsyncIterable[Union[str, TextEvent, FlushEvent]],
+        text_stream: Union[str, AsyncIterable[Union[str, TextEvent, FlushEvent]]],
         *,
         reference_id: Optional[str] = None,
         references: Optional[list[ReferenceAudio]] = None,
@@ -1031,7 +1043,11 @@ class AsyncTTSClient:
         Perfect for conversational AI, live captioning, and streaming applications.
 
         Args:
-            text_stream: Async iterator of text chunks to stream
+            text_stream: Text chunks to stream: an async generator or any other
+                async iterable of str, TextEvent and FlushEvent. A single str is
+                sent as one text. A sync iterable such as a list raises
+                TypeError when the method is called: use FishAudio for it, or
+                yield its items from an async generator.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -1166,7 +1182,8 @@ class AsyncTTSClient:
                 )
             ),
             ormsgpack.packb(StartEvent(request=tts_request).model_dump()),
-            text_stream,
+            # _checked_when_called made a str into an async iterable.
+            cast("AsyncIterable[Union[str, TextEvent, FlushEvent]]", text_stream),
         )
         session.start()
         try:

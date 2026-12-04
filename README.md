@@ -253,6 +253,8 @@ The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (spea
 ```python
 import wave
 
+from fishaudio import FishAudio
+
 
 def audio_chunks():
     with wave.open("speech.wav", "rb") as wav:  # 16-bit mono PCM, 16 kHz
@@ -260,6 +262,7 @@ def audio_chunks():
             yield chunk
 
 
+client = FishAudio()
 # diarize=False gives plain text; by default it starts with a speaker tag: "<|speaker:0|> Hello."
 for event in client.asr.stream_websocket(
     audio_chunks(), sample_rate=16000, drafts=True, diarize=False
@@ -281,15 +284,22 @@ Stream dynamically generated text for conversational AI and live applications:
 **Synchronous:**
 
 ```python
+from fishaudio import FishAudio
+
+
 def text_chunks():
     yield "Hello, "
     yield "this is "
     yield "streaming!"
 
 
-audio_stream = client.tts.stream_websocket(text_chunks(), latency="balanced")
-play(audio_stream)
+client = FishAudio()
+with open("output.mp3", "wb") as f:
+    for chunk in client.tts.stream_websocket(text_chunks(), latency="balanced"):
+        f.write(chunk)
 ```
+
+The text source can be a list or any other iterable. A single `str` is sent as one text.
 
 **Asynchronous:**
 
@@ -320,6 +330,8 @@ async def main():
 
 asyncio.run(main())
 ```
+
+`AsyncFishAudio` needs an async iterable, or a single `str`. A list or another sync iterable raises `TypeError` when you call `stream_websocket`: use `FishAudio` for it, or yield its items from an async generator.
 
 To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
 

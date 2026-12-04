@@ -807,18 +807,16 @@ class TestSourceRaises:
         assert error.__cause__ is stop
 
     async def test_async_a_source_that_is_not_async_iterable(self):
-        """A plain list given to the async stream: Python's own TypeError, as
-        `async for` raises it, and the connection is closed normally."""
+        """A plain list given to the async stream: TypeError at the call,
+        naming the type and what to use instead, before any connection."""
         server = RealtimeServer(finishing)
         async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
-            error, _ = await deadline(
-                collect(client.tts.stream_websocket(["Hello"]), [])  # type: ignore[arg-type]
-            )
-        conn = await asyncio.to_thread(server.stop)
-        assert isinstance(error, TypeError)
-        assert "__aiter__" in str(error)
-        assert "list" in str(error)
-        assert conn.close_code == 1000
+            with pytest.raises(TypeError) as caught:
+                client.tts.stream_websocket(["Hello"])  # type: ignore[arg-type]
+        assert "list" in str(caught.value)
+        assert "FishAudio" in str(caught.value)
+        assert server.connection is None
+        server.close()
 
     def test_sync_a_source_cancelled_while_starting(self):
         """A sync source that runs asyncio itself while it starts (here

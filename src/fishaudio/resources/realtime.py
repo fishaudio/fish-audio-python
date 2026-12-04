@@ -183,6 +183,68 @@ def _special(obj: Any, name: str) -> Any:
 # write that fails on the socket raises WebSocketNetworkError and is recorded.
 
 
+def _has_special(obj: Any, name: str) -> bool:
+    """Whether ``obj``'s type defines ``name``, as the ``for`` statements look it up."""
+    return any(name in vars(cls) for cls in type(obj).__mro__)
+
+
+def _is_one_item(text_stream: Any) -> bool:
+    """A str is one text, not its characters; an event is one event, not its fields."""
+    return isinstance(text_stream, (str, TextEvent, FlushEvent))
+
+
+def sync_text_source(text_stream: Any) -> Iterable[TextItem]:
+    """The text source of a sync stream, checked before connecting.
+
+    Raises:
+        TypeError: ``text_stream`` cannot be iterated with ``for``
+    """
+    if _is_one_item(text_stream):
+        return (text_stream,)
+    if _has_special(text_stream, "__iter__") or _has_special(
+        text_stream, "__getitem__"
+    ):
+        return text_stream
+    hint = (
+        " It is an async iterable: use AsyncFishAudio for it."
+        if _has_special(text_stream, "__aiter__")
+        else ""
+    )
+    raise TypeError(
+        "text_stream must be a str or an iterable of text, such as a list or a "
+        f"generator; got {type(text_stream).__name__}.{hint}"
+    )
+
+
+async def _one_item(item: TextItem) -> AsyncIterator[TextItem]:
+    yield item
+
+
+def async_text_source(text_stream: Any) -> AsyncIterable[TextItem]:
+    """The text source of an async stream, checked before connecting.
+
+    A sync iterable is refused rather than read on the event loop, where a
+    generator that waits for its next text would block every other task.
+
+    Raises:
+        TypeError: ``text_stream`` cannot be iterated with ``async for``
+    """
+    if _is_one_item(text_stream):
+        return _one_item(text_stream)
+    if _has_special(text_stream, "__aiter__"):
+        return text_stream
+    hint = (
+        " It is a sync iterable: use FishAudio for it, or yield its items from an"
+        " async generator."
+        if _has_special(text_stream, "__iter__")
+        else ""
+    )
+    raise TypeError(
+        "text_stream must be a str or an async iterable of text, such as an async "
+        f"generator; got {type(text_stream).__name__}.{hint}"
+    )
+
+
 def _connection_lost(error: BaseException) -> WebSocketConnectionError:
     """The exception the caller gets when the connection is gone.
 
