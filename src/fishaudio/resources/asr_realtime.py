@@ -35,11 +35,7 @@ from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type
 
 from fishaudio.core._ws_utils import drain_reader, interrupt_writes
 from fishaudio.core.client_wrapper import _api_error
-from fishaudio.core.websocket_options import (
-    _RECEIVE_LIMIT_REASON,
-    MESSAGE_TOO_BIG,
-    disconnect_message,
-)
+from fishaudio.core.websocket_options import MESSAGE_TOO_BIG, disconnect_message
 from fishaudio.exceptions import ASRRealtimeError, WebSocketError
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
@@ -186,11 +182,9 @@ class _Protocol:
         if code == 1000:
             return
         error = self._last_error
-        if code == MESSAGE_TOO_BIG and (
-            error is None or reason == _RECEIVE_LIMIT_REASON
-        ):
-            # A 1009 says which option to change, or that the server refused
-            # what was sent; httpx-ws's own close wins over an earlier error.
+        if code == MESSAGE_TOO_BIG and error is None:
+            # A server error event, if one came, says more than the close
+            # reason; without one, say which side refused a message.
             raise ASRRealtimeError(
                 disconnect_message(code, reason), close_code=code
             ) from disconnect

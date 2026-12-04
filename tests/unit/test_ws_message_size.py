@@ -16,7 +16,10 @@ from typing import Any
 import pytest
 
 from fishaudio import AsyncFishAudio, FishAudio, WebSocketOptions
-from fishaudio.core.websocket_options import DEFAULT_MAX_MESSAGE_SIZE_BYTES
+from fishaudio.core.websocket_options import (
+    DEFAULT_MAX_MESSAGE_SIZE_BYTES,
+    httpx_ws_kwargs,
+)
 from fishaudio.exceptions import ASRRealtimeError, WebSocketError
 
 from .realtime_server import (
@@ -91,15 +94,20 @@ def _run(path: str, size: int, ws_options: Any = None) -> tuple[list[Any], Any]:
 
 
 def test_default_limit_is_the_sdks_own():
+    """Every connection gets the SDK's limit, also when other options are set."""
     assert DEFAULT_MAX_MESSAGE_SIZE_BYTES == 64 * 1024 * 1024
-    assert WebSocketOptions().to_httpx_ws_kwargs()["max_message_size_bytes"] == (
-        DEFAULT_MAX_MESSAGE_SIZE_BYTES
-    )
+    assert httpx_ws_kwargs(None) == {
+        "max_message_size_bytes": DEFAULT_MAX_MESSAGE_SIZE_BYTES
+    }
+    assert httpx_ws_kwargs(WebSocketOptions(queue_size=2)) == {
+        "max_message_size_bytes": DEFAULT_MAX_MESSAGE_SIZE_BYTES,
+        "queue_size": 2,
+    }
 
 
 def test_a_limit_set_by_the_caller_wins():
     options = WebSocketOptions(max_message_size_bytes=1234)
-    assert options.to_httpx_ws_kwargs()["max_message_size_bytes"] == 1234
+    assert httpx_ws_kwargs(options)["max_message_size_bytes"] == 1234
 
 
 @pytest.mark.parametrize("path", WS_PATHS)
@@ -284,3 +292,54 @@ def test_async_legacy_session_receives_a_large_message():
     finally:
         server.close()
     assert len(audio) == BIG
+
+
+def _server_error_then_1009(conn: Connection) -> None:
+    conn.recv()
+    conn.send(SESSION_STARTED)
+    conn.send(
+        {
+            "type": "error",
+            "seq": 1,
+            "code": 413,
+            "error_type": "invalid_request",
+            "message": "audio chunk too large",
+            "request_id": "req_413",
+            "recoverable": True,
+        }
+    )
+    # The same reason text httpx-ws uses when it enforces the limit itself.
+    conn.close(1009, "Message too big")
+
+
+@pytest.mark.parametrize("path", ["asr", "async asr"])
+def test_an_earlier_asr_server_error_wins_over_a_1009_close(path: str) -> None:
+    """The server's own report keeps its code, type and request id."""
+    server = RealtimeServer(_server_error_then_1009)
+    try:
+        with pytest.raises(ASRRealtimeError) as info:
+            if path.startswith("async"):
+
+                async def drain() -> None:
+                    client = AsyncFishAudio(api_key="test-key", base_url=server.url)
+                    try:
+                        async for _ in open_stream(client, path):
+                            pass
+                    finally:
+                        await client.close()
+
+                asyncio.run(drain())
+            else:
+                with FishAudio(api_key="test-key", base_url=server.url) as client:
+                    for _ in open_stream(client, path):
+                        pass
+    finally:
+        server.close()
+    error = info.value
+    assert error.code == 413
+    assert error.error_type == "invalid_request"
+    assert error.request_id == "req_413"
+    assert error.close_code == 1009
+    assert "audio chunk too large" in str(error)
+    assert "max_message_size_bytes" not in str(error)
+    assert getattr(error.__cause__, "code", None) == 1009

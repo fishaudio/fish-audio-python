@@ -91,18 +91,8 @@ class WebSocketOptions:
         self.additional_headers = additional_headers
 
     def to_httpx_ws_kwargs(self) -> dict[str, Any]:
-        """Convert to kwargs dict for httpx_ws aconnect_ws/connect_ws.
-
-        ``max_message_size_bytes`` is always included: the value set here, or
-        ``DEFAULT_MAX_MESSAGE_SIZE_BYTES``.
-        """
-        kwargs: dict[str, Any] = {
-            "max_message_size_bytes": (
-                self.max_message_size_bytes
-                if self.max_message_size_bytes is not None
-                else DEFAULT_MAX_MESSAGE_SIZE_BYTES
-            )
-        }
+        """Convert to kwargs dict for httpx_ws aconnect_ws/connect_ws."""
+        kwargs = {}
         if self.keepalive_ping_timeout_seconds is not None:
             kwargs["keepalive_ping_timeout_seconds"] = (
                 self.keepalive_ping_timeout_seconds
@@ -111,6 +101,8 @@ class WebSocketOptions:
             kwargs["keepalive_ping_interval_seconds"] = (
                 self.keepalive_ping_interval_seconds
             )
+        if self.max_message_size_bytes is not None:
+            kwargs["max_message_size_bytes"] = self.max_message_size_bytes
         if self.queue_size is not None:
             kwargs["queue_size"] = self.queue_size
         return kwargs
@@ -119,7 +111,12 @@ class WebSocketOptions:
 def httpx_ws_kwargs(ws_options: Optional[WebSocketOptions]) -> dict[str, Any]:
     """The httpx-ws connect arguments for ``ws_options``, or for the defaults
     when it is None. Every WebSocket connection of the SDK is opened with these."""
-    return (ws_options or WebSocketOptions()).to_httpx_ws_kwargs()
+    # The default is added here, not by the public to_httpx_ws_kwargs(), so
+    # code that merges that method's result over its own values keeps them.
+    return {
+        "max_message_size_bytes": DEFAULT_MAX_MESSAGE_SIZE_BYTES,
+        **(ws_options or WebSocketOptions()).to_httpx_ws_kwargs(),
+    }
 
 
 def disconnect_message(code: int, reason: Optional[str]) -> str:
