@@ -5,7 +5,7 @@ import binascii
 import functools
 import inspect
 import json
-from collections.abc import AsyncIterable, Iterable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional, TypeVar, Union, cast
 
@@ -45,7 +45,13 @@ from fishaudio.types import (
 )
 from fishaudio.types.shared import warn_if_deprecated_model
 
-from .realtime import AsyncTTSSession, SyncTTSSession, closing_after_outcome
+from .realtime import (
+    AsyncTTSSession,
+    SyncTTSSession,
+    aiter_websocket_audio,  # noqa: F401 - deprecated; 1.9.0 code imports it from here
+    closing_after_outcome,
+    iter_websocket_audio,  # noqa: F401 - deprecated; 1.9.0 code imports it from here
+)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -492,7 +498,7 @@ class TTSClient:
         model: Union[Model, str] = "s3-pro",
         max_workers: int = 10,
         ws_options: Optional[WebSocketOptions] = None,
-    ) -> Iterator[bytes]:
+    ) -> Generator[bytes, None, None]:
         """
         Stream text and receive audio in real-time via WebSocket.
 
@@ -993,7 +999,7 @@ class AsyncTTSClient:
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         ws_options: Optional[WebSocketOptions] = None,
-    ):
+    ) -> AsyncGenerator[bytes, None]:
         """
         Stream text and receive audio in real-time via WebSocket (async).
 

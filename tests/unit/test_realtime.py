@@ -209,6 +209,14 @@ def test_the_1_9_helpers_are_deprecated(name):
         getattr(realtime, name)(Mock())
 
 
+@pytest.mark.parametrize("name", ["iter_websocket_audio", "aiter_websocket_audio"])
+def test_the_1_9_helpers_still_import_from_tts(name):
+    # 1.9.0 code could import them from fishaudio.resources.tts.
+    from fishaudio.resources import realtime, tts
+
+    assert getattr(tts, name) is getattr(realtime, name)
+
+
 @legacy
 class TestIterWebsocketAudio:
     """Test iter_websocket_audio function (sync)."""

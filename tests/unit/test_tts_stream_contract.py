@@ -16,8 +16,11 @@ import contextlib
 import importlib.metadata
 import logging
 import socket
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
@@ -29,7 +32,7 @@ from fishaudio import AsyncFishAudio, FishAudio
 from fishaudio.core import WebSocketOptions
 from fishaudio.exceptions import WebSocketError
 
-from .realtime_server import Connection, RealtimeServer
+from .realtime_server import CAN_SEE_UNREAD_BYTES, Connection, RealtimeServer
 
 # The contract: once the outcome is known, the stream ends within this (async).
 WAIT_LIMIT = 1.5
@@ -1689,6 +1692,21 @@ class TestWriteFailsAfterServerError:
 # The close is bounded even when the server has stopped reading
 
 
+def test_the_test_server_imports_without_fcntl():
+    """Windows has no fcntl or termios: every test module that imports the
+    server must still be collected there."""
+    code = (
+        "import sys; sys.modules['fcntl'] = None; sys.modules['termios'] = None; "
+        "import tests.unit.realtime_server as s; assert not s.CAN_SEE_UNREAD_BYTES"
+    )
+    subprocess.run(
+        [sys.executable, "-c", code], cwd=Path(__file__).parents[2], check=True
+    )
+
+
+@pytest.mark.skipif(
+    not CAN_SEE_UNREAD_BYTES, reason="needs FIONREAD (fcntl, termios): not on Windows"
+)
 class TestStalledServer:
     async def test_async_server_error_while_the_server_does_not_read(self):
         def stall(conn: Connection) -> None:

@@ -9,9 +9,7 @@ from __future__ import annotations
 import array
 import asyncio
 import contextlib
-import fcntl
 import socket
-import termios
 import threading
 import time
 from collections import deque
@@ -32,6 +30,14 @@ from fishaudio import AsyncFishAudio, FishAudio
 
 if TYPE_CHECKING:
     from fishaudio.core import WebSocketOptions
+
+try:
+    import fcntl
+    import termios
+except ImportError:  # Windows
+    CAN_SEE_UNREAD_BYTES = False
+else:
+    CAN_SEE_UNREAD_BYTES = True
 
 SESSION_STARTED = {
     "type": "session_started",
@@ -174,7 +180,7 @@ class Connection:
         """Block until the client's writes have stalled: bytes it sent wait
         unread here and have not grown for ``still`` seconds, so a write of
         the client's is blocked on this side not reading. FIONREAD: Linux
-        and macOS."""
+        and macOS; tests that use it skip without CAN_SEE_UNREAD_BYTES."""
         last, since = -1, time.monotonic()
         deadline = since + 6.0
         while time.monotonic() < deadline:
