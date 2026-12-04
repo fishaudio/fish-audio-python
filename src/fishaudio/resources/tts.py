@@ -525,7 +525,7 @@ class TTSClient:
         To stop early (for example when the user interrupts), close the stream:
         ``stream.close()`` or ``with contextlib.closing(stream)``. A ``break`` in a
         ``for`` loop written over the call closes it as well; a stream kept in a
-        variable stays open until it is closed.
+        variable stays open until it is closed or the session ends on its own.
 
         Example:
             ```python
@@ -1018,13 +1018,15 @@ class AsyncTTSClient:
         Raises:
             WebSocketError: The server reported an error (its message is kept), or
                 the connection was lost (the underlying error is the ``__cause__``).
-            Exception: Whatever ``text_stream`` raises, as the same object.
+            Exception: Any ``Exception`` that ``text_stream`` raises, as the same
+                object. A ``CancelledError`` from it becomes ``WebSocketError``.
 
         To stop early (for example when the user interrupts), close the stream:
         ``await stream.aclose()`` in a ``finally``, or
         ``async with contextlib.aclosing(stream)`` on Python 3.10+. Without it,
         a ``break`` leaves the closing to Python's garbage collection, and a
-        stream kept in a variable stays open until it is closed.
+        stream kept in a variable stays open until it is closed or the session
+        ends on its own.
 
         Example:
             ```python

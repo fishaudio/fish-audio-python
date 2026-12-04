@@ -167,7 +167,10 @@ async def deadline(coro: Any, seconds: float = HANG) -> tuple[Any, float]:
         task.cancel()
         pytest.fail(f"still running after {seconds} s (hang)")
     if task.cancelled():
-        return asyncio.CancelledError(), elapsed
+        try:
+            task.result()
+        except asyncio.CancelledError as e:  # the task's own, not a new one
+            return e, elapsed
     error = task.exception()
     return (error if error is not None else task.result()), elapsed
 
@@ -357,14 +360,23 @@ class TestServerError:
     def test_sync_server_error_stops_the_source(self):
         source = SyncSource("Hello", *["more"] * 50, delay=0.02)
         server, client = serve(error_after_first_text)
+        pulled_at_error: list[int] = []
+
+        def consume() -> None:
+            try:
+                list(client.tts.stream_websocket(source))
+            except WebSocketError:
+                pulled_at_error.append(source.pulled)
+                raise
+
         with client:
-            error, _ = in_thread(lambda: list(client.tts.stream_websocket(source)))
+            error, _ = in_thread(consume)
         conn = server.stop()
         assert isinstance(error, WebSocketError)
         assert "Reference not found" in str(error)
         assert source.closed.wait(2)
-        # The sender stops at its next item: at most one pull after the error.
-        assert source.pulled < 50
+        # At most one more pull once the stream has ended (contract, sync).
+        assert source.pulled <= pulled_at_error[0] + 1
         assert conn.close_code == 1000
 
 
@@ -399,7 +411,8 @@ class TestSourceRaises:
             conn.recv()
             conn.recv()
             time.sleep(0.05)
-            conn.send({"event": "finish", "reason": "stop"})
+            with contextlib.suppress(OSError):  # the client may have closed already
+                conn.send({"event": "finish", "reason": "stop"})
 
         boom = Boom("model call failed")
 
@@ -440,6 +453,33 @@ class TestSourceRaises:
             )
         await asyncio.to_thread(server.stop)
         assert isinstance(error, Exception) and not isinstance(error, WebSocketError)
+
+    async def test_async_a_source_whose_methods_live_on_its_type(self):
+        """Python looks up __aiter__ / __anext__ on the type, as `async for`
+        does. A source that hides them as instance attributes (a proxy, for
+        example) works, as on 1.9.0."""
+
+        async def words() -> Any:
+            yield "Hello"
+
+        class Proxy:
+            def __getattribute__(self, name: str) -> Any:
+                if name == "__aiter__":
+                    raise AttributeError(name)
+                return object.__getattribute__(self, name)
+
+            def __aiter__(self) -> Any:
+                return words()
+
+        server = RealtimeServer(finishing)
+        chunks: list[bytes] = []
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            error, _ = await deadline(
+                collect(client.tts.stream_websocket(Proxy()), chunks)
+            )
+        await asyncio.to_thread(server.stop)
+        assert error is None
+        assert chunks == [b"<Hello>"]
 
     async def test_async_a_source_that_fails_to_start(self):
         boom = Boom("cannot start")
@@ -518,6 +558,35 @@ class TestSourceRaises:
         await asyncio.to_thread(server.stop)
         assert isinstance(error, WebSocketError)
         assert str(error) == "text_stream was cancelled"
+
+    async def test_async_a_source_that_cancels_its_own_task(self):
+        """The source cancels the task it runs in (the SDK's sender) and then
+        yields: the cancel lands in the SDK's write, not in a pull. Still the
+        source's cancel, not the caller's: reported within the wait limit."""
+        closed: list[bool] = []
+
+        async def source() -> Any:
+            try:
+                current = asyncio.current_task()
+                assert current is not None
+                current.cancel()
+                yield "last"
+            finally:
+                closed.append(True)
+
+        server = RealtimeServer(quiet)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, elapsed = await deadline(
+                    collect(client.tts.stream_websocket(source()), [])
+                )
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "text_stream was cancelled"
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert closed
+        assert watch.unhandled == []
 
     async def test_async_a_source_raising_stop_iteration_while_starting(self):
         """StopIteration cannot pass through a generator (Python turns it into
@@ -740,9 +809,11 @@ class TestCallerStops:
     def test_sync_break_stops_the_sender_and_closes(self):
         source = SyncSource(*["word"] * 50, delay=0.02)
         server, client = serve(finishing)
+        pulled_at_break: list[int] = []
 
         def leave_early() -> None:
             for _ in client.tts.stream_websocket(source):
+                pulled_at_break.append(source.pulled)
                 break
 
         with client:
@@ -750,7 +821,8 @@ class TestCallerStops:
             assert source.closed.wait(2)
         conn = server.stop()
         assert result is None
-        assert source.pulled < 50
+        # At most one more pull once the stream has ended (contract, sync).
+        assert source.pulled <= pulled_at_break[0] + 1
         assert conn.close_code == 1000
 
 
@@ -764,16 +836,26 @@ class TestCallerCancelled:
         chunks: list[bytes] = []
         with Watch() as watch:
             async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
-                task = asyncio.ensure_future(
-                    collect(client.tts.stream_websocket(source), chunks)
-                )
+                caught: list[BaseException] = []
+
+                async def consume() -> None:
+                    try:
+                        await collect(client.tts.stream_websocket(source), chunks)
+                    except BaseException as e:
+                        caught.append(e)
+                        raise
+
+                task = asyncio.ensure_future(consume())
                 while not chunks:
                     await asyncio.sleep(0.01)
-                task.cancel()
-                result, elapsed = await deadline(task)
+                task.cancel("caller's own cancel")
+                _, elapsed = await deadline(task)
             await settle()
         conn = await asyncio.to_thread(server.stop)
-        assert isinstance(result, asyncio.CancelledError)
+        assert task.cancelled()
+        # What reached the caller's code is its own cancel, unchanged.
+        assert isinstance(caught[0], asyncio.CancelledError)
+        assert "caller's own cancel" in str(caught[0])
         assert elapsed < WAIT_LIMIT + SLACK
         assert source.closed
         assert conn.close_code == 1000
@@ -806,6 +888,7 @@ class TestCallerCancelled:
                 await asyncio.sleep(1.6)  # let the SDK finish closing
             await settle()
         await asyncio.to_thread(server.stop)
+        assert task.cancelled()
         assert isinstance(result, asyncio.CancelledError)
         assert elapsed < 0.5
         assert watch.unhandled == []
@@ -914,6 +997,40 @@ class TestNetworkDrops:
         assert isinstance(error, WebSocketError)
         assert str(error) != "WebSocket session ended unexpectedly"
         assert error.__cause__ is not None
+
+    def test_sync_a_write_that_fails_is_not_hidden_by_a_later_finish(self):
+        """One write fails (the text never reaches the server) while the
+        server keeps sending audio and then finishes. The caller must not get
+        a normal end: the text it gave was not all sent."""
+        import httpcore
+        from httpcore._backends.sync import SyncStream
+
+        write = SyncStream.write
+        failure = httpcore.WriteTimeout("transport write timed out")
+        failed = threading.Event()
+
+        def failing(self: Any, data: bytes, timeout: Any = None) -> None:
+            if len(data) > 500:  # the text item, not the start message
+                failed.set()
+                raise failure
+            write(self, data, timeout)
+
+        def keeps_talking(conn: Connection) -> None:
+            conn.recv()
+            assert failed.wait(2)
+            with contextlib.suppress(OSError):  # the client may have closed
+                for _ in range(16):
+                    conn.send({"event": "audio", "audio": b"a"})
+                    time.sleep(0.05)
+                conn.send({"event": "finish", "reason": "stop"})
+
+        server, client = serve(keeps_talking)
+        with pytest.MonkeyPatch.context() as mp, client:
+            mp.setattr(SyncStream, "write", failing)
+            error, _ = in_thread(lambda: list(client.tts.stream_websocket(["x" * 700])))
+        server.stop()
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "WebSocket connection lost"
 
     def test_sync_connection_lost(self):
         source = SyncSource("Hello", then=lambda: time.sleep(10))
@@ -1043,10 +1160,10 @@ class TestWriteFailsAfterServerError:
         assert isinstance(error, WebSocketError)
         assert "Reference not found" in str(error)
 
-    def test_sync_the_server_s_error_is_kept_when_the_caller_is_late(self):
+    def test_sync_an_error_not_read_yet_when_a_write_fails(self):
         """The caller is busy with a chunk while the server reports its error
-        and the connection drops; writes fail meanwhile. The server's own
-        message still wins over "connection lost"."""
+        and the connection drops; the next write fails before the SDK has
+        read the error. Contract: that is situation 7, "connection lost"."""
 
         def chatty() -> Any:
             while True:
@@ -1062,7 +1179,8 @@ class TestWriteFailsAfterServerError:
             error, _ = in_thread(late_caller)
         server.stop()
         assert isinstance(error, WebSocketError)
-        assert "Reference not found" in str(error)
+        assert str(error) == "WebSocket connection lost"
+        assert error.__cause__ is not None
 
 
 # The close is bounded even when the server has stopped reading
