@@ -773,6 +773,46 @@ class TestSourceRaises:
         assert "text_stream" in str(error)
         assert error.__cause__ is stop
 
+    async def test_async_a_source_that_is_not_async_iterable(self):
+        """A plain list given to the async stream: Python's own TypeError, as
+        `async for` raises it, and the connection is closed normally."""
+        server = RealtimeServer(finishing)
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            error, _ = await deadline(
+                collect(client.tts.stream_websocket(["Hello"]), [])  # type: ignore[arg-type]
+            )
+        conn = await asyncio.to_thread(server.stop)
+        assert isinstance(error, TypeError)
+        assert "__aiter__" in str(error)
+        assert "list" in str(error)
+        assert conn.close_code == 1000
+
+    def test_sync_a_source_cancelled_while_starting(self):
+        """A sync source that runs asyncio itself while it starts (here
+        asyncio.run() of a coroutine that is cancelled): its CancelledError
+        would look like a cancel of the caller's own task if the stream is
+        consumed from async code, so it becomes WebSocketError, the cause
+        kept, as in async."""
+
+        async def fetch_prompt() -> str:
+            current = asyncio.current_task()
+            assert current is not None
+            current.cancel()
+            await asyncio.sleep(0)
+            return "never"
+
+        class Source:
+            def __iter__(self) -> Any:
+                return iter([asyncio.run(fetch_prompt())])
+
+        server, client = serve(finishing)
+        with client:
+            error, _ = in_thread(lambda: list(client.tts.stream_websocket(Source())))
+        server.stop()
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "text_stream was cancelled"
+        assert isinstance(error.__cause__, asyncio.CancelledError)
+
     def test_sync_a_source_raising_stop_iteration_while_starting(self):
         stop = StopIteration()
 
@@ -1308,6 +1348,117 @@ class TestNetworkDrops:
         assert str(error) == "WebSocket connection lost"
         assert error.__cause__ is not None
         assert watch.unhandled == []
+
+    async def test_async_a_source_whose_cleanup_fails_after_a_failed_write(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        """The write of an item fails, so the SDK closes the source where it
+        waits, at its yield, and the source's cleanup raises. The caller gets
+        the connection loss; the cleanup's error is logged, never raised."""
+        import httpcore
+        from httpcore._backends.anyio import AnyIOStream
+
+        write = AnyIOStream.write
+
+        async def failing(self: Any, buffer: bytes, timeout: Any = None) -> None:
+            if len(buffer) > 500:  # the text item, not the start message
+                raise httpcore.WriteError("transport write failed")
+            await write(self, buffer, timeout)
+
+        async def source() -> Any:
+            try:
+                yield "x" * 700
+                await forever()
+            finally:
+                raise Boom("cleanup failed")
+
+        def script(conn: Connection) -> None:
+            conn.recv()
+            conn.wait_gone()
+
+        server = RealtimeServer(script)
+        caplog.set_level(logging.DEBUG, logger="fishaudio.resources.realtime")
+        with pytest.MonkeyPatch.context() as mp, Watch() as watch:
+            mp.setattr(AnyIOStream, "write", failing)
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, _ = await deadline(
+                    collect(client.tts.stream_websocket(source()), [])
+                )
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "WebSocket connection lost"
+        assert watch.unhandled == []
+        assert any(
+            r.exc_info and isinstance(r.exc_info[1], Boom) for r in caplog.records
+        )
+
+    async def test_async_the_start_message_cannot_be_written(self):
+        """The start message, the first frame after the handshake, cannot be
+        written: connection lost, the cause kept, and the text source is
+        never asked for its iterator."""
+        import httpcore
+        from httpcore._backends.anyio import AnyIOStream
+
+        write = AnyIOStream.write
+        writes: list[int] = []
+        failure = httpcore.WriteError("transport write failed")
+
+        async def failing(self: Any, buffer: bytes, timeout: Any = None) -> None:
+            if buffer[:1] == b"\x82" and not writes:  # the first binary frame
+                writes.append(len(buffer))
+                raise failure
+            await write(self, buffer, timeout)
+
+        def script(conn: Connection) -> None:
+            conn.wait_gone()
+
+        source = AsyncSource("Hello")
+        server = RealtimeServer(script)
+        with pytest.MonkeyPatch.context() as mp, Watch() as watch:
+            mp.setattr(AnyIOStream, "write", failing)
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, _ = await deadline(
+                    collect(client.tts.stream_websocket(source), [])
+                )
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "WebSocket connection lost"
+        assert isinstance(error.__cause__, WebSocketNetworkError)  # httpx-ws's own
+        assert writes  # the start message was the write that failed
+        assert source.pulled == 0
+        assert watch.unhandled == []
+
+    def test_sync_the_start_message_cannot_be_written(self):
+        """As above, sync."""
+        import httpcore
+        from httpcore._backends.sync import SyncStream
+
+        write = SyncStream.write
+        writes: list[int] = []
+        failure = httpcore.WriteError("transport write failed")
+
+        def failing(self: Any, data: bytes, timeout: Any = None) -> None:
+            if data[:1] == b"\x82" and not writes:  # the first binary frame
+                writes.append(len(data))
+                raise failure
+            write(self, data, timeout)
+
+        def script(conn: Connection) -> None:
+            conn.wait_gone()
+
+        source = SyncSource("Hello")
+        server, client = serve(script)
+        with pytest.MonkeyPatch.context() as mp, client:
+            mp.setattr(SyncStream, "write", failing)
+            error, _ = in_thread(lambda: list(client.tts.stream_websocket(source)))
+        server.stop()
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "WebSocket connection lost"
+        assert isinstance(error.__cause__, WebSocketNetworkError)  # httpx-ws's own
+        assert writes  # the start message was the write that failed
+        assert source.pulled == 0
 
     def test_sync_a_write_that_fails_is_not_hidden_by_a_later_finish(self):
         """One write fails (the text never reaches the server) while the
