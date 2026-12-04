@@ -6,9 +6,12 @@ exercise the SDK's actual transport (httpx + httpx-ws) rather than mocks of it.
 
 from __future__ import annotations
 
+import array
 import asyncio
 import contextlib
+import fcntl
 import socket
+import termios
 import threading
 import time
 from collections import deque
@@ -167,6 +170,24 @@ class Connection:
             self._sock.settimeout(5)
         return not self._pending
 
+    def wait_for_a_stalled_write(self, still: float = 0.2) -> None:
+        """Block until the client's writes have stalled: bytes it sent wait
+        unread here and have not grown for ``still`` seconds, so a write of
+        the client's is blocked on this side not reading. FIONREAD: Linux
+        and macOS."""
+        last, since = -1, time.monotonic()
+        deadline = since + 6.0
+        while time.monotonic() < deadline:
+            unread = array.array("i", [0])
+            fcntl.ioctl(self._sock.fileno(), termios.FIONREAD, unread)
+            now = time.monotonic()
+            if unread[0] != last:
+                last, since = unread[0], now
+            elif last > 0 and now - since >= still:
+                return
+            time.sleep(0.02)
+        raise TimeoutError("the client's writes did not stall")
+
     def send(self, message: dict[str, Any]) -> None:
         self._write(BytesMessage(data=ormsgpack.packb(message)))
 
@@ -239,12 +260,16 @@ class RealtimeServer:
             # connection broke for another reason and the test sees it.
             cause = e.__cause__
             assert isinstance(cause, OSError)
-            with contextlib.suppress(ClientGone, _WriteFailed, OSError):
-                self.connection.wait_gone()
-            if self.connection.close_code is None:
-                self.error = cause
+            try:
+                with contextlib.suppress(ClientGone, _WriteFailed, OSError):
+                    self.connection.wait_gone()
+            except BaseException as unexpected:  # noqa: BLE001 - e.g. a frame that does not decode
+                self.error = unexpected
             else:
-                self.connection.write_lost_to_close = cause
+                if self.connection.close_code is None:
+                    self.error = cause
+                else:
+                    self.connection.write_lost_to_close = cause
         except BaseException as e:  # noqa: BLE001 - re-raised by the test
             self.error = e
         finally:

@@ -40,7 +40,6 @@ def _serving(mock_ws, chunks):
         return await stream.__anext__()
 
     mock_ws.send_bytes = AsyncMock(side_effect=send_bytes)
-    mock_ws.send_bytes.call_args_list = sent.call_args_list
     mock_ws.receive_bytes = receive_bytes
     mock_ws.close = AsyncMock()
     yield
