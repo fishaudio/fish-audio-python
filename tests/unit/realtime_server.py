@@ -51,6 +51,10 @@ class ClientGone(Exception):
     """The client closed the connection."""
 
 
+class _WriteFailed(Exception):
+    """A write to the client failed; decided in RealtimeServer._serve."""
+
+
 # Sent with every accepted handshake, as the API does.
 ACCEPT_HEADERS = [(b"x-fish-trace-id", b"trace-123")]
 
@@ -72,9 +76,19 @@ class Connection:
         self.path: Optional[str] = None
         self.received: list[dict[str, Any]] = []
         self.close_code: Optional[int] = None
+        # A script write that failed because the client had already closed
+        # (see RealtimeServer._serve). Tests that need every write of the
+        # script to land can assert it is None.
+        self.write_lost_to_close: Optional[OSError] = None
 
     def _write(self, event: Any) -> None:
-        self._sock.sendall(self._ws.send(event))
+        self._write_bytes(self._ws.send(event))
+
+    def _write_bytes(self, data: bytes) -> None:
+        try:
+            self._sock.sendall(data)
+        except (BrokenPipeError, ConnectionResetError) as e:
+            raise _WriteFailed from e
 
     def _read(self) -> None:
         try:
@@ -159,6 +173,12 @@ class Connection:
     def send_raw(self, data: bytes) -> None:
         self._write(BytesMessage(data=data))
 
+    def send_repeated(self, message: dict[str, Any], count: int) -> None:
+        """``count`` copies of one message in a single write, so the client
+        finds them all waiting at once."""
+        frame = self._ws.send(BytesMessage(data=ormsgpack.packb(message)))
+        self._write_bytes(frame * count)
+
     def close(self, code: int = 1000, reason: str = "") -> None:
         self._write(CloseConnection(code=code, reason=reason))
 
@@ -210,6 +230,21 @@ class RealtimeServer:
             self.connection.wait_gone()
         except ClientGone:
             pass
+        except _WriteFailed as e:
+            # A write can lose the race with the client's close: the client
+            # stopped early (break, cancel, an error on its side) while the
+            # script was still sending. That is an end like ClientGone, but
+            # only if the client did close: its close frame is then already
+            # here, so read what it sent. Without a close frame the
+            # connection broke for another reason and the test sees it.
+            cause = e.__cause__
+            assert isinstance(cause, OSError)
+            with contextlib.suppress(ClientGone, _WriteFailed, OSError):
+                self.connection.wait_gone()
+            if self.connection.close_code is None:
+                self.error = cause
+            else:
+                self.connection.write_lost_to_close = cause
         except BaseException as e:  # noqa: BLE001 - re-raised by the test
             self.error = e
         finally:

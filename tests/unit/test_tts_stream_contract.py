@@ -22,7 +22,6 @@ from typing import Any, Callable
 import ormsgpack
 import pytest
 from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError
-from wsproto.events import BytesMessage
 
 from fishaudio import AsyncFishAudio, FishAudio
 from fishaudio.core import WebSocketOptions
@@ -109,10 +108,7 @@ def backlog(conn: Connection) -> None:
     while frames it never asked for are still arriving."""
     conn.recv()
     conn.recv()
-    frame = conn._ws.send(  # one write, so the client reads them all at once
-        BytesMessage(data=ormsgpack.packb({"event": "audio", "audio": b"a"}))
-    )
-    conn._sock.sendall(frame * 450)
+    conn.send_repeated({"event": "audio", "audio": b"a"}, 450)
     conn.wait_gone()
 
 
@@ -286,6 +282,7 @@ class TestNormalFinish:
         assert chunks == [b"<Hello>", b"<world>"]
         assert [m["event"] for m in conn.received] == ["start", "text", "text", "stop"]
         assert conn.close_code == 1000
+        assert conn.write_lost_to_close is None  # every server write landed
         assert watch.unhandled == []
 
     async def test_async_finish_while_the_source_waits(self):
@@ -315,6 +312,7 @@ class TestNormalFinish:
         assert result == [b"<Hello>", b"<world>"]
         assert [m["event"] for m in conn.received] == ["start", "text", "text", "stop"]
         assert conn.close_code == 1000
+        assert conn.write_lost_to_close is None  # every server write landed
 
     def test_sync_finish_while_the_source_waits(self):
         release = threading.Event()
@@ -411,8 +409,7 @@ class TestSourceRaises:
             conn.recv()
             conn.recv()
             time.sleep(0.05)
-            with contextlib.suppress(OSError):  # the client may have closed already
-                conn.send({"event": "finish", "reason": "stop"})
+            conn.send({"event": "finish", "reason": "stop"})
 
         boom = Boom("model call failed")
 
@@ -453,6 +450,45 @@ class TestSourceRaises:
             )
         await asyncio.to_thread(server.stop)
         assert isinstance(error, Exception) and not isinstance(error, WebSocketError)
+
+    async def test_async_a_base_exception_from_the_source_is_wrapped(self):
+        """Identity holds for Exception subclasses. A direct BaseException
+        subclass ends the stream with a WebSocketError that carries it."""
+
+        class Abort(BaseException):
+            pass
+
+        abort = Abort()
+
+        async def fail() -> None:
+            raise abort
+
+        server = RealtimeServer(quiet)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, elapsed = await deadline(
+                    collect(
+                        client.tts.stream_websocket(AsyncSource("Hello", then=fail)),
+                        [],
+                    )
+                )
+            await settle()
+        conn = await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "WebSocket session ended unexpectedly"
+        assert error.__cause__ is abort
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert conn.close_code == 1000
+        assert watch.unhandled == []
+
+    def test_sync_an_item_that_cannot_be_sent(self):
+        server, client = serve(quiet)
+        source = SyncSource("Hello", 42)
+        with client:
+            error, _ = in_thread(lambda: list(client.tts.stream_websocket(source)))
+        server.stop()
+        assert isinstance(error, Exception) and not isinstance(error, WebSocketError)
+        assert source.closed.wait(2)
 
     async def test_async_a_source_whose_methods_live_on_its_type(self):
         """Python looks up __aiter__ / __anext__ on the type, as `async for`
@@ -762,6 +798,68 @@ class TestCallerStops:
         assert cleanup == ["started", "finished"]
         assert watch.unhandled == []
 
+    async def test_async_a_source_whose_cleanup_fails_is_logged_not_raised(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        """Anything after the outcome is logged at debug level, never raised."""
+
+        async def source() -> Any:
+            try:
+                yield "Hello"
+                await forever()
+            finally:
+                raise Boom("cleanup failed")
+
+        server = RealtimeServer(finishing)
+        caplog.set_level(logging.DEBUG, logger="fishaudio.resources.realtime")
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                stream = client.tts.stream_websocket(source())
+                await stream.__anext__()
+                result, elapsed = await deadline(stream.aclose())
+            await settle()
+        conn = await asyncio.to_thread(server.stop)
+        assert result is None
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert conn.close_code == 1000
+        assert watch.unhandled == []
+        assert any(
+            r.exc_info and isinstance(r.exc_info[1], Boom) for r in caplog.records
+        )
+
+    def test_sync_a_source_whose_cleanup_fails_is_logged_not_raised(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        def source() -> Any:
+            try:
+                yield "Hello"
+                time.sleep(0.3)  # the caller closes the stream meanwhile
+                yield "world"  # dropped; the SDK closes the source here
+            finally:
+                raise Boom("cleanup failed")
+
+        server, client = serve(finishing)
+        caplog.set_level(logging.DEBUG, logger="fishaudio.resources.realtime")
+
+        def leave_early() -> None:
+            stream = client.tts.stream_websocket(source())
+            next(stream)
+            stream.close()
+
+        with client:
+            result, elapsed = in_thread(leave_early)
+        conn = server.stop()
+        assert result is None
+        assert elapsed < SYNC_CLOSE_LIMIT + SLACK
+        assert conn.close_code == 1000
+        logged = [r for r in caplog.records if r.exc_info]
+        for _ in range(20):  # the sender thread closes the source on its own time
+            if any(isinstance(r.exc_info[1], Boom) for r in logged):
+                break
+            time.sleep(0.05)
+            logged = [r for r in caplog.records if r.exc_info]
+        assert any(isinstance(r.exc_info[1], Boom) for r in logged)
+
     async def test_async_break_does_not_cancel_the_caller(self):
         server = RealtimeServer(finishing)
         with Watch() as watch:
@@ -998,6 +1096,45 @@ class TestNetworkDrops:
         assert str(error) != "WebSocket session ended unexpectedly"
         assert error.__cause__ is not None
 
+    async def test_async_a_write_that_fails_is_connection_lost(self):
+        """One write of text fails in the transport while the server keeps
+        sending audio and then finishes. Same as sync: connection lost, with
+        the transport's error kept as the cause."""
+        import httpcore
+        from httpcore._backends.anyio import AnyIOStream
+
+        write = AnyIOStream.write
+        failure = httpcore.WriteError("transport write failed")
+        failed = threading.Event()
+
+        async def failing(self: Any, buffer: bytes, timeout: Any = None) -> None:
+            if len(buffer) > 500:  # the text item, not the start message
+                failed.set()
+                raise failure
+            await write(self, buffer, timeout)
+
+        def keeps_talking(conn: Connection) -> None:
+            conn.recv()
+            assert failed.wait(2)
+            for _ in range(16):
+                conn.send({"event": "audio", "audio": b"a"})
+                time.sleep(0.05)
+            conn.send({"event": "finish", "reason": "stop"})
+
+        server = RealtimeServer(keeps_talking)
+        with pytest.MonkeyPatch.context() as mp, Watch() as watch:
+            mp.setattr(AnyIOStream, "write", failing)
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, _ = await deadline(
+                    collect(client.tts.stream_websocket(AsyncSource("x" * 700)), [])
+                )
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "WebSocket connection lost"
+        assert error.__cause__ is not None
+        assert watch.unhandled == []
+
     def test_sync_a_write_that_fails_is_not_hidden_by_a_later_finish(self):
         """One write fails (the text never reaches the server) while the
         server keeps sending audio and then finishes. The caller must not get
@@ -1018,11 +1155,10 @@ class TestNetworkDrops:
         def keeps_talking(conn: Connection) -> None:
             conn.recv()
             assert failed.wait(2)
-            with contextlib.suppress(OSError):  # the client may have closed
-                for _ in range(16):
-                    conn.send({"event": "audio", "audio": b"a"})
-                    time.sleep(0.05)
-                conn.send({"event": "finish", "reason": "stop"})
+            for _ in range(16):
+                conn.send({"event": "audio", "audio": b"a"})
+                time.sleep(0.05)
+            conn.send({"event": "finish", "reason": "stop"})
 
         server, client = serve(keeps_talking)
         with pytest.MonkeyPatch.context() as mp, client:

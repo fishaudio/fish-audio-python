@@ -160,9 +160,16 @@ def _connection_lost(error: BaseException) -> WebSocketError:
 _RUNNING: set[asyncio.Future[Any]] = set()
 
 
+def _exc_info(error: BaseException) -> tuple[Any, BaseException, Any]:
+    # As a tuple: logging drops an exception object that is falsy.
+    return type(error), error, error.__traceback__
+
+
 def _retrieve_exception(task: asyncio.Future[Any]) -> None:
-    if not task.cancelled() and task.exception() is not None:
-        logger.debug("Background task failed", exc_info=task.exception())
+    if not task.cancelled():
+        error = task.exception()
+        if error is not None:
+            logger.debug("Background task failed", exc_info=_exc_info(error))
 
 
 def _keep(task: asyncio.Future[Any]) -> None:
@@ -211,7 +218,7 @@ class AsyncTTSSession:
         """Record how the session ends: None for a normal end. The first one wins."""
         if self._outcome.done():
             if error is not None and not isinstance(error, asyncio.CancelledError):
-                logger.debug("After the stream had ended", exc_info=error)
+                logger.debug("After the stream had ended", exc_info=_exc_info(error))
             return
         self._outcome.set_result(error)
         self._wake.set()
@@ -441,9 +448,6 @@ class SyncTTSSession:
         self._ended = False
         self._error: Optional[BaseException] = None
 
-    def done(self) -> bool:
-        return self._ended
-
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins."""
         with self._lock:
@@ -451,7 +455,7 @@ class SyncTTSSession:
                 self._ended, self._error = True, error
                 return
         if error is not None:
-            logger.debug("After the stream had ended", exc_info=error)
+            logger.debug("After the stream had ended", exc_info=_exc_info(error))
 
     def receive(self, ws: WebSocketSession) -> Iterator[bytes]:
         while not self._ended:
