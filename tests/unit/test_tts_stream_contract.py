@@ -1658,8 +1658,11 @@ class TestWriteFailsAfterServerError:
 
     def test_sync_an_error_not_read_yet_when_a_write_fails(self):
         """The caller is busy with a chunk while the server reports its error
-        and the connection drops; the next write fails before the SDK has
-        read the error. Contract: that is situation 7, "connection lost"."""
+        and the connection drops, and the sender keeps writing. Contract:
+        "connection lost" when the write hits the dropped socket first; the
+        server's own error when httpx-ws noticed the drop first (the write is
+        then refused and the reader reads the error that came before the
+        drop). Never a normal end."""
 
         def chatty() -> Any:
             while True:
@@ -1675,8 +1678,12 @@ class TestWriteFailsAfterServerError:
             error, _ = in_thread(late_caller)
         server.stop()
         assert isinstance(error, WebSocketError)
-        assert str(error) == "WebSocket connection lost"
-        assert error.__cause__ is not None
+        assert str(error) in (
+            "WebSocket connection lost",
+            "WebSocket stream failed: Reference not found",
+        )
+        if str(error) == "WebSocket connection lost":
+            assert error.__cause__ is not None
 
 
 # The close is bounded even when the server has stopped reading

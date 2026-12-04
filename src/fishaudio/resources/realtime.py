@@ -26,6 +26,7 @@ from httpx_ws import (
     WebSocketInvalidTypeReceived,
     WebSocketSession,
 )
+from wsproto.utilities import LocalProtocolError
 
 from fishaudio.core.websocket_options import disconnect_message
 from fishaudio.exceptions import WebSocketError
@@ -163,6 +164,16 @@ def _special(obj: Any, name: str) -> Any:
     raise TypeError(
         f"'async for' requires an object with {name} method, got {type(obj).__name__}"
     )
+
+
+# _write_refused: a write that wsproto refuses (LocalProtocolError) never
+# reached the socket: the connection was already closing. Whoever closed it
+# gives the reason: httpx-ws queues one for the reader each time it closes on
+# its own (a message over the size limit, a stream error, a keepalive
+# timeout), the server's close frame reaches the reader, and the SDK closes
+# only after the outcome. So the sender just stops; recording "connection
+# lost" here would race that reason (httpx-ws closes before it queues it). A
+# write that fails on the socket raises WebSocketNetworkError and is recorded.
 
 
 def _connection_lost(error: BaseException) -> WebSocketError:
@@ -439,6 +450,8 @@ class AsyncTTSSession:
     async def _write(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
         try:
             await ws.send_bytes(data)
+        except LocalProtocolError:
+            return False  # already closing: see _write_refused
         except Exception as e:  # noqa: BLE001 - recorded as the outcome
             self.record(_connection_lost(e))
             return False
@@ -542,6 +555,8 @@ class SyncTTSSession:
     def _write(self, ws: WebSocketSession, data: bytes) -> bool:
         try:
             ws.send_bytes(data)
+        except LocalProtocolError:
+            return False  # already closing: see _write_refused
         except Exception as e:  # noqa: BLE001 - recorded as the outcome
             self.record(_connection_lost(e))
             return False
