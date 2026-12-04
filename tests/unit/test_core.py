@@ -84,6 +84,14 @@ class TestWebSocketOptions:
         assert kwargs == {"keepalive_ping_timeout_seconds": 60.0}
         assert "keepalive_ping_interval_seconds" not in kwargs
 
+    def test_to_httpx_ws_kwargs_does_not_add_defaults(self):
+        """A caller merging the result over its own defaults keeps them."""
+        merged = {
+            "max_message_size_bytes": 90000,
+            **WebSocketOptions(queue_size=2).to_httpx_ws_kwargs(),
+        }
+        assert merged == {"max_message_size_bytes": 90000, "queue_size": 2}
+
     def test_to_httpx_ws_kwargs_no_options(self):
         """Test to_httpx_ws_kwargs with no options set."""
         options = WebSocketOptions()

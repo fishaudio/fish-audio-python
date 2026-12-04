@@ -6,6 +6,7 @@ from typing import Any, Optional
 import ormsgpack
 from httpx_ws import WebSocketDisconnect
 
+from fishaudio.core.websocket_options import disconnect_message
 from fishaudio.exceptions import WebSocketError
 
 
@@ -62,7 +63,9 @@ def iter_websocket_audio(ws) -> Iterator[bytes]:
         Audio bytes
 
     Raises:
-        WebSocketError: On disconnect or error finish event
+        WebSocketError: On disconnect or error finish event; a message larger
+            than ``WebSocketOptions.max_message_size_bytes`` gives one that
+            names that option
     """
     while True:
         try:
@@ -76,8 +79,8 @@ def iter_websocket_audio(ws) -> Iterator[bytes]:
             if audio is not None:
                 yield audio
 
-        except WebSocketDisconnect:
-            raise WebSocketError("WebSocket disconnected unexpectedly")
+        except WebSocketDisconnect as e:
+            raise WebSocketError(disconnect_message(e.code, e.reason)) from e
 
 
 async def aiter_websocket_audio(ws) -> AsyncIterator[bytes]:
@@ -94,7 +97,9 @@ async def aiter_websocket_audio(ws) -> AsyncIterator[bytes]:
         Audio bytes
 
     Raises:
-        WebSocketError: On disconnect or error finish event
+        WebSocketError: On disconnect or error finish event; a message larger
+            than ``WebSocketOptions.max_message_size_bytes`` gives one that
+            names that option
     """
     while True:
         try:
@@ -108,5 +113,5 @@ async def aiter_websocket_audio(ws) -> AsyncIterator[bytes]:
             if audio is not None:
                 yield audio
 
-        except WebSocketDisconnect:
-            raise WebSocketError("WebSocket disconnected unexpectedly")
+        except WebSocketDisconnect as e:
+            raise WebSocketError(disconnect_message(e.code, e.reason)) from e
