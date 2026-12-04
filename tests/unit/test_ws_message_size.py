@@ -190,3 +190,51 @@ def test_async_tts_source_still_sending_after_the_close() -> None:
     finally:
         server.close()
     assert "max_message_size_bytes" in str(error)
+
+
+def _legacy():
+    try:
+        import fish_audio_sdk
+    except TypeError:  # legacy schemas use `X | None`, which fails on 3.9
+        pytest.skip("fish_audio_sdk does not import on this Python version")
+    return fish_audio_sdk
+
+
+def _legacy_script(conn: Connection) -> None:
+    while conn.recv().get("event") != "stop":
+        pass
+    conn.send({"event": "audio", "audio": b"\x01" * BIG})
+    conn.send({"event": "finish", "reason": "stop"})
+
+
+def test_legacy_session_receives_a_large_message():
+    sdk = _legacy()
+    server = RealtimeServer(_legacy_script)
+    try:
+        with sdk.WebSocketSession("k", base_url=server.url) as session:
+            audio = b"".join(session.tts(sdk.TTSRequest(text=""), iter(["Hello"])))
+        server.stop()
+    finally:
+        server.close()
+    assert len(audio) == BIG
+
+
+def test_async_legacy_session_receives_a_large_message():
+    sdk = _legacy()
+    server = RealtimeServer(_legacy_script)
+
+    async def text():
+        yield "Hello"
+
+    async def run() -> bytes:
+        async with sdk.AsyncWebSocketSession("k", base_url=server.url) as session:
+            return b"".join(
+                [c async for c in session.tts(sdk.TTSRequest(text=""), text())]
+            )
+
+    try:
+        audio = asyncio.run(run())
+        server.stop()
+    finally:
+        server.close()
+    assert len(audio) == BIG

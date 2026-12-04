@@ -7,6 +7,7 @@ import ormsgpack
 from httpx_ws import WebSocketDisconnect, aconnect_ws, connect_ws
 
 from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core.websocket_options import httpx_ws_kwargs
 
 from .exceptions import WebSocketErr
 from .io import LEGACY_USER_AGENT
@@ -51,6 +52,8 @@ class WebSocketSession:
             "/v1/tts/live",
             client=self._client,
             headers={"model": backend},
+            # The API's audio messages exceed httpx-ws's own 64 KiB default.
+            **httpx_ws_kwargs(None),
         ) as ws:
 
             def sender():
@@ -130,6 +133,8 @@ class AsyncWebSocketSession:
             "/v1/tts/live",
             client=self._client,
             headers={"model": backend},
+            # The API's audio messages exceed httpx-ws's own 64 KiB default.
+            **httpx_ws_kwargs(None),
         ) as ws:
 
             async def sender():
