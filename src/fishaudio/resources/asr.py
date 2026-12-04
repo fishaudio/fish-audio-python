@@ -1,8 +1,9 @@
 """ASR (Automatic Speech Recognition) namespace client."""
 
-from collections.abc import AsyncIterable, Iterable
-from typing import Optional, Union
+from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
+from typing import Any, Optional, Union
 
+import httpx
 import ormsgpack
 from httpx_ws import aconnect_ws, connect_ws
 from pydantic import TypeAdapter
@@ -17,6 +18,7 @@ from fishaudio.core import (
 from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.types import (
     ASRContext,
+    ASRDiarize,
     ASRRealtimeConfig,
     ASRRealtimeControl,
     ASRResponse,
@@ -30,6 +32,7 @@ from fishaudio.types.shared import (
     DEPRECATED_ASR_MODELS,
     _set_response_headers,
     warn_if_deprecated_model,
+    warn_if_no_asr_model,
 )
 
 from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStream
@@ -47,6 +50,65 @@ def _requested_model(
         if name.lower() == "model":
             return value
     return None
+
+
+def _sent_model(
+    model: Optional[str],
+    request_options: Optional[RequestOptions],
+    client_headers: httpx.Headers,
+) -> Optional[str]:
+    """Return the model header the request sends, as httpx will merge it.
+
+    The method argument wins, then a model header in request_options, then a
+    model header on the httpx client itself. Each one is skipped only when it
+    is absent (None), so an empty value is sent as it is.
+    """
+    requested = _requested_model(model, request_options)
+    if requested is not None:
+        return requested
+    return client_headers.get("model")
+
+
+def _transcribe_options(
+    *,
+    tag_audio_events: Optional[bool],
+    diarize: Optional[ASRDiarize],
+    num_speakers: Optional[int],
+    min_speakers: Optional[int],
+    max_speakers: Optional[int],
+    text_format: Optional[ASRTextFormat],
+    verbatim: Optional[bool],
+    keyterms: Optional[Sequence[str]],
+) -> dict[str, Any]:
+    """The Pro model fields of POST /v1/asr that the caller set.
+
+    A field left as None is not sent, so the API applies its default. The API
+    checks the values and the combinations (it ignores a field the model does
+    not use), so they are sent as given.
+    """
+    if keyterms is not None and (
+        isinstance(keyterms, (str, bytes, Mapping))
+        or not isinstance(keyterms, Sequence)
+    ):
+        # list() would turn a string into one term per character and a dict
+        # into its keys, and the API would accept either. The message leaves
+        # the value out: a glossary can hold customer or product names.
+        raise TypeError(
+            "keyterms takes a list of terms, for example ['Fish Audio'], "
+            f"not {type(keyterms).__name__}"
+        )
+    options: dict[str, Any] = {
+        "tag_audio_events": tag_audio_events,
+        "diarize": diarize,
+        "num_speakers": num_speakers,
+        "min_speakers": min_speakers,
+        "max_speakers": max_speakers,
+        "text_format": text_format,
+        "verbatim": verbatim,
+        # MessagePack sends a list as an array, which the API requires.
+        "keyterms": list(keyterms) if keyterms is not None else None,
+    }
+    return {name: value for name, value in options.items() if value is not None}
 
 
 # Checks the direct text_format argument as ASRResults(text_format=...) would,
@@ -101,6 +163,14 @@ class ASRClient:
         audio: bytes,
         language: Optional[str] = OMIT,
         include_timestamps: bool = True,
+        tag_audio_events: Optional[bool] = None,
+        diarize: Optional[ASRDiarize] = None,
+        num_speakers: Optional[int] = None,
+        min_speakers: Optional[int] = None,
+        max_speakers: Optional[int] = None,
+        text_format: Optional[ASRTextFormat] = None,
+        verbatim: Optional[bool] = None,
+        keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> ASRResponse:
@@ -112,14 +182,39 @@ class ASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
-            model: ASR model, e.g. "transcribe-1-pro" (recommended). Sent as the
+            tag_audio_events: Pro models. False removes emotion and vocal-event
+                cues such as ``[laughter]`` from the text and speaker turns.
+                Server default: True
+            diarize: Pro models. False removes the ``<|speaker:N|>`` markers
+                from the text and omits speaker turns. Server default: "auto"
+            num_speakers: Pro models. Expected number of speakers, a
+                best-effort hint. Not with min_speakers, max_speakers or
+                diarize=False
+            min_speakers: Pro models. Lower bound on the number of speakers
+            max_speakers: Pro models. Upper bound on the number of speakers
+            text_format: transcribe-2-pro. "written" (default) or "spoken"
+                numbers, dates, times and amounts
+            verbatim: transcribe-2-pro. False asks the model to leave out
+                filler sounds, stutters and false starts. Server default: True
+            keyterms: transcribe-2-pro. Up to 128 words or short phrases, such
+                as names and products, to spell as listed. With keyterms, the
+                API may not follow text_format="spoken" or verbatim=False
+            model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
-                If not provided and request_options sets no ``model`` header, the
-                request runs on the API's default model, transcribe-1.
+                When the outgoing request carries no ``model`` header (from
+                this argument, request_options, or headers set on a custom
+                httpx client), it runs on the API's default model, transcribe-1.
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
-                with no ``model`` header, are served by transcribe-1-pro.
-                Passing "transcribe-1" emits a FutureWarning.
+                with no ``model`` header, are served by transcribe-2-pro.
+                A request that carries no model, or an empty one, emits a
+                FutureWarning; pass a model (this argument or a ``model``
+                header) to silence it. A model that only an httpx request
+                hook adds is not seen, so such a request still gets it.
+                "transcribe-1" given as
+                ``model``, or as a ``model`` header in request_options when
+                ``model`` is not given, emits a FutureWarning; one set only
+                in a custom httpx client's headers is not seen.
             request_options: Request-level overrides
 
         Returns:
@@ -134,15 +229,26 @@ class ASRClient:
                 audio_bytes = f.read()
 
             result = client.asr.transcribe(
-                audio=audio_bytes, model="transcribe-1-pro"
+                audio=audio_bytes, model="transcribe-2-pro"
             )
             print(result.text)
             for segment in result.segments:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
+
+            # Plain transcript on transcribe-2-pro: no speaker markers, no cues
+            plain = client.asr.transcribe(
+                audio=audio_bytes,
+                model="transcribe-2-pro",
+                diarize=False,
+                tag_audio_events=False,
+            )
+            print(plain.text)
             ```
         """
-        warn_if_deprecated_model(
-            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
+        requested = _requested_model(model, request_options)
+        warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
+        warn_if_no_asr_model(
+            _sent_model(model, request_options, self._client.client.headers)
         )
 
         # Build request payload
@@ -150,6 +256,16 @@ class ASRClient:
             "audio": audio,
             "ignore_timestamps": not include_timestamps,
             **({"language": language} if language is not OMIT else {}),
+            **_transcribe_options(
+                tag_audio_events=tag_audio_events,
+                diarize=diarize,
+                num_speakers=num_speakers,
+                min_speakers=min_speakers,
+                max_speakers=max_speakers,
+                text_format=text_format,
+                verbatim=verbatim,
+                keyterms=keyterms,
+            ),
         }
 
         # Make request
@@ -308,6 +424,14 @@ class AsyncASRClient:
         audio: bytes,
         language: Optional[str] = OMIT,
         include_timestamps: bool = True,
+        tag_audio_events: Optional[bool] = None,
+        diarize: Optional[ASRDiarize] = None,
+        num_speakers: Optional[int] = None,
+        min_speakers: Optional[int] = None,
+        max_speakers: Optional[int] = None,
+        text_format: Optional[ASRTextFormat] = None,
+        verbatim: Optional[bool] = None,
+        keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> ASRResponse:
@@ -319,14 +443,39 @@ class AsyncASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
-            model: ASR model, e.g. "transcribe-1-pro" (recommended). Sent as the
+            tag_audio_events: Pro models. False removes emotion and vocal-event
+                cues such as ``[laughter]`` from the text and speaker turns.
+                Server default: True
+            diarize: Pro models. False removes the ``<|speaker:N|>`` markers
+                from the text and omits speaker turns. Server default: "auto"
+            num_speakers: Pro models. Expected number of speakers, a
+                best-effort hint. Not with min_speakers, max_speakers or
+                diarize=False
+            min_speakers: Pro models. Lower bound on the number of speakers
+            max_speakers: Pro models. Upper bound on the number of speakers
+            text_format: transcribe-2-pro. "written" (default) or "spoken"
+                numbers, dates, times and amounts
+            verbatim: transcribe-2-pro. False asks the model to leave out
+                filler sounds, stutters and false starts. Server default: True
+            keyterms: transcribe-2-pro. Up to 128 words or short phrases, such
+                as names and products, to spell as listed. With keyterms, the
+                API may not follow text_format="spoken" or verbatim=False
+            model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
-                If not provided and request_options sets no ``model`` header, the
-                request runs on the API's default model, transcribe-1.
+                When the outgoing request carries no ``model`` header (from
+                this argument, request_options, or headers set on a custom
+                httpx client), it runs on the API's default model, transcribe-1.
                 transcribe-1 is deprecated and will be retired on December 31,
                 2026; after that date, the requests it serves, including those
-                with no ``model`` header, are served by transcribe-1-pro.
-                Passing "transcribe-1" emits a FutureWarning.
+                with no ``model`` header, are served by transcribe-2-pro.
+                A request that carries no model, or an empty one, emits a
+                FutureWarning; pass a model (this argument or a ``model``
+                header) to silence it. A model that only an httpx request
+                hook adds is not seen, so such a request still gets it.
+                "transcribe-1" given as
+                ``model``, or as a ``model`` header in request_options when
+                ``model`` is not given, emits a FutureWarning; one set only
+                in a custom httpx client's headers is not seen.
             request_options: Request-level overrides
 
         Returns:
@@ -341,15 +490,26 @@ class AsyncASRClient:
                 audio_bytes = await f.read()
 
             result = await client.asr.transcribe(
-                audio=audio_bytes, model="transcribe-1-pro"
+                audio=audio_bytes, model="transcribe-2-pro"
             )
             print(result.text)
             for segment in result.segments:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
+
+            # Plain transcript on transcribe-2-pro: no speaker markers, no cues
+            plain = await client.asr.transcribe(
+                audio=audio_bytes,
+                model="transcribe-2-pro",
+                diarize=False,
+                tag_audio_events=False,
+            )
+            print(plain.text)
             ```
         """
-        warn_if_deprecated_model(
-            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
+        requested = _requested_model(model, request_options)
+        warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
+        warn_if_no_asr_model(
+            _sent_model(model, request_options, self._client.client.headers)
         )
 
         # Build request payload
@@ -357,6 +517,16 @@ class AsyncASRClient:
             "audio": audio,
             "ignore_timestamps": not include_timestamps,
             **({"language": language} if language is not OMIT else {}),
+            **_transcribe_options(
+                tag_audio_events=tag_audio_events,
+                diarize=diarize,
+                num_speakers=num_speakers,
+                min_speakers=min_speakers,
+                max_speakers=max_speakers,
+                text_format=text_format,
+                verbatim=verbatim,
+                keyterms=keyterms,
+            ),
         }
 
         # Make request

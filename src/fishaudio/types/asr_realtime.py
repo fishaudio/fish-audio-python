@@ -4,9 +4,10 @@ from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict
 
+from .asr import ASRTextFormat
+
 ASRSampleRate = Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]
 TurnDetectionMode = Literal["auto", "vad", "manual"]
-ASRTextFormat = Literal["spoken", "written"]
 
 
 # Session configuration

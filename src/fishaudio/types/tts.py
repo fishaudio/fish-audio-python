@@ -3,7 +3,14 @@
 from typing import Annotated, Literal, Optional
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_serializer,
+    model_serializer,
+)
 
 from .shared import AudioFormat, LatencyMode, _get_response_headers
 
@@ -66,9 +73,15 @@ class TTSConfig(BaseModel):
         mp3_bitrate: MP3 bitrate in kbps. Options: 64, 128, 192. Default: 128
         opus_bitrate: Opus bitrate in kbps. Options: -1000, 24, 32, 48, 64. Default: 32
         normalize: Whether to normalize/clean the input text. Default: True
+        language: BCP-47 tag of the text's language, such as "en", "es-MX" or "zh-CN".
+            Only changes how text normalization spells out numbers, dates, units
+            and symbols (and word-timestamp alignment); it does not change the
+            voice or accent. Sent as given; the API checks it. Default: None
+            (not sent, the API detects the language of each chunk)
         chunk_length: Characters per generation chunk. Range: 100-300. Default: 200.
             Lower values = faster initial response, higher values = better quality
-        latency: Generation mode. Options: "normal" (higher quality), "balanced" (faster). Default: "balanced"
+        latency: Generation mode. Options: "normal" (higher quality), "balanced" (faster),
+            "low" (earlier first audio on s3-pro). Default: "balanced"
         reference_id: Voice model ID from fish.audio (e.g., "802e3bc2b27e49c2995d23ef70e6ac89").
             Find IDs in voice URLs or via voices.list()
         references: List of reference audio samples for instant voice cloning. Default: []
@@ -89,6 +102,7 @@ class TTSConfig(BaseModel):
     mp3_bitrate: Literal[64, 128, 192] = 128
     opus_bitrate: Literal[-1000, 24, 32, 48, 64] = 32
     normalize: bool = True
+    language: Optional[str] = None
 
     # Generation settings
     chunk_length: Annotated[int, Field(ge=100, le=300, strict=True)] = 200
@@ -128,7 +142,10 @@ class TTSRequest(BaseModel):
         references: List of reference audio samples for voice cloning. Default: []
         reference_id: Voice model ID for using a specific voice. Default: None
         normalize: Whether to normalize/clean the input text. Default: True
+        language: BCP-47 tag of the text's language for text normalization.
+            Default: None, which leaves the field out of the request
         latency: Generation mode. Options: "normal", "balanced". Default: "balanced"
+            "low" is also accepted; it gives earlier first audio on s3-pro.
         prosody: Speech speed and volume settings. Default: None
         top_p: Nucleus sampling for token selection. Range: 0.0-1.0. Default: 0.7
         temperature: Randomness in generation. Range: 0.0-1.0. Default: 0.7
@@ -148,6 +165,7 @@ class TTSRequest(BaseModel):
     references: list[ReferenceAudio] = []
     reference_id: Optional[str] = None
     normalize: bool = True
+    language: Optional[str] = None
     latency: LatencyMode = "balanced"
     prosody: Optional[Prosody] = None
     top_p: Annotated[float, Field(ge=0.0, le=1.0)] = 0.7
@@ -162,6 +180,18 @@ class TTSRequest(BaseModel):
     def _opus_bitrate_bps(self, value: int) -> int:
         # The API takes opus_bitrate in bps (24000, 32000, ...); -1000 means auto.
         return value * 1000 if value > 0 else value
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_language(self, handler: SerializerFunctionWrapHandler):
+        # An unset language must not reach the API as null, including in the
+        # WebSocket start event, which is serialized without exclude_none.
+        # No return annotation: Pydantic would publish it as the
+        # serialization schema in place of the model's fields.
+        data = handler(self)
+        # getattr: a request pickled before language existed has no attribute.
+        if getattr(self, "language", None) is None:
+            data.pop("language", None)
+        return data
 
 
 # WebSocket event types for streaming TTS

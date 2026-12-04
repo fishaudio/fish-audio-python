@@ -30,7 +30,7 @@ The official Python library for the Fish Audio API
 ```bash
 pip install fish-audio-sdk
 
-# With audio playback utilities
+# To play audio without FFmpeg (adds sounddevice and soundfile)
 pip install "fish-audio-sdk[utils]"
 ```
 
@@ -56,15 +56,12 @@ client = FishAudio(api_key="your_api_key")
 
 ```python
 from fishaudio import FishAudio
-from fishaudio.utils import play, save
+from fishaudio.utils import save
 
 client = FishAudio()
 
-# Generate audio
+# Generate audio (MP3 by default) and save it to a file
 audio = client.tts.convert(text="Hello, world!")
-
-# Play or save
-play(audio)
 save(audio, "output.mp3")
 ```
 
@@ -73,17 +70,29 @@ save(audio, "output.mp3")
 ```python
 import asyncio
 from fishaudio import AsyncFishAudio
-from fishaudio.utils import play, save
+from fishaudio.utils import save
 
 
 async def main():
     client = AsyncFishAudio()
     audio = await client.tts.convert(text="Hello, world!")
-    play(audio)
     save(audio, "output.mp3")
 
 
 asyncio.run(main())
+```
+
+**Playing the audio (optional):** `play` runs the `ffplay` program from [FFmpeg](https://ffmpeg.org/download.html), which must be on your `PATH`; without it, `play` raises `DependencyError`. To play without FFmpeg, install the `[utils]` extra (on Linux, `sounddevice` also needs the PortAudio library, such as `libportaudio2`) and pass `use_ffmpeg=False`.
+
+```python
+from fishaudio.utils import play
+
+with open("output.mp3", "rb") as f:
+    audio = f.read()
+
+play(audio)  # needs ffplay on PATH
+# Or, without FFmpeg, after pip install "fish-audio-sdk[utils]":
+# play(audio, use_ffmpeg=False)
 ```
 
 ## Core Features
@@ -93,16 +102,21 @@ asyncio.run(main())
 **Selecting a model:**
 
 ```python
-# Recommended for production
-production_audio = client.tts.convert(
-    text="Production speech",
+# S3 Pro ("s3-pro") is used when no model is set
+audio = client.tts.convert(text="Default model speech")
+
+# S2.1 Pro: the default in 1.7.x and earlier
+s21_audio = client.tts.convert(
+    text="S2.1 Pro speech",
     model="s2.1-pro",
 )
 
-# Free to use, including on a new account with no API credit
+# S3 Pro Free: the same model at $0 under fair-use limits, for testing and
+# prototyping, including on a $0 API balance. The earlier name "s2.1-pro-free"
+# is still accepted and is served by s3-pro-free.
 free_audio = client.tts.convert(
     text="Free speech",
-    model="s2.1-pro-free",
+    model="s3-pro-free",
 )
 
 # Drama 3: our most expressive model (uses API credit)
@@ -130,6 +144,21 @@ audio = client.tts.convert(
 )
 ```
 
+**Language of the text:**
+
+```python
+# On s2.1-pro, "$300" is read as pesos with es-MX and as dólares with es.
+# s3-pro, the default, normalizes a regional tag with its base language and
+# reads this "$300" as pesos with es and es-MX alike.
+audio = client.tts.convert(
+    text="La entrada cuesta $300.",
+    model="s2.1-pro",
+    language="es-MX",
+)
+```
+
+`language` is a BCP-47 tag such as `en`, `es-MX` or `zh-CN`. Regional conventions (`es-MX` against `es`) apply on `s2.1-pro`, `s2-pro` and `s1`; `s3-pro` reads a regional tag as its base language. It only changes how numbers, dates, units and symbols are spelled out before synthesis (and word-timestamp alignment); it does not change the voice or accent. Without it, the API detects the language of each chunk, which is also the right choice for text that mixes languages. It is accepted by every text-to-speech method and by `TTSConfig`; on `stream_websocket` it applies to the whole session. See [supported normalization languages](https://docs.fish.audio/features/text-to-speech#supported-normalization-languages).
+
 **Reusable configuration:**
 
 ```python
@@ -139,7 +168,7 @@ config = TTSConfig(
     prosody=Prosody(speed=1.2, volume=-5),
     reference_id="933563129e564b19a115bedd57b7406a",
     format="wav",
-    latency="balanced",
+    latency="balanced",  # or "normal" (quality), "low" (earlier first audio on s3-pro)
 )
 
 # Reuse across generations
@@ -177,32 +206,45 @@ with client.tts.stream_with_timestamps(text="Long content...", format="opus") as
 
 Text without words (only punctuation, or a sound tag such as `[sigh]`) still produces audio, but the API has no timings for it: `segments` is then empty and `result.duration` is `None`.
 
-`s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s2.1-pro` and `transcribe-1-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
+`s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s3-pro` and `transcribe-2-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. A transcription that names no model runs on the API's default model (`transcribe-1` until it is retired, `transcribe-2-pro` after) and emits a `FutureWarning`, shown as the deprecation warnings above are; pass a model (the `model` argument or a `model` header) to silence it. Write the model ID exactly, for example `transcribe-2-pro`: the API runs a name it does not know on its default model, and the SDK does not check names. A model that only an httpx request hook or auth flow adds is not seen, so such a request still gets the warning; if you also turn warnings into errors, pass `model` in the call. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/text-to-speech)
 
 ### Speech-to-Text
 
 ```python
-# transcribe-1-pro is the recommended model; without model, the request runs on transcribe-1,
-# which is deprecated and will be retired on December 31, 2026.
+# transcribe-2-pro is the recommended model; without model, the request runs on transcribe-1,
+# which is deprecated and will be retired on December 31, 2026 (then served by transcribe-2-pro),
+# and emits a FutureWarning.
 with open("meeting.wav", "rb") as f:
-    result = client.asr.transcribe(audio=f.read(), model="transcribe-1-pro")
+    result = client.asr.transcribe(audio=f.read(), model="transcribe-2-pro")
 
-# On transcribe-1-pro, text keeps <|speaker:N|> markers; speaker_turns has clean text per speaker.
+# On transcribe-2-pro, text keeps <|speaker:N|> markers; speaker_turns has clean text per speaker.
 print(result.text)
 
 # Word-level timestamps
 for segment in result.segments:
     print(f"[{segment.start:.2f}s - {segment.end:.2f}s] {segment.text}")
 
-# Speaker turns (transcribe-1-pro, returned with timestamps)
+# Speaker turns (transcribe-2-pro, returned with timestamps)
 for turn in result.speaker_turns or []:
     print(f"[{turn.start:.2f}s - {turn.end:.2f}s] {turn.speaker}: {turn.text}")
 
 # Language of the transcript, when the API returns it
 print(result.language_code)  # e.g. "en"
+
+# Plain transcript on transcribe-2-pro: no speaker markers, no cues such as [laughter]
+with open("meeting.wav", "rb") as f:
+    plain = client.asr.transcribe(
+        audio=f.read(),
+        model="transcribe-2-pro",
+        diarize=False,
+        tag_audio_events=False,
+    )
+print(plain.text)
 ```
+
+The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (speaker-count hints), and `transcribe-2-pro` takes `text_format="spoken"` (numbers in words), `verbatim=False` (asks the model to leave out fillers and false starts) and `keyterms=["Fish Audio", ...]` (terms to spell as listed). Options left as `None` are not sent; the API ignores those a model does not use.
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/speech-to-text)
 
@@ -375,9 +417,9 @@ client = FishAudio(httpx_client=http_client)
 
 ```python
 from fishaudio.exceptions import (
+    APIError,
     AuthenticationError,
     RateLimitError,
-    ValidationError,
     FishAudioError,
 )
 
@@ -387,11 +429,14 @@ except AuthenticationError:
     print("Invalid API key")
 except RateLimitError:
     print("Rate limit exceeded")
-except ValidationError as e:
-    print(f"Invalid request: {e}")
+except APIError as e:
+    # Any other error response, such as 400 for a request the API rejects
+    print(f"API error {e.status}: {e.message}")
 except FishAudioError as e:
-    print(f"API error: {e}")
+    print(f"Error: {e}")
 ```
+
+A value the SDK can check before sending, such as a `speed` outside 0.5 to 2.0, raises pydantic's `ValidationError` instead, and no request is sent. `fishaudio.exceptions.ValidationError` is not raised by the SDK.
 
 Every `APIError` carries the headers of the error response. When you contact support, include the trace id and the error code. Either can be absent.
 

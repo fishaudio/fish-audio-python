@@ -392,6 +392,17 @@ class TestSyncTimestamps:
         )
         assert seen["timeout"]["read"] == 12.5
 
+    def test_default_model_is_s3_pro(self):
+        seen = {}
+
+        def handler(request):
+            seen["request"] = request
+            return httpx.Response(200, stream=_SyncBody(BODY))
+
+        _sync_tts(handler).stream_with_timestamps(text="Hello world.").close()
+
+        assert seen["request"].headers["model"] == "s3-pro"
+
 
 class TestAsyncTimestamps:
     async def test_request_path_and_headers(self):
@@ -411,6 +422,18 @@ class TestAsyncTimestamps:
         assert request.headers["content-type"] == "application/msgpack"
         assert request.headers["model"] == "s2-pro"
         assert ormsgpack.unpackb(request.content)["format"] == "wav"
+
+    async def test_default_model_is_s3_pro(self):
+        seen = {}
+
+        def handler(request):
+            seen["request"] = request
+            return httpx.Response(200, stream=_AsyncBody(BODY))
+
+        stream = await _async_tts(handler).stream_with_timestamps(text="Hello world.")
+        await stream.aclose()
+
+        assert seen["request"].headers["model"] == "s3-pro"
 
     async def test_events_are_typed_and_arrive_incrementally(self):
         body = _AsyncBody(BODY)

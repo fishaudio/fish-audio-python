@@ -24,28 +24,30 @@ CAFE_UTF16_NO_BOM = "caf\u00e9".encode("utf-16-be")
 CAFE_UTF32_NO_BOM = "caf\u00e9".encode("utf-32-be")
 NESTED = b"[" * 2000 + b"0" + b"]" * 2000
 
-# (body, content type, expected message, expected body text)
+# (body, content type, expected message, expected body text). None means the
+# status phrase: a JSON body that is neither the API's message nor validation
+# entries is never shown; the body keeps it.
 BODIES = [
-    pytest.param(b"null", "application/json", "null", "null", id="null"),
-    pytest.param(b"[]", "application/json", "[]", "[]", id="empty-list"),
+    pytest.param(b"null", "application/json", None, "null", id="null"),
+    pytest.param(b"[]", "application/json", None, "[]", id="empty-list"),
     pytest.param(
         b'["bad", "request"]',
         "application/json",
-        '["bad", "request"]',
+        None,
         '["bad", "request"]',
         id="list",
     ),
     pytest.param(
         b'"quota exceeded"',
         "application/json",
-        '"quota exceeded"',
+        None,
         '"quota exceeded"',
         id="string",
     ),
-    pytest.param(b"42", "application/json", "42", "42", id="number"),
-    pytest.param(b"true", "application/json", "true", "true", id="boolean"),
+    pytest.param(b"42", "application/json", None, "42", id="number"),
+    pytest.param(b"true", "application/json", None, "true", id="boolean"),
     # Not valid UTF-8: httpx replaces the byte in the text.
-    pytest.param(b"\xff", "application/json", "\ufffd", "\ufffd", id="invalid-utf8"),
+    pytest.param(b"\xff", "application/json", None, "\ufffd", id="invalid-utf8"),
     pytest.param(
         b"\x80not utf-8",
         "text/plain",
@@ -67,14 +69,15 @@ BODIES = [
     pytest.param(
         CAFE_UTF16_NO_BOM,
         "text/plain; charset=utf-16",
-        CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace"),
+        # The message escapes the NUL bytes; the body keeps them.
+        CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace").replace("\x00", "\\u0000"),
         CAFE_UTF16_NO_BOM.decode("utf-8", errors="replace"),
         id="utf16-without-bom-non-ascii",
     ),
     pytest.param(
         CAFE_UTF32_NO_BOM,
         "text/plain; charset=utf-32",
-        CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace"),
+        CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace").replace("\x00", "\\u0000"),
         CAFE_UTF32_NO_BOM.decode("utf-8", errors="replace"),
         id="utf32-without-bom",
     ),
@@ -85,11 +88,20 @@ BODIES = [
     pytest.param(b"bad", "text/plain; charset=zlib_codec", "bad", "bad", id="zlib"),
     pytest.param(b"bad", "text/plain; charset=hex_codec", "bad", "bad", id="hex"),
     # JSON nested deeper than the parser's recursion limit: RecursionError.
+    # JSON the SDK does not recognize, parsed or not: the status phrase.
     pytest.param(
-        NESTED, "application/json", NESTED.decode(), NESTED.decode(), id="nested"
+        NESTED,
+        "application/json",
+        None,
+        NESTED.decode(),
+        id="nested",
     ),
     pytest.param(
-        b"[" * 2000, "application/json", "[" * 2000, "[" * 2000, id="nested-open"
+        b"[" * 2000,
+        "application/json",
+        None,
+        "[" * 2000,
+        id="nested-open",
     ),
     # Empty body: the status phrase.
     pytest.param(b"", "text/plain", None, "", id="empty"),
@@ -101,7 +113,7 @@ OBJECTS = [
     ({"detail": "bad voice"}, "bad voice"),
     ({"message": "from message", "detail": "from detail"}, "from message"),
     ({"message": "", "detail": "from detail"}, "from detail"),
-    ({"status": 400}, '{"status":400}'),
+    ({"status": 400}, None),
 ]
 
 

@@ -5,6 +5,7 @@ WebSocket handshake against the scripted server in realtime_server.py.
 """
 
 import contextlib
+import pickle
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -15,6 +16,7 @@ from httpx_ws import WebSocketUpgradeError
 from fishaudio import APIError, AsyncFishAudio, AuthenticationError, FishAudio
 from fishaudio.core.client_wrapper import _raise_for_status
 from fishaudio.exceptions import (
+    DependencyError,
     NotFoundError,
     PermissionError,
     RateLimitError,
@@ -179,3 +181,180 @@ def test_an_error_whose_body_is_not_an_object_carries_the_headers(body):
     with pytest.raises(APIError) as caught:
         _raise_for_status(response)
     assert caught.value.headers["x-fish-trace-id"] == "trace-123"
+
+
+@pytest.mark.parametrize("error_class", [APIError, AuthenticationError, RateLimitError])
+def test_error_survives_pickle(error_class):
+    """Errors cross process boundaries (worker pools) intact."""
+    error = error_class(
+        429,
+        "Too Many Requests",
+        body='{"detail": "slow down"}',
+        headers=[("x-fish-trace-id", "t"), ("set-cookie", "a"), ("set-cookie", "b")],
+    )
+    copy = pickle.loads(pickle.dumps(error))
+    assert type(copy) is error_class
+    assert (copy.status, copy.message, copy.body) == (
+        error.status,
+        error.message,
+        error.body,
+    )
+    assert copy.headers.multi_items() == error.headers.multi_items()
+    assert str(copy) == str(error)
+
+
+def test_dependency_error_survives_pickle():
+    copy = pickle.loads(pickle.dumps(DependencyError("sounddevice", "pip install x")))
+    assert (copy.dependency, copy.install_command) == ("sounddevice", "pip install x")
+
+
+def test_error_pickle_keeps_raw_header_bytes_and_extra_state():
+    headers = httpx.Headers([(b"x-raw", b"\xff"), (b"x-fish-trace-id", b"t")])
+    error = AuthenticationError(401, "Unauthorized", headers=headers)
+    error.job = "job 42"  # extra state a caller attached, as add_note does
+    copy = pickle.loads(pickle.dumps(error))
+    assert copy.headers.raw == error.headers.raw
+    assert copy.job == "job 42"
+    if hasattr(error, "add_note"):  # Python 3.11+
+        error.add_note("job 42")
+        assert pickle.loads(pickle.dumps(error)).__notes__ == ["job 42"]
+
+
+# A caller's subclasses that change construction pickle exactly as any
+# exception does (as on 1.8.1): these tests pass on origin/main too.
+
+
+class _QuotaError(APIError):
+    """One constructor argument, kept in args."""
+
+    def __init__(self, job):
+        super().__init__(429, f"quota for {job}")
+        self.args = (job,)
+        self.job = job
+
+
+class _JobError(APIError):
+    """A __new__ that needs its argument."""
+
+    def __new__(cls, job):
+        return super().__new__(cls, job)
+
+    def __init__(self, job):
+        super().__init__(500, f"job {job} failed")
+        self.args = (job,)
+        self.job = job
+
+
+class _SlotError(APIError):
+    """A field kept in a slot, set in __init__."""
+
+    __slots__ = ("job",)
+
+    def __init__(self, job):
+        super().__init__(400, f"job {job} rejected")
+        self.args = (job,)
+        self.job = job
+
+
+class _OneArgument(type):
+    """A metaclass that constructs the error from one argument."""
+
+    def __call__(cls, job):
+        error = cls.__new__(cls)
+        APIError.__init__(error, 409, f"job {job} conflicts")
+        error.args = (job,)
+        error.job = job
+        return error
+
+
+class _MetaError(APIError, metaclass=_OneArgument):
+    """__init__ and __new__ are the SDK's; the metaclass constructs."""
+
+
+class _ToolMissing(DependencyError):
+    def __init__(self, tool):
+        super().__init__(tool, f"pip install {tool}")
+        self.args = (tool,)
+
+
+def _raise(kind, job):
+    raise kind(job)
+
+
+def _double(value):
+    return value * 2
+
+
+@pytest.mark.parametrize(
+    "kind", [_QuotaError, _JobError, _SlotError, _MetaError, _ToolMissing]
+)
+def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
+    error = kind("job 7")
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        copy = pickle.loads(pickle.dumps(error, protocol))
+        assert type(copy) is kind
+        assert copy.args == error.args
+        assert str(copy) == str(error)
+        if kind is not _ToolMissing:
+            assert (copy.job, copy.status, copy.message) == (
+                error.job,
+                error.status,
+                error.message,
+            )
+
+
+@pytest.mark.parametrize("kind", [_QuotaError, _JobError, _MetaError])
+def test_a_worker_pool_delivers_a_subclass_error_and_takes_the_next_job(kind):
+    from concurrent.futures import ProcessPoolExecutor
+
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(kind) as caught:
+            pool.submit(_raise, kind, "job 7").result(timeout=60)
+        assert caught.value.job == "job 7"
+        assert pool.submit(_double, 21).result(timeout=60) == 42
+
+
+def test_a_worker_pool_delivers_the_sdks_own_error_and_takes_the_next_job():
+    from concurrent.futures import ProcessPoolExecutor
+
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(RateLimitError) as caught:
+            pool.submit(_raise_rate_limit).result(timeout=60)
+        assert caught.value.headers.multi_items() == [
+            ("set-cookie", "a"),
+            ("set-cookie", "b"),
+        ]
+        assert pool.submit(_double, 21).result(timeout=60) == 42
+
+
+def _raise_rate_limit():
+    raise RateLimitError(
+        429, "Too Many Requests", headers=[("set-cookie", "a"), ("set-cookie", "b")]
+    )
+
+
+def test_realtime_asr_error_survives_pickle():
+    from fishaudio.exceptions import ASRRealtimeError
+
+    error = ASRRealtimeError(
+        "bad config", error_type="invalid_config", request_id="req", close_code=4400
+    )
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        copy = pickle.loads(pickle.dumps(error, protocol))
+        assert copy.__dict__ == error.__dict__
+        assert copy.args == error.args
+
+
+def test_a_structured_message_becomes_text_and_the_body_keeps_it():
+    import json
+
+    detail = [{"loc": ["body", "text"], "msg": "field required"}]
+    response = httpx.Response(
+        422,
+        json={"detail": detail},
+        request=httpx.Request("POST", "https://api.fish.audio/v1/tts"),
+    )
+    with pytest.raises(APIError) as caught:
+        _raise_for_status(response)
+    assert caught.value.message == "body.text: field required"
+    assert json.loads(caught.value.body)["detail"] == detail

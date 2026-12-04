@@ -1,9 +1,21 @@
 """Custom exceptions for the Fish Audio SDK."""
 
 from collections.abc import Mapping
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
+
+
+def _builds_as(error: BaseException, cls: type) -> bool:
+    """Whether error's class is constructed exactly as cls is (the SDK's own
+    construction), not by a subclass that changed __init__ or __new__, or
+    whose metaclass does the constructing."""
+    kind = type(error)
+    return (
+        type(kind) is type(cls)
+        and kind.__init__ is cls.__init__
+        and kind.__new__ is cls.__new__
+    )
 
 
 class FishAudioError(Exception):
@@ -37,6 +49,17 @@ class APIError(FishAudioError):
             # httpx encodes str values as ASCII unless told otherwise.
             self.headers = httpx.Headers(headers, encoding="utf-8")
         super().__init__(f"HTTP {status}: {message}")
+
+    def __reduce__(self) -> Any:
+        # Pickle (worker pools, multiprocessing) calls the class with args,
+        # which hold only the formatted text. For the SDK's own construction,
+        # pass the constructor's arguments instead (the headers as they are,
+        # raw bytes kept); __dict__ carries the rest. A subclass that changes
+        # construction pickles as any exception does.
+        if _builds_as(self, APIError):
+            args = (self.status, self.message, self.body, self.headers)
+            return (type(self), args, self.__dict__)
+        return super().__reduce__()
 
 
 class AuthenticationError(APIError):
@@ -117,3 +140,10 @@ class DependencyError(FishAudioError):
             f"Missing required dependency: {dependency}\n"
             f"Install it with: {install_command}"
         )
+
+    def __reduce__(self) -> Any:
+        # As APIError.__reduce__: the SDK's own construction only.
+        if _builds_as(self, DependencyError):
+            args = (self.dependency, self.install_command)
+            return (type(self), args, self.__dict__)
+        return super().__reduce__()

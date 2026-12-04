@@ -36,21 +36,25 @@ def _get_response_headers(model: BaseModel) -> httpx.Headers:
     return model.__dict__.get("_response_headers", httpx.Headers())
 
 
-# Model types
-Model = Literal["s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3"]
+# Model types. "s3-pro-free" is the free tier of S3 Pro (fair-use limits).
+# "s2.1-pro-free" is its earlier name: the API still accepts it and serves it
+# with s3-pro-free.
+Model = Literal[
+    "s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3", "s3-pro", "s3-pro-free"
+]
 
 # Deprecated models, mapped to the warning shown when one is used.
-_SPEECH_1_MESSAGE = "Model '{model}' is deprecated. Use 's2.1-pro' instead."
+_SPEECH_1_MESSAGE = "Model '{model}' is deprecated. Use 's3-pro' instead."
 _S1_MESSAGE = (
     "Model 's1' is deprecated and will be retired on December 31, 2026. "
-    "After that date, requests that specify 's1' are served by 's2.1-pro' "
-    "and billed as 's2.1-pro'. Use 's2.1-pro' instead."
+    "After that date, requests that specify 's1' are served by 's3-pro' "
+    "and billed as 's3-pro'. Use 's3-pro' instead."
 )
 _TRANSCRIBE_1_MESSAGE = (
     "Model 'transcribe-1' is deprecated and will be retired on December 31, "
     "2026. After that date, requests that specify 'transcribe-1' are served "
-    "by 'transcribe-1-pro' and billed as 'transcribe-1-pro'. "
-    "Use 'transcribe-1-pro' instead."
+    "by 'transcribe-2-pro' and billed as 'transcribe-2-pro'. "
+    "Use 'transcribe-2-pro' instead."
 )
 
 DEPRECATED_TTS_MODELS: dict[str, str] = {
@@ -58,6 +62,17 @@ DEPRECATED_TTS_MODELS: dict[str, str] = {
     "speech-1.6": _SPEECH_1_MESSAGE.format(model="speech-1.6"),
     "s1": _S1_MESSAGE,
 }
+# A transcription sent without a model runs on the API default: transcribe-1
+# until 2026-12-31, transcribe-2-pro after.
+# The same words in every Fish Audio SDK.
+_NO_ASR_MODEL_MESSAGE = (
+    "No speech-to-text model was specified, so this request runs on the API's "
+    "default model. The default is 'transcribe-1' until it is retired on "
+    "December 31, 2026. After that date, requests without a model are served "
+    "by 'transcribe-2-pro' and billed as 'transcribe-2-pro', and transcripts "
+    "can include speaker markers and audio-event tags. Specify a model to "
+    "choose it yourself, for example 'transcribe-2-pro'."
+)
 DEPRECATED_ASR_MODELS: dict[str, str] = {
     "transcribe-1": _TRANSCRIBE_1_MESSAGE,
 }
@@ -116,6 +131,23 @@ def warn_if_deprecated_model(
     warnings.warn(message, FutureWarning, stacklevel=_stacklevel_outside_package())
 
 
+def warn_if_no_asr_model(model: Optional[str]) -> None:
+    """Emit a FutureWarning when a transcription is sent without a model.
+
+    ``model`` is the value the request sends; None or an empty string means
+    none, and the API then runs the request on its default model. Attributed to
+    the line that called the SDK method, as warn_if_deprecated_model is, so
+    Python's warning filters decide how often it is shown: by default once
+    per such line; under an "error" filter it raises on every call, before
+    the request is sent.
+    """
+    if model:
+        return
+    warnings.warn(
+        _NO_ASR_MODEL_MESSAGE, FutureWarning, stacklevel=_stacklevel_outside_package()
+    )
+
+
 # Audio format types
 AudioFormat = Literal["wav", "pcm", "mp3", "opus"]
 
@@ -128,5 +160,7 @@ TrainMode = Literal["fast"]
 # Model state types
 ModelState = Literal["created", "training", "trained", "failed"]
 
-# Latency modes
-LatencyMode = Literal["normal", "balanced"]
+# Latency modes. "low" gives earlier first audio on s3-pro. It is not available
+# on s3-pro-free, which accepts it without a speed-up; s2.1-pro showed no
+# speed-up either.
+LatencyMode = Literal["low", "normal", "balanced"]

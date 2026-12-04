@@ -123,7 +123,7 @@ def test_the_default_handshake_headers(path):
     """What a call without ws_options sends, written out."""
     sent = handshake(path)
 
-    model = "transcribe-stream-1" if "asr" in path else "s2.1-pro"
+    model = "transcribe-stream-1" if "asr" in path else "s3-pro"
     assert [name for name, _ in sent] == [
         "accept",
         "accept-encoding",

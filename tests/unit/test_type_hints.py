@@ -1,10 +1,12 @@
 """Annotations on the public stream classes resolve at runtime."""
 
 import typing
+from pathlib import Path
 
 import pytest
 from typing_extensions import Self
 
+import fishaudio
 from fishaudio.core.iterators import (
     AsyncAudioStream,
     AsyncTTSTimestampStream,
@@ -57,3 +59,8 @@ def test_stream_method_annotations_resolve(method):
 )
 def test_enter_methods_resolve_to_self(method):
     assert typing.get_type_hints(method) == {"return": Self}
+
+
+def test_package_is_marked_as_typed():
+    """PEP 561: without py.typed, mypy reports the installed package as untyped."""
+    assert (Path(fishaudio.__file__).parent / "py.typed").is_file()

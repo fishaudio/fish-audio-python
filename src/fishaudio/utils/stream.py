@@ -2,7 +2,7 @@
 
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterable
 
 from fishaudio.exceptions import DependencyError
 
@@ -12,7 +12,7 @@ def _is_installed(command: str) -> bool:
     return shutil.which(command) is not None
 
 
-def stream(audio_stream: Iterator[bytes]) -> bytes:
+def stream(audio_stream: Iterable[bytes]) -> bytes:
     """
     Stream audio in real-time while playing it with mpv.
 
@@ -20,7 +20,7 @@ def stream(audio_stream: Iterator[bytes]) -> bytes:
     simultaneously captures it to return the complete audio buffer.
 
     Args:
-        audio_stream: Iterator of audio byte chunks
+        audio_stream: Audio byte chunks, such as ``client.tts.stream(...)``
 
     Returns:
         Complete audio bytes after streaming finishes
@@ -33,10 +33,11 @@ def stream(audio_stream: Iterator[bytes]) -> bytes:
         from fishaudio import FishAudio, stream
 
         client = FishAudio(api_key="...")
-        audio_stream = client.tts.convert(text="Hello world")
 
-        # Stream and play in real-time, get complete audio
-        complete_audio = stream(audio_stream)
+        # Stream and play in real-time, get complete audio. The with block
+        # closes the response even if playback fails (mpv missing, say).
+        with client.tts.stream(text="Hello world") as audio_stream:
+            complete_audio = stream(audio_stream)
 
         # Save the captured audio
         with open("output.mp3", "wb") as f:

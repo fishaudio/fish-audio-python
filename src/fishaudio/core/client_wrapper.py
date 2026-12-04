@@ -1,9 +1,11 @@
 """HTTP client wrapper for managing requests and authentication."""
 
+import codecs
 import os
 import platform
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from typing import Any, Optional, Union
 
 import httpx
@@ -43,8 +45,9 @@ def _api_error(
     return error_class(status, message, body, headers)
 
 
-def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
-    """The parsed JSON and the text of an error response's body.
+def _read_error_body(response: httpx.Response) -> tuple[Any, str, bool]:
+    """The parsed JSON, the text, and whether the JSON parsed, of an error
+    response's body.
 
     The text is decoded with the response's charset; if that raises an
     exception, the body is decoded as UTF-8 with replacement characters, or is
@@ -59,10 +62,436 @@ def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
         except Exception:  # noqa: BLE001 - an unreadable body becomes an empty text
             text = ""
     try:
-        data = response.json()
+        return response.json(), text, True
     except Exception:  # noqa: BLE001 - a body that is not JSON becomes None
-        data = None
-    return data, text
+        return None, text, False
+
+
+_MESSAGE_LIMIT = 300
+"""The most characters in an error's message built from a response body; the
+body itself is kept whole in ``APIError.body``."""
+
+_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def _escape(char: str) -> str:
+    """``char``, or an escape for a character that would break a logged line
+    or fail to encode as UTF-8: C0 and C1 controls, DEL, U+2028, U+2029 and
+    surrogate code points."""
+    code = ord(char)
+    if code < 0x20 or 0x7F <= code <= 0x9F or code in (0x2028, 0x2029):
+        return _ESCAPES.get(char) or f"\\u{code:04x}"
+    if 0xD800 <= code <= 0xDFFF:
+        return f"\\u{code:04x}"
+    return char
+
+
+def _pieces(chunks: Iterable[str], room: int) -> tuple[list[str], bool]:
+    """Escape ``chunks`` into pieces of at most ``room`` characters in all.
+
+    Returns the pieces (one per character, an escape kept whole) and whether
+    all of the text fit. Work stops at the first character that does not
+    fit, so a long value costs only what is shown.
+    """
+    pieces: list[str] = []
+    used = 0
+    for chunk in chunks:
+        for char in chunk:
+            piece = _escape(char)
+            if used + len(piece) > room:
+                return pieces, False
+            pieces.append(piece)
+            used += len(piece)
+    return pieces, True
+
+
+def _line(chunks: Iterable[str], room: int) -> tuple[str, bool]:
+    """``_pieces`` joined: the escaped text and whether all of it fit."""
+    pieces, whole = _pieces(chunks, room)
+    return "".join(pieces), whole
+
+
+def _fit(chunks: Iterable[str], room: int) -> str:
+    """Escape ``chunks`` into at most ``room`` characters, ending with an
+    ellipsis when they are cut. Whole pieces are dropped to make room for
+    the ellipsis, so an escape is never split."""
+    pieces, whole = _pieces(chunks, room)
+    if whole:
+        return "".join(pieces)
+    used = sum(len(piece) for piece in pieces)
+    while pieces and used > room - 1:
+        used -= len(pieces.pop())
+    return "".join(pieces) + "…"
+
+
+def _is_entry(item: object) -> bool:
+    """Whether ``item`` is a validation entry: an object with ``loc`` or
+    ``msg``, as Pydantic and FastAPI write them."""
+    return isinstance(item, dict) and ("loc" in item or "msg" in item)
+
+
+def _location(entry: dict) -> Optional[list]:
+    """The entry's ``loc`` if it is a non-empty list of strings and numbers
+    that is not all blank strings; None otherwise."""
+    loc = entry.get("loc")
+    if not isinstance(loc, list) or not loc:
+        return None
+    if not all(
+        isinstance(part, (str, int, float)) and not isinstance(part, bool)
+        for part in loc
+    ):
+        return None
+    return loc if any(not _blank(part) for part in loc) else None
+
+
+_NON_SPACE = re.compile(r"\S")
+"""A character that is not whitespace. For ``str`` patterns ``\\s`` is the
+whitespace of ``str.isspace`` and ``str.strip``, so the three always agree
+(a test checks every code point)."""
+
+
+def _blank(value: object) -> bool:
+    """Whether ``value`` is a string with nothing but whitespace, or empty.
+    Copies nothing: isspace stops at the first other character."""
+    return isinstance(value, str) and (not value or value.isspace())
+
+
+def _text(value: object) -> Optional[str]:
+    """The part of ``value`` that a message can show: from its first
+    character that is not whitespace, at most ``_MESSAGE_LIMIT + 1``
+    characters, without trailing whitespace when nothing but whitespace
+    follows. None if ``value`` is not a string or is blank.
+
+    This is ``value.strip()`` as far as any message reaches (a message shows
+    at most ``_MESSAGE_LIMIT`` characters, and one more tells ``_fit`` to
+    cut), without copying the rest: padding never takes the room of the
+    text, and a long value costs only its first characters.
+    """
+    if not isinstance(value, str):
+        return None
+    first = _NON_SPACE.search(value)
+    if first is None:
+        return None
+    end = first.start() + _MESSAGE_LIMIT + 1
+    part = value[first.start() : end]
+    return part if _NON_SPACE.search(value, end) else part.rstrip()
+
+
+def _shows_something(entry: object) -> bool:
+    """Whether a validation entry has a usable ``loc`` or a string ``msg``
+    that is not blank. Checks only; builds and copies no text."""
+    if not isinstance(entry, dict) or not _is_entry(entry):
+        return False
+    msg = entry.get("msg")
+    return (isinstance(msg, str) and not _blank(msg)) or _location(entry) is not None
+
+
+_LOCATION_LIMIT = 100
+"""The most characters a location takes in an entry, so a long field name
+never hides the reason after it."""
+
+
+def _location_chunks(loc: list) -> Iterator[str]:
+    """``loc``'s parts as text, with ``.`` between them."""
+    for index, part in enumerate(loc):
+        if index:
+            yield "."
+        yield part if isinstance(part, str) else str(part)
+
+
+def _location_chunks_from_end(loc: list) -> Iterator[str]:
+    """``_location_chunks`` in reverse order, produced lazily from the end of
+    ``loc``, so a caller that stops early never reads the front."""
+    for index in range(len(loc) - 1, -1, -1):
+        part = loc[index]
+        yield part if isinstance(part, str) else str(part)
+        if index:
+            yield "."
+
+
+def _location_line(loc: list) -> str:
+    """``loc`` joined with ``.`` and escaped, if that is at most
+    ``_LOCATION_LIMIT`` characters; else ``…`` and its last characters, to
+    that limit. The end of a location names the field, so it is the part
+    kept. Only the characters shown are escaped, and only the parts they
+    come from are read: the tail is taken walking ``loc`` from its end."""
+    line, whole = _line(_location_chunks(loc), _LOCATION_LIMIT)
+    if whole:
+        return line
+    tail: list[str] = []
+    room = _LOCATION_LIMIT - 1
+    for chunk in _location_chunks_from_end(loc):
+        for char in reversed(chunk):
+            piece = _escape(char)
+            if len(piece) > room:
+                return "…" + "".join(reversed(tail))
+            tail.append(piece)
+            room -= len(piece)
+    return "…" + "".join(reversed(tail))
+
+
+def _entry_chunks(entry: dict) -> Iterator[str]:
+    """``loc`` (``_location_line``), ``": "``, ``msg``: the only two fields of
+    an entry that are ever read. Produced lazily, so ``_line`` stops early."""
+    loc = _location(entry)
+    msg = _text(entry.get("msg"))
+    if loc is not None:
+        yield _location_line(loc)
+        if msg is not None:
+            yield ": "
+    if msg is not None:
+        yield msg
+
+
+def _entries_line(entries: list) -> str:
+    """The entries that show something, as ``loc: msg`` joined with ``"; "``,
+    within ``_MESSAGE_LIMIT`` characters; ``""`` when none shows anything.
+
+    Entries are rendered while they fit. Once one does not, it and the rest
+    are only counted, and `` (and N more)`` is added, taking back whole
+    entries if needed to make room. If not even the first fits, it is cut
+    with an ellipsis.
+    """
+    usable = (entry for entry in entries if _shows_something(entry))
+    first = None
+    shown: list[str] = []
+    used = 0
+    for entry in usable:
+        if first is None:
+            first = entry
+        sep = "; " if shown else ""
+        text, whole = _line(_entry_chunks(entry), _MESSAGE_LIMIT - used - len(sep))
+        if whole:
+            shown.append(text)
+            used += len(sep) + len(text)
+            continue
+        omitted = 1 + sum(1 for _ in usable)
+        while shown:
+            more = f" (and {omitted} more)"
+            if used + len(more) <= _MESSAGE_LIMIT:
+                return "; ".join(shown) + more
+            used -= len(shown.pop()) + (2 if shown else 0)
+            omitted += 1
+        omitted -= 1  # the first entry is shown, cut
+        more = f" (and {omitted} more)" if omitted else ""
+        return _fit(_entry_chunks(first), _MESSAGE_LIMIT - len(more)) + more
+    return "; ".join(shown)
+
+
+_LOOKS_LIKE_JSON_TEXT = re.compile("[\\ufeff\\s]*[\\[{]")
+_LOOKS_LIKE_JSON_BYTES = re.compile(rb"[ \t\r\n\x00]*[\[{]")
+# Longest first: the UTF-32 LE mark starts with the UTF-16 LE one.
+_BOMS = (
+    codecs.BOM_UTF32_LE,
+    codecs.BOM_UTF32_BE,
+    codecs.BOM_UTF8,
+    codecs.BOM_UTF16_LE,
+    codecs.BOM_UTF16_BE,
+)
+
+
+_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_QUOTED_STRING = (
+    r'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x20-\x7e\x80-\xff])*"'
+)
+_ONE_MEDIA_TYPE = re.compile(
+    rf"{_TOKEN}/{_TOKEN}(?:[ \t]*;[ \t]*{_TOKEN}=(?:{_TOKEN}|{_QUOTED_STRING}))*"
+)
+"""One ``media-type`` of RFC 9110 (sections 8.3.1 and 5.6): ``type/subtype``
+and zero or more ``; name=value``, each value a token or a complete quoted
+string. Used with ``fullmatch`` on the value without its outer whitespace:
+a value that is not exactly this (a comma joining two types, a stray or
+unclosed quote, a parameter without a value, an empty parameter such as
+``;;`` or a trailing ``;``) is not one media type.
+
+Matching is linear. Each parameter must consume a ``;`` and a ``name=``,
+and the whitespace around a ``;`` belongs to that parameter alone, so a
+position can start a parameter in only one way. The alternatives in a
+quoted string start with different characters (a ``\\`` only starts an
+escape), and a token never contains whitespace, ``;``, ``=`` or ``"``. When
+a match fails, giving characters back to a token or a whitespace run fails
+at the next character, so no other split of the value is ever tried."""
+
+_MEDIA_TYPE_LIMIT = 256
+"""The longest Content-Type value checked; a longer one is not one media
+type. Real values are far shorter."""
+
+_READABLE_TYPES = ("text/plain", "text/html")
+"""The media types whose body may be shown as text: what people read, such
+as a plain-text 404 or a proxy's HTML page. Structured text types such as
+``text/event-stream`` are not among them: their content may hold an
+``input`` field."""
+
+
+def _declares_readable_text(response: httpx.Response) -> bool:
+    """Whether the response has exactly one Content-Type header, holding
+    exactly one media type by the RFC grammar (``_ONE_MEDIA_TYPE``, at most
+    ``_MEDIA_TYPE_LIMIT`` characters), and
+    that type is in ``_READABLE_TYPES``. Two headers, a comma-combined value
+    or any value outside the grammar is ambiguous and never qualifies. Read
+    from the raw header bytes, so a header the client cannot decode never
+    raises."""
+    values = [
+        value for name, value in response.headers.raw if name.lower() == b"content-type"
+    ]
+    if len(values) != 1:
+        return False
+    value = values[0].decode("latin-1").strip(" \t")
+    if len(value) > _MEDIA_TYPE_LIMIT or not _ONE_MEDIA_TYPE.fullmatch(value):
+        return False
+    media_type = value.split(";")[0].strip().lower()
+    return media_type in _READABLE_TYPES
+
+
+def _shown_text(response: httpx.Response, text: str) -> Optional[str]:
+    """The text to show for a body that did not parse as JSON, or None.
+
+    Shown only when the response declares a readable type
+    (``_declares_readable_text``, checked first, before the body is
+    touched), the text is not blank, and neither the text as it would be
+    shown (``_text``) nor the raw bytes start like JSON
+    (``_looks_like_json``). Every other body gives the status phrase.
+    """
+    if not _declares_readable_text(response):
+        return None
+    shown = _text(text)
+    if shown is None or _looks_like_json(response, shown):
+        return None
+    return shown
+
+
+def _looks_like_json(response: httpx.Response, shown: str) -> bool:
+    """Whether the text as shown, or the raw bytes after an optional UTF-8,
+    UTF-16 or UTF-32 BOM and whitespace, start with ``{`` or ``[``: JSON
+    sent under a text type, which may hold an ``input`` field. The text is
+    checked as it would be shown, so whitespace that ``_text`` strips
+    (a form feed, a no-break space) never hides a ``{``; the bytes catch
+    JSON in an encoding the text was not decoded with."""
+    try:
+        raw = response.content
+    except Exception:  # noqa: BLE001 - a body that was never read is not JSON
+        raw = b""
+    start = next((len(bom) for bom in _BOMS if raw.startswith(bom)), 0)
+    return bool(
+        _LOOKS_LIKE_JSON_BYTES.match(raw, start) or _LOOKS_LIKE_JSON_TEXT.match(shown)
+    )
+
+
+def _status_phrase(response: httpx.Response) -> str:
+    """The reason phrase the server sent, else the standard one for the
+    status, else ``Error``: escaped and bounded like any message, never
+    blank."""
+    try:
+        phrase = response.reason_phrase.strip()
+    except Exception:  # noqa: BLE001 - an unreadable phrase falls back below
+        phrase = ""
+    phrase = phrase or httpx.codes.get_reason_phrase(response.status_code) or "Error"
+    return _fit([phrase], _MESSAGE_LIMIT)
+
+
+def _error_message(response: httpx.Response, data: Any, text: str, parsed: bool) -> str:
+    """The message of an error response, exactly one of:
+
+    1. the first field in ``_known_field`` that gives text: the API's
+       own string fields, or validation entries as ``loc: msg``. Of an
+       entry only ``loc`` and ``msg`` are read (``_entries_line``): its
+       ``input`` field, which holds the value the caller sent, is never
+       copied;
+    2. for a body that did not parse as JSON and that declares one
+       readable type, ``text/plain`` or ``text/html`` (``_shown_text``),
+       its text, such as an HTML page from a proxy. Such text is shown as it
+       is and can contain anything;
+    3. the status phrase (``_status_phrase``): for every JSON body that no
+       source matches, whether or not it parsed; for any other type
+       (MessagePack, ``text/event-stream``), no type or an ambiguous one;
+       and for a blank body.
+
+    Every message is one line of at most ``_MESSAGE_LIMIT`` characters,
+    with control characters and surrogates escaped and an ellipsis where it
+    is cut. Text is escaped only as far as the message reaches. The SDK
+    never shows JSON it does not recognize; ``APIError.body`` keeps it.
+
+    Building the message never raises: on any failure of its own it is the
+    status phrase, so the caller always gets the APIError.
+    """
+    try:
+        return _compose_message(response, data, text, parsed)
+    except Exception:  # noqa: BLE001 - the APIError must reach the caller
+        try:
+            return _status_phrase(response)
+        except Exception:  # noqa: BLE001 - as above
+            return "Error"
+
+
+def _field(data: Any, *keys: str) -> Any:
+    """``data[k1][k2]...`` through JSON objects only; None where a step is
+    missing or is not an object. Never searches beyond the given path."""
+    for key in keys:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    return data
+
+
+def _string_at(data: Any, *keys: str) -> str:
+    """The string at ``keys``, stripped and fitted; ``""`` if it is missing,
+    not a string or blank."""
+    value = _text(_field(data, *keys))
+    return _fit([value], _MESSAGE_LIMIT) if value is not None else ""
+
+
+def _validation_entries(data: Any) -> str:
+    """Validation entries (``_entries_line``) from the
+    body itself when it is a list, else from ``message``, ``detail`` and
+    ``errors``, the first place that shows something."""
+    places = (
+        [data]
+        if isinstance(data, list)
+        else [
+            _field(data, "message"),
+            _field(data, "detail"),
+            _field(data, "errors"),
+        ]
+    )
+    for place in places:
+        line = _entries_line(place) if isinstance(place, list) else ""
+        if line:
+            return line
+    return ""
+
+
+def _known_field(data: Any) -> str:
+    """The message from a JSON error body's known fields, in this order;
+    the first that gives text (not blank) wins, else ``""``.
+
+    Each reads one fixed path, never a search, and never prints a structure
+    it does not recognize. Validation entries come before any ``code``: a
+    body that has both shows the field's problem, and the code stays in
+    ``APIError.body``. ``code`` comes last: it is an identifier, while the
+    others are sentences.
+    """
+    return (
+        _string_at(data, "message")
+        or _string_at(data, "detail")
+        or _validation_entries(data)
+        or _string_at(data, "detail", "message")
+        or _string_at(data, "detail", "code")
+        or _string_at(data, "error")
+        or _string_at(data, "code")
+    )
+
+
+def _compose_message(
+    response: httpx.Response, data: Any, text: str, parsed: bool
+) -> str:
+    """``_error_message`` without its guard."""
+    line = _known_field(data)
+    if line:
+        return line
+    shown = None if parsed else _shown_text(response, text)
+    if shown is not None:
+        return _fit([shown], _MESSAGE_LIMIT)
+    return _status_phrase(response)
 
 
 def _raise_for_status(response: httpx.Response) -> None:
@@ -71,20 +500,15 @@ def _raise_for_status(response: httpx.Response) -> None:
     Errors while the body is being received, such as a transport error or a body
     that fails to decompress, happen before this is called and propagate.
 
-    If the body is a JSON object with a truthy ``message`` field, that is the
-    message; otherwise its truthy ``detail`` field. In every other case the
-    message is the body text, or the status phrase when the text is empty.
+    The message is ``_error_message``: one bounded line, from the API's own
+    message, its validation entries' ``loc`` and ``msg``, the text of a
+    plain-text or HTML body, or the status phrase. ``body`` is always the full text
+    as received.
     """
-    status = response.status_code
-    data, text = _read_error_body(response)
-
-    message = None
-    if isinstance(data, dict):
-        message = data.get("message") or data.get("detail")
-
+    data, text, parsed = _read_error_body(response)
     raise _api_error(
-        status,
-        message or text or httpx.codes.get_reason_phrase(status),
+        response.status_code,
+        _error_message(response, data, text, parsed),
         text,
         response.headers,
     )
