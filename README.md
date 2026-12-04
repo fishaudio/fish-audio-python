@@ -321,7 +321,7 @@ async def main():
 asyncio.run(main())
 ```
 
-To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source (an async pull that is waiting is cancelled) and closes the source if it is a generator. `aclose()` returns within about 1.5 seconds; a slow cleanup in your source's own `finally` continues after that. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketError`) and an exception from your own text source all end the loop with that exception.
+To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow. A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketError`) and an exception from your own text source all end the loop with that exception.
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/websocket)
 

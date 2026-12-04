@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.metadata
 import logging
 import socket
 import threading
 import time
 from typing import Any, Callable
 
+import httpx
 import ormsgpack
 import pytest
 from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError
@@ -332,6 +334,55 @@ class TestNormalFinish:
         assert [m["event"] for m in conn.received] == ["start", "text"]
 
 
+# httpx-ws before 0.8.1 (0.7.2 is the newest on Python 3.9) keeps the in-process
+# transport's task group open until the HTTP client closes, so the client must
+# be closed by the task that connected. The SDK connects from its own task.
+_HTTPX_WS = tuple(int(p) for p in importlib.metadata.version("httpx-ws").split(".")[:3])
+
+
+class TestInProcessTransport:
+    @pytest.mark.xfail(
+        _HTTPX_WS < (0, 8, 1),
+        raises=RuntimeError,
+        strict=True,
+        reason="stated limit: httpx-ws < 0.8.1 closes the ASGI transport cross-task",
+    )
+    async def test_async_with_httpx_ws_asgi_transport(self):
+        """Testing an app in process with httpx-ws's ASGIWebSocketTransport."""
+        from httpx_ws.transport import ASGIWebSocketTransport
+
+        async def app(scope: Any, receive: Any, send: Any) -> None:
+            await receive()  # websocket.connect
+            await send({"type": "websocket.accept"})
+            while True:
+                message = await receive()
+                if message["type"] != "websocket.receive":
+                    return
+                event = ormsgpack.unpackb(message["bytes"])
+                if event["event"] == "text":
+                    audio = {"event": "audio", "audio": event["text"].encode()}
+                    await send(
+                        {"type": "websocket.send", "bytes": ormsgpack.packb(audio)}
+                    )
+                elif event["event"] == "stop":
+                    finish = {"event": "finish", "reason": "stop"}
+                    await send(
+                        {"type": "websocket.send", "bytes": ormsgpack.packb(finish)}
+                    )
+
+        chunks: list[bytes] = []
+        transport = ASGIWebSocketTransport(app)
+        async with httpx.AsyncClient(
+            base_url="http://app", transport=transport
+        ) as http:
+            client = AsyncFishAudio(api_key="k", httpx_client=http)
+            error, _ = await deadline(
+                collect(client.tts.stream_websocket(AsyncSource("Hello")), chunks)
+            )
+        assert error is None
+        assert chunks == [b"Hello"]
+
+
 # 2. The server's error event
 
 
@@ -624,6 +675,85 @@ class TestSourceRaises:
         assert closed
         assert watch.unhandled == []
 
+    @pytest.mark.parametrize("server_finishes", [True, False])
+    async def test_async_a_self_cancel_is_reported_before_the_source_s_cleanup(
+        self, server_finishes: bool
+    ):
+        """As above, with a slow cleanup in the source. The cancel is the
+        outcome from the moment it lands, not once the cleanup is over: a
+        finish the server sends meanwhile does not turn it into an empty
+        success, and a silent server does not keep the caller waiting."""
+        in_cleanup = threading.Event()
+        release = asyncio.Event()
+
+        async def source() -> Any:
+            try:
+                current = asyncio.current_task()
+                assert current is not None
+                current.cancel()
+                yield "last"
+            finally:
+                in_cleanup.set()
+                await release.wait()
+
+        def script(conn: Connection) -> None:
+            conn.recv()
+            assert in_cleanup.wait(HANG)
+            if server_finishes:
+                conn.send({"event": "finish", "reason": "stop"})
+            conn.wait_gone()
+
+        server = RealtimeServer(script)
+        with Watch() as watch:
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, elapsed = await deadline(
+                    collect(client.tts.stream_websocket(source()), [])
+                )
+                release.set()
+            await settle()
+        await asyncio.to_thread(server.stop)
+        assert isinstance(error, WebSocketError)
+        assert str(error) == "text_stream was cancelled"
+        assert elapsed < WAIT_LIMIT + SLACK
+        assert watch.unhandled == []
+
+    @pytest.mark.parametrize("shape", ["static __aiter__", "property __anext__"])
+    async def test_async_a_source_bound_the_way_async_for_binds_it(self, shape: str):
+        """Whatever `async for` accepts is accepted: the methods are looked up
+        on the type and bound as descriptors, so a staticmethod __aiter__ or a
+        property that returns __anext__ work, as on 1.9.0."""
+
+        async def words() -> Any:
+            yield "Hello"
+
+        class StaticAiter:
+            __aiter__ = staticmethod(words)
+
+        class PropertyAnext:
+            def __init__(self) -> None:
+                self._words = words()
+
+            def __aiter__(self) -> Any:
+                return self
+
+            @property
+            def __anext__(self) -> Any:
+                return self._words.__anext__
+
+        source = StaticAiter() if shape == "static __aiter__" else PropertyAnext()
+        assert [w async for w in source] == ["Hello"]  # what Python itself accepts
+        source = StaticAiter() if shape == "static __aiter__" else PropertyAnext()
+
+        server = RealtimeServer(finishing)
+        chunks: list[bytes] = []
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            error, _ = await deadline(
+                collect(client.tts.stream_websocket(source), chunks)
+            )
+        await asyncio.to_thread(server.stop)
+        assert error is None
+        assert chunks == [b"<Hello>"]
+
     async def test_async_a_source_raising_stop_iteration_while_starting(self):
         """StopIteration cannot pass through a generator (Python turns it into
         RuntimeError); the SDK says what happened and keeps it as the cause."""
@@ -657,6 +787,50 @@ class TestSourceRaises:
         assert isinstance(error, WebSocketError)
         assert "text_stream" in str(error)
         assert error.__cause__ is stop
+
+    def test_sync_the_end_and_its_error_are_published_together(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The sender thread records the source's error while the caller's
+        thread reads. The reader never sees "ended" without the error: here
+        the sender stops right after the first value record() stores, for long
+        enough that the reader looks several times."""
+        from fishaudio.resources import realtime, tts
+
+        boom = Boom("model call failed")
+        armed = threading.local()
+
+        class PausedAfterFirstStore(realtime.SyncTTSSession):
+            def record(self, error: BaseException | None) -> None:
+                armed.on = error is boom
+                try:
+                    super().record(error)
+                finally:
+                    armed.on = False
+
+            def __setattr__(self, name: str, value: Any) -> None:
+                super().__setattr__(name, value)
+                if getattr(armed, "on", False):
+                    armed.on = False
+                    time.sleep(4 * realtime._POLL_SECONDS)
+
+        def fail() -> None:
+            raise boom
+
+        def script(conn: Connection) -> None:
+            conn.recv()
+            conn.wait_gone()
+
+        monkeypatch.setattr(tts, "SyncTTSSession", PausedAfterFirstStore)
+        server, client = serve(script)
+        with client:
+            error, _ = in_thread(
+                lambda: list(
+                    client.tts.stream_websocket(SyncSource("Hello", then=fail))
+                )
+            )
+        server.stop()
+        assert error is boom
 
     def test_sync_a_source_that_fails_to_start(self):
         boom = Boom("cannot start")

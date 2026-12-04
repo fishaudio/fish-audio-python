@@ -56,6 +56,7 @@ _POLL_SECONDS = 0.25
 
 _CLOSE_MESSAGE = ormsgpack.packb(CloseEvent().model_dump())
 _FINISHED = object()  # what _decode returns for the server's finish
+_RUNNING_SESSION = object()  # a sync session's outcome until it has one
 
 
 def _should_stop(data: dict[str, Any]) -> bool:
@@ -143,6 +144,22 @@ def _start_failure(error: BaseException) -> BaseException:
         return error
     failure.__cause__ = error
     return failure
+
+
+def _special(obj: Any, name: str) -> Any:
+    """``obj.<name>`` as ``async for`` finds it: on the type, bound as a descriptor.
+
+    So an instance attribute of that name is ignored, and a staticmethod or a
+    property that returns the method works, as with ``async for`` itself.
+    """
+    for cls in type(obj).__mro__:
+        if name in vars(cls):
+            attribute = vars(cls)[name]
+            bind = getattr(type(attribute), "__get__", None)
+            return attribute if bind is None else bind(attribute, obj, type(obj))
+    raise TypeError(
+        f"'async for' requires an object with {name} method, got {type(obj).__name__}"
+    )
 
 
 def _connection_lost(error: BaseException) -> WebSocketError:
@@ -304,9 +321,8 @@ class AsyncTTSSession:
                 return  # the SDK stopped it
             if task is self._receiver and self._tasks_stopped:
                 return  # the SDK stopped it
-            # Not the SDK's cancel: the text source cancelled the task it
-            # runs in, for example. Raising CancelledError to the caller
-            # would look as if the caller's own task had been cancelled.
+            # Not the SDK's cancel, and one _send() could not record: the text
+            # source cancelled the task it runs in during its own cleanup.
             if task is self._sender:
                 self.record(WebSocketError("text_stream was cancelled"))
             else:
@@ -375,27 +391,16 @@ class AsyncTTSSession:
             if not await self._write(ws, self._start):
                 return
             try:
-                # Looked up on the type, as `async for` does.
-                iterator = type(self._text_stream).__aiter__(self._text_stream)
-            except (Exception, asyncio.CancelledError) as e:  # noqa: BLE001 - the text source's own error
+                iterator = _special(self._text_stream, "__aiter__")()
+            except Exception as e:  # noqa: BLE001 - the text source's own error
                 self.record(_start_failure(e))
                 return
             while not self._outcome.done():  # no new pull once the stream has ended
                 try:
-                    item = await type(iterator).__anext__(iterator)
+                    item = await _special(iterator, "__anext__")()
                 except StopAsyncIteration:
                     if not self._outcome.done():
                         await self._write(ws, _CLOSE_MESSAGE)
-                    return
-                except asyncio.CancelledError as e:
-                    if self._stopping_sender:
-                        raise
-                    # The text source awaited something that was cancelled.
-                    # Raising CancelledError to the caller would look as if
-                    # the caller's own task had been cancelled.
-                    error = WebSocketError("text_stream was cancelled")
-                    error.__cause__ = e
-                    self.record(error)
                     return
                 except Exception as e:  # noqa: BLE001 - the text source's own error
                     self.record(e)
@@ -409,6 +414,16 @@ class AsyncTTSSession:
                     return
                 if not await self._write(ws, message):
                     return
+        except asyncio.CancelledError as e:
+            if self._stopping_sender:
+                raise  # the SDK stopped it
+            # The text source cancelled something it awaited, or the task it
+            # runs in (then the cancel can land in a write). Recorded now, not
+            # after the source's cleanup below: CancelledError raised to the
+            # caller would look as if the caller's own task had been cancelled.
+            error = WebSocketError("text_stream was cancelled")
+            error.__cause__ = e
+            self.record(error)
         finally:
             self._sender_closing = True
             # Closed here, by the task that pulled from it.
@@ -445,14 +460,18 @@ class SyncTTSSession:
         self._start = start
         self._text_stream = text_stream
         self._lock = threading.Lock()
-        self._ended = False
-        self._error: Optional[BaseException] = None
+        # One value, so the reader can never see the end without its error.
+        self._outcome: Any = _RUNNING_SESSION
+
+    @property
+    def _ended(self) -> bool:
+        return self._outcome is not _RUNNING_SESSION
 
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins."""
         with self._lock:
-            if not self._ended:
-                self._ended, self._error = True, error
+            if self._outcome is _RUNNING_SESSION:
+                self._outcome = error
                 return
         if error is not None:
             logger.debug("After the stream had ended", exc_info=_exc_info(error))
@@ -476,8 +495,8 @@ class SyncTTSSession:
                 break
             if audio is not None:
                 yield audio  # read, so handed out even if the stream ended meanwhile
-        if self._error is not None:
-            raise self._error
+        if isinstance(self._outcome, BaseException):
+            raise self._outcome
 
     def send(self, ws: WebSocketSession) -> None:
         """The sender thread."""
