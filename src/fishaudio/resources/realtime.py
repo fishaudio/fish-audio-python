@@ -124,6 +124,27 @@ def _receive_failure(error: Exception) -> Exception:
     return failure
 
 
+def _start_failure(error: BaseException) -> BaseException:
+    """What the caller gets when the text source fails to give its iterator.
+
+    Its own exception, as for a failed pull, except two that cannot be raised
+    from the stream as they are: a CancelledError (it would look as if the
+    caller's own task had been cancelled) and StopIteration /
+    StopAsyncIteration (Python turns them into RuntimeError inside a
+    generator).
+    """
+    if isinstance(error, asyncio.CancelledError):
+        failure = WebSocketError("text_stream was cancelled")
+    elif isinstance(error, (StopIteration, StopAsyncIteration)):
+        failure = WebSocketError(
+            f"text_stream raised {type(error).__name__} when asked for its iterator"
+        )
+    else:
+        return error
+    failure.__cause__ = error
+    return failure
+
+
 def _connection_lost(error: BaseException) -> WebSocketError:
     failure = WebSocketError("WebSocket connection lost")
     failure.__cause__ = error
@@ -271,12 +292,16 @@ class AsyncTTSSession:
     def _worker_ended(self, task: asyncio.Future[None]) -> None:
         # Each worker records what it sees; this catches one that ends for a
         # reason nobody recorded, so the caller is never left waiting.
-        if task is self._sender and not task.cancelled() and task.exception() is None:
+        if task.cancelled():
+            # Only the SDK cancels a worker: after the outcome, or while the
+            # owner is leaving the connection because it failed. The owner
+            # records that failure itself, with its cause.
+            return
+        if task is self._sender and task.exception() is None:
             return  # the sender is done after the stop message: normal
         if not self._outcome.done():
-            cause = None if task.cancelled() else task.exception()
             error = WebSocketError("WebSocket session ended unexpectedly")
-            error.__cause__ = cause
+            error.__cause__ = task.exception()
             self.record(error)
 
     def _stop_tasks(self) -> None:
@@ -336,8 +361,8 @@ class AsyncTTSSession:
                 return
             try:
                 iterator = self._text_stream.__aiter__()
-            except Exception as e:  # noqa: BLE001 - the text source's own error
-                self.record(e)
+            except (Exception, asyncio.CancelledError) as e:  # noqa: BLE001 - the text source's own error
+                self.record(_start_failure(e))
                 return
             while not self._outcome.done():  # no new pull once the stream has ended
                 try:
@@ -429,8 +454,9 @@ class SyncTTSSession:
             try:
                 message = ws.receive_bytes(timeout=_POLL_SECONDS)
             except (queue.Empty, TimeoutError):  # httpx-ws <= 0.9 / 0.10
-                if self._write_failure is not None:
-                    self.record(self._write_failure)  # nothing more is coming
+                failure = self._take_write_failure()
+                if failure is not None:
+                    self.record(failure)  # nothing more came: the write failure ends it
                 continue
             except Exception as e:  # noqa: BLE001 - recorded as the outcome
                 self.record(_receive_failure(e))
@@ -445,6 +471,9 @@ class SyncTTSSession:
                 break
             if audio is not None:
                 yield audio  # read, so handed out even if the stream ended meanwhile
+        failure = self._take_write_failure()
+        if failure is not None:
+            self.record(failure)  # after the outcome: logged
         if self._error is not None:
             raise self._error
 
@@ -454,7 +483,11 @@ class SyncTTSSession:
         try:
             if not self._write(ws, self._start):
                 return
-            iterator = iter(self._text_stream)
+            try:
+                iterator = iter(self._text_stream)
+            except BaseException as e:  # noqa: BLE001 - the text source's own error
+                self.record(_start_failure(e))
+                return
             while not self._ended:  # no new pull once the stream has ended
                 try:
                     item = next(iterator)
@@ -485,10 +518,24 @@ class SyncTTSSession:
     def _write(self, ws: WebSocketSession, data: bytes) -> bool:
         try:
             ws.send_bytes(data)
-        except Exception as e:  # noqa: BLE001 - recorded by the reader
-            self._write_failure = _connection_lost(e)
+        except Exception as e:  # noqa: BLE001 - recorded by the reader, or logged
+            with self._lock:
+                if self._write_failure is None:
+                    self._write_failure = _connection_lost(e)
+            if self._ended:
+                # The reader may have finished already: nobody else will
+                # look at it, so it is logged here (once).
+                failure = self._take_write_failure()
+                if failure is not None:
+                    self.record(failure)
             return False
         return True
+
+    def _take_write_failure(self) -> Optional[BaseException]:
+        """The failed write, if any; each is handed out once."""
+        with self._lock:
+            failure, self._write_failure = self._write_failure, None
+        return failure
 
 
 @contextlib.contextmanager
