@@ -343,3 +343,66 @@ def test_an_earlier_asr_server_error_wins_over_a_1009_close(path: str) -> None:
     assert "audio chunk too large" in str(error)
     assert "max_message_size_bytes" not in str(error)
     assert getattr(error.__cause__, "code", None) == 1009
+
+
+def _audio_then_too_big(conn: Connection) -> None:
+    conn.recv()  # start
+    conn.recv()  # the first text
+    conn.send({"event": "audio", "audio": b"\x01"})
+    conn.send({"event": "audio", "audio": b"\x01" * 200_000})
+    conn.wait_gone()
+
+
+@enforcing
+def test_sync_slow_caller_still_learns_the_limit() -> None:
+    """httpx-ws closes the connection over the large message while the caller
+    is busy with the chunk before it, and the source's next write is refused
+    because the connection is closing. The caller gets why it closed, not
+    "connection lost"."""
+
+    def text() -> object:
+        yield "Hello"
+        time.sleep(0.3)
+        yield "more text"
+
+    server = RealtimeServer(_audio_then_too_big)
+    options = WebSocketOptions(max_message_size_bytes=100_000)
+    try:
+        with (
+            FishAudio(api_key="test-key", base_url=server.url) as client,
+            pytest.raises(WebSocketError) as info,
+        ):
+            for _ in client.tts.stream_websocket(text(), ws_options=options):
+                time.sleep(0.6)  # a slow caller, e.g. playing the audio
+    finally:
+        server.close()
+    assert "max_message_size_bytes" in str(info.value)
+    assert getattr(info.value.__cause__, "code", None) == 1009
+
+
+@enforcing
+def test_async_slow_caller_still_learns_the_limit() -> None:
+    async def text() -> object:
+        yield "Hello"
+        await asyncio.sleep(0.3)
+        yield "more text"
+
+    async def run() -> BaseException:
+        client = AsyncFishAudio(api_key="test-key", base_url=server.url)
+        options = WebSocketOptions(max_message_size_bytes=100_000)
+        try:
+            async for _ in client.tts.stream_websocket(text(), ws_options=options):
+                await asyncio.sleep(0.6)
+        except WebSocketError as e:
+            return e
+        finally:
+            await client.close()
+        raise AssertionError("no error")
+
+    server = RealtimeServer(_audio_then_too_big)
+    try:
+        error = asyncio.run(run())
+    finally:
+        server.close()
+    assert "max_message_size_bytes" in str(error)
+    assert getattr(error.__cause__, "code", None) == 1009

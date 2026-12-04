@@ -1,6 +1,7 @@
 """Annotations on the public stream classes resolve at runtime."""
 
 import typing
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from fishaudio.core.iterators import (
     TTSTimestampStream,
 )
 from fishaudio.resources.asr_realtime import ASRRealtimeStream, AsyncASRRealtimeStream
+from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 
 STREAM_CLASSES = [
     AudioStream,
@@ -64,3 +66,17 @@ def test_enter_methods_resolve_to_self(method):
 def test_package_is_marked_as_typed():
     """PEP 561: without py.typed, mypy reports the installed package as untyped."""
     assert (Path(fishaudio.__file__).parent / "py.typed").is_file()
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        (TTSClient.stream_websocket, Generator[bytes, None, None]),
+        (AsyncTTSClient.stream_websocket, AsyncGenerator[bytes, None]),
+    ],
+    ids=["sync", "async"],
+)
+def test_stream_websocket_returns_a_closable_generator(method, expected):
+    """The documented contextlib.closing / aclosing pattern type-checks only
+    if the declared return type has close() / aclose()."""
+    assert typing.get_type_hints(method)["return"] == expected
