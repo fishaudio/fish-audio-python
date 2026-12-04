@@ -16,6 +16,7 @@ import inspect
 import logging
 import queue
 import threading
+import warnings
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 import ormsgpack
@@ -570,3 +571,89 @@ def closing_after_outcome(
             connection.__exit__(None, None, None)
         except Exception:
             logger.debug("Closing the connection failed", exc_info=True)
+
+
+# Deprecated: public on 1.9.0, no longer used by the SDK. Unchanged from 1.9.0.
+
+
+def _deprecated(name: str) -> None:
+    warnings.warn(
+        f"fishaudio.resources.realtime.{name} is deprecated and will be removed "
+        "in a future major release; use tts.stream_websocket()",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
+def iter_websocket_audio(ws: Any) -> Iterator[bytes]:
+    """
+    Process WebSocket audio messages (sync). Deprecated.
+
+    Receives messages from WebSocket, yields audio chunks, handles errors.
+    Unknown events are ignored and iteration continues.
+
+    Args:
+        ws: WebSocket connection from httpx_ws.connect_ws
+
+    Yields:
+        Audio bytes
+
+    Raises:
+        WebSocketError: On disconnect or error finish event
+    """
+    _deprecated("iter_websocket_audio")
+    return _iter_websocket_audio(ws)
+
+
+def _iter_websocket_audio(ws: Any) -> Iterator[bytes]:
+    while True:
+        try:
+            message = ws.receive_bytes()
+            data = ormsgpack.unpackb(message)
+
+            if _should_stop(data):
+                break
+
+            audio = _process_audio_event(data)
+            if audio is not None:
+                yield audio
+
+        except WebSocketDisconnect:
+            raise WebSocketError("WebSocket disconnected unexpectedly")
+
+
+def aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]:
+    """
+    Process WebSocket audio messages (async). Deprecated.
+
+    Receives messages from WebSocket, yields audio chunks, handles errors.
+    Unknown events are ignored and iteration continues.
+
+    Args:
+        ws: WebSocket connection from httpx_ws.aconnect_ws
+
+    Yields:
+        Audio bytes
+
+    Raises:
+        WebSocketError: On disconnect or error finish event
+    """
+    _deprecated("aiter_websocket_audio")
+    return _aiter_websocket_audio(ws)
+
+
+async def _aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]:
+    while True:
+        try:
+            message = await ws.receive_bytes()
+            data = ormsgpack.unpackb(message)
+
+            if _should_stop(data):
+                break
+
+            audio = _process_audio_event(data)
+            if audio is not None:
+                yield audio
+
+        except WebSocketDisconnect:
+            raise WebSocketError("WebSocket disconnected unexpectedly")
