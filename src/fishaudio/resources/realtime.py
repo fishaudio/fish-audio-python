@@ -27,6 +27,7 @@ from httpx_ws import (
     WebSocketSession,
 )
 
+from fishaudio.core.websocket_options import disconnect_message
 from fishaudio.exceptions import WebSocketError
 from fishaudio.types import CloseEvent, FlushEvent, TextEvent
 
@@ -116,8 +117,9 @@ def _encode(item: TextItem) -> bytes:
 def _receive_failure(error: Exception) -> Exception:
     """The exception the caller gets when reading from the socket fails."""
     if isinstance(error, WebSocketDisconnect):
-        # The server closed the connection before its finish event.
-        failure = WebSocketError("WebSocket disconnected unexpectedly")
+        # The connection closed before the server's finish event. A 1009 says
+        # which side refused a message too large for it.
+        failure = WebSocketError(disconnect_message(error.code, error.reason))
     elif isinstance(error, WebSocketInvalidTypeReceived):
         return error  # a text frame where audio was expected: as before
     else:
@@ -573,7 +575,8 @@ def closing_after_outcome(
             logger.debug("Closing the connection failed", exc_info=True)
 
 
-# Deprecated: public on 1.9.0, no longer used by the SDK. Unchanged from 1.9.0.
+# Deprecated: public on 1.9.0, no longer used by the SDK. As on main, which
+# names the message size limit on a 1009 close.
 
 
 def _deprecated(name: str) -> None:
@@ -599,7 +602,9 @@ def iter_websocket_audio(ws: Any) -> Iterator[bytes]:
         Audio bytes
 
     Raises:
-        WebSocketError: On disconnect or error finish event
+        WebSocketError: On disconnect or error finish event; a message larger
+            than ``WebSocketOptions.max_message_size_bytes`` gives one that
+            names that option
     """
     _deprecated("iter_websocket_audio")
     return _iter_websocket_audio(ws)
@@ -618,8 +623,8 @@ def _iter_websocket_audio(ws: Any) -> Iterator[bytes]:
             if audio is not None:
                 yield audio
 
-        except WebSocketDisconnect:
-            raise WebSocketError("WebSocket disconnected unexpectedly")
+        except WebSocketDisconnect as e:
+            raise WebSocketError(disconnect_message(e.code, e.reason)) from e
 
 
 def aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]:
@@ -636,7 +641,9 @@ def aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]:
         Audio bytes
 
     Raises:
-        WebSocketError: On disconnect or error finish event
+        WebSocketError: On disconnect or error finish event; a message larger
+            than ``WebSocketOptions.max_message_size_bytes`` gives one that
+            names that option
     """
     _deprecated("aiter_websocket_audio")
     return _aiter_websocket_audio(ws)
@@ -655,5 +662,5 @@ async def _aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]:
             if audio is not None:
                 yield audio
 
-        except WebSocketDisconnect:
-            raise WebSocketError("WebSocket disconnected unexpectedly")
+        except WebSocketDisconnect as e:
+            raise WebSocketError(disconnect_message(e.code, e.reason)) from e

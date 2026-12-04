@@ -27,6 +27,7 @@ from fishaudio.core.iterators import (
     AudioStream,
     TTSTimestampStream,
 )
+from fishaudio.core.websocket_options import httpx_ws_kwargs
 from fishaudio.exceptions import FishAudioError
 from fishaudio.types import (
     AudioFormat,
@@ -613,7 +614,7 @@ class TTSClient:
             tts_request.language = language
 
         # Prepare WebSocket connection kwargs
-        ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
+        ws_kwargs = httpx_ws_kwargs(ws_options)
         headers = _handshake_headers(self._client, model, ws_options)
 
         start = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
@@ -1114,7 +1115,7 @@ class AsyncTTSClient:
             tts_request.language = language
 
         # Prepare WebSocket connection kwargs
-        ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
+        ws_kwargs = httpx_ws_kwargs(ws_options)
         headers = _handshake_headers(self._client, model, ws_options)
 
         session = AsyncTTSSession(
