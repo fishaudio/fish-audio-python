@@ -565,9 +565,7 @@ class TTSClient:
                 error is the ``__cause__``). When that error is httpx-ws's
                 ``WebSocketNetworkError``, this is also one, as in 1.9.1.
             WebSocketError: The server reported an error (its message is
-                kept), the connection closed before the server finished, or
-                the server sent a text message where audio was expected (also
-                an ``httpx_ws.WebSocketInvalidTypeReceived``, as before 1.10).
+                kept), or the connection closed before the server finished.
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
             Exception: Whatever ``text_stream`` raises, as the same object,
@@ -1093,9 +1091,7 @@ class AsyncTTSClient:
                 error is the ``__cause__``). When that error is httpx-ws's
                 ``WebSocketNetworkError``, this is also one, as in 1.9.1.
             WebSocketError: The server reported an error (its message is
-                kept), the connection closed before the server finished, or
-                the server sent a text message where audio was expected (also
-                an ``httpx_ws.WebSocketInvalidTypeReceived``, as before 1.10).
+                kept), or the connection closed before the server finished.
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
             Exception: Any ``Exception`` that ``text_stream`` raises, as the same

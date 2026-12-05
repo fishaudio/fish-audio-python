@@ -466,15 +466,18 @@ except FishAudioError as e:
 | The server ends a text-to-speech WebSocket stream with an error | `WebSocketError` |
 | The server ends a realtime transcription with an error | `ASRRealtimeError` |
 | A WebSocket stream gets a message larger than `max_message_size_bytes` | `WebSocketError` on text to speech, `ASRRealtimeError` on transcription, naming the option |
-| A WebSocket stream gets a text message where the SDK expects binary | `WebSocketError`, not `WebSocketConnectionError`: the connection is not lost (on text to speech also `httpx_ws.WebSocketInvalidTypeReceived`, as before) |
+| A realtime transcription gets a text message where the SDK expects binary | `WebSocketError`, not `WebSocketConnectionError`: the connection is not lost |
+| Left as they were: a text-to-speech WebSocket stream gets a text message where audio was expected | `httpx_ws.WebSocketInvalidTypeReceived` |
 | Left as they were: a response body httpx cannot decode (for example broken gzip) | `httpx.DecodingError` |
 | Left as they were: a WebSocket message the SDK cannot decode | the decoder's own error, not a `FishAudioError`: for example `ormsgpack.MsgpackDecodeError`, or pydantic's `ValidationError` for a transcription event that does not match its model |
+
+The limit on the size of a received WebSocket message (`WebSocketOptions(max_message_size_bytes=...)`) is enforced only with httpx-ws 0.10 or newer; older versions accept larger messages.
 
 Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
 
 - A connection that fails, breaks or times out is also the httpx class raised before, for example `httpx.ConnectError`, `httpx.ConnectTimeout` or `httpx.ReadError`, with `e.request`.
 - A refused `tts.stream_websocket` handshake is also an `httpx_ws.WebSocketUpgradeError`, with `e.response`. A refused `asr.stream_websocket` handshake raises the status class alone, as before.
-- A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause, and a text message where audio was expected is also an `httpx_ws.WebSocketInvalidTypeReceived`.
+- A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause.
 - A `WebSocketConnectionError` is an `httpx.TransportError`, so `except httpx.TransportError` (or `httpx.HTTPError`) around a WebSocket stream now catches a lost connection too. Its `e.request` is the handshake request.
 
 Catching those httpx and httpx-ws classes is deprecated and will stop working in a later release. Catch the SDK's classes instead:
@@ -486,11 +489,10 @@ Catching those httpx and httpx-ws classes is deprecated and will stop working in
 | `except httpx.ConnectError` / `httpx.ReadError` / `httpx.RemoteProtocolError` | `except APIConnectionError` |
 | `except httpx.ConnectTimeout` / `httpx.ReadTimeout` | `except APITimeoutError` |
 | `except httpx_ws.WebSocketNetworkError` around `tts.stream_websocket` | `except WebSocketConnectionError` |
-| `except httpx_ws.WebSocketInvalidTypeReceived` around `tts.stream_websocket` | `except WebSocketError` |
 
 `APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
 
-The original exception is the error's `__cause__`. A pickled error leaves out the request, which holds your API key: after unpickling, `e.response.status_code` and `e.response.headers` work and `e.request` raises.
+The original exception is the error's `__cause__`.
 
 Mistakes the SDK finds before sending raise Python's or pydantic's own errors, and no request is sent: a value such as a `speed` outside 0.5 to 2.0 raises pydantic's `ValidationError` (`fishaudio.exceptions.ValidationError` is not raised by the SDK), a missing API key raises `ValueError`, and a `stream_websocket` text source of the wrong kind raises `TypeError`.
 
