@@ -292,8 +292,6 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-With `AsyncFishAudio`, pass an async iterator and use `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
-
 A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises `ASRRealtimeError`. Trust the transcript only after `session_done`: a stream that ends without it, for example because you left the loop, may be missing turns.
 
 ```python
@@ -319,6 +317,8 @@ except ASRRealtimeError as e:  # the session ended with an error
 if finished:
     print(" ".join(transcript))
 ```
+
+With `AsyncFishAudio`, pass an async iterator and use `async with` and `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
 
 [Learn more](https://docs.fish.audio/features/speech-to-text/realtime)
 
