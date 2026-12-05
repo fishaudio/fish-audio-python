@@ -41,6 +41,7 @@ from fishaudio.exceptions import (
     WebSocketConnectionError,
     WebSocketError,
 )
+from fishaudio.resources.realtime import _connection_lost
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
@@ -644,6 +645,11 @@ async def _run_session(
                 except Exception:  # includes the timeout
                     logger.debug("Close frame was not sent", exc_info=True)
     except Exception as e:  # noqa: BLE001 - re-raised to the consumer
+        if error is None and link.handshake is not None:
+            # Left the open connection: httpx-ws's own background task failed
+            # (a keepalive ping whose write failed is an ExceptionGroup). The
+            # connection is gone, as on realtime text to speech.
+            error = _session_error(_connection_lost(e), link.handshake)
         error = error or e  # keep the session's own error over one from closing
     # The connection is closed by now. If the queue is full this waits for the
     # consumer; one that has left cancels the task (aclose, or garbage collection).

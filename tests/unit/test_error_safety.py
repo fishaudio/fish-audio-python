@@ -552,3 +552,56 @@ def test_a_gzip_encoded_refusal_read_by_a_hook_round_trips():
     assert copy.error_code == "invalid_api_key"
     assert copy.response.status_code == 401
     assert copy.response.json() == {"message": "Invalid Token"}
+
+
+# 5. A keepalive ping whose write fails is a lost connection, on ASR too
+
+
+@pytest.mark.parametrize("path", ["async tts", "async asr"])
+def test_a_failed_keepalive_write_is_a_lost_connection(path, monkeypatch):
+    """httpx-ws writes keepalive pings from a background task; a write that
+    fails there leaves the connection block as an ExceptionGroup. The caller
+    gets the SDK's error, as for any lost connection."""
+    from httpx_ws import AsyncWebSocketSession
+
+    async def failing_ping(self: Any, payload: bytes = b"") -> Any:
+        raise WebSocketNetworkError()  # what a failed socket write raises
+
+    monkeypatch.setattr(AsyncWebSocketSession, "ping", failing_ping)
+    is_asr = path.endswith("asr")
+    server = RealtimeServer(_silent_asr if is_asr else _silent_tts)
+    client = AsyncFishAudio(api_key=SECRET, base_url=server.url)
+    options = WebSocketOptions(keepalive_ping_interval_seconds=0.1)
+    item: Any = b"\x00\x00" if is_asr else "Hello"
+
+    async def source() -> Any:
+        yield item
+        await asyncio.sleep(5)
+
+    async def go() -> Any:
+        try:
+            if is_asr:
+                async with client.asr.stream_websocket(
+                    source(), ws_options=options
+                ) as stream:
+                    async for _ in stream:
+                        pass
+            else:
+                stream = client.tts.stream_websocket(source(), ws_options=options)
+                try:
+                    async for _ in stream:
+                        pass
+                finally:
+                    await stream.aclose()
+        except BaseException as e:  # noqa: BLE001
+            return e
+        return None
+
+    try:
+        error = asyncio.run(asyncio.wait_for(go(), 10))
+    finally:
+        _close(client)
+        server.close()
+    assert isinstance(error, WebSocketConnectionError), repr(error)
+    assert isinstance(error, WebSocketNetworkError)  # COMPAT(1.9): old catch
+    assert error.trace_id == "trace-123"

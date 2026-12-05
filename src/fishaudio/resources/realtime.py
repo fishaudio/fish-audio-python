@@ -255,11 +255,26 @@ def _connection_lost(error: BaseException) -> WebSocketConnectionError:
     so an ``except`` written for 1.9.0 still catches it.
     """
     failure = WebSocketConnectionError("WebSocket connection lost")
-    if isinstance(error, WebSocketNetworkError):
+    network = _network_error(error)
+    if network is not None:
         # COMPAT(1.9): `except WebSocketNetworkError` written for <= 1.9.x.
-        failure = _also_catchable_as(failure, error)
+        failure = _also_catchable_as(failure, network)
     failure.__cause__ = error
     return failure
+
+
+def _network_error(error: BaseException) -> Optional[WebSocketNetworkError]:
+    """``error`` if it is a ``WebSocketNetworkError``, or the first one inside
+    an exception group: httpx-ws's background tasks (a keepalive ping whose
+    write failed) leave the connection block as a group."""
+    if isinstance(error, WebSocketNetworkError):
+        return error
+    for inner in getattr(error, "exceptions", ()):
+        if isinstance(inner, BaseException):
+            found = _network_error(inner)
+            if found is not None:
+                return found
+    return None
 
 
 def _rebuild_also_network_error(args: tuple[Any, ...]) -> WebSocketConnectionError:
