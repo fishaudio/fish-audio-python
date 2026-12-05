@@ -511,7 +511,9 @@ class TTSClient:
     @_checked_when_called(sync_text_source)
     def stream_websocket(
         self,
-        text_stream: Union[str, Iterable[Union[str, TextEvent, FlushEvent]]],
+        text_stream: Union[
+            str, TextEvent, FlushEvent, Iterable[Union[str, TextEvent, FlushEvent]]
+        ],
         *,
         reference_id: Optional[str] = None,
         references: Optional[list[ReferenceAudio]] = None,
@@ -531,8 +533,9 @@ class TTSClient:
 
         Args:
             text_stream: Text chunks to stream: a list, a generator or any other
-                iterable of str, TextEvent and FlushEvent. A single str is sent as
-                one text, not one character at a time.
+                iterable of str, TextEvent and FlushEvent. A single str, TextEvent
+                or FlushEvent is sent as one item (a str is not sent one
+                character at a time).
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
@@ -562,10 +565,13 @@ class TTSClient:
                 error is the ``__cause__``). When that error is httpx-ws's
                 ``WebSocketNetworkError``, this is also one, as in 1.9.1.
             WebSocketError: The server reported an error (its message is
-                kept), or the connection closed before the server finished.
+                kept), the connection closed before the server finished, or
+                the server sent a text message where audio was expected (also
+                an ``httpx_ws.WebSocketInvalidTypeReceived``, as before 1.10).
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
-            Exception: Whatever ``text_stream`` raises, as the same object.
+            Exception: Whatever ``text_stream`` raises, as the same object,
+                unchanged.
 
         To stop early (for example when the user interrupts), close the stream:
         ``stream.close()`` or ``with contextlib.closing(stream)``. On CPython, a
@@ -662,7 +668,9 @@ class TTSClient:
         headers = _handshake_headers(self._client, model, ws_options)
 
         start = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
-        session = SyncTTSSession(start, text_stream)
+        session = SyncTTSSession(
+            start, cast("Iterable[Union[str, TextEvent, FlushEvent]]", text_stream)
+        )
         executor = ThreadPoolExecutor(max_workers=max_workers)
 
         try:
@@ -1029,7 +1037,12 @@ class AsyncTTSClient:
     @_checked_when_called(async_text_source)
     async def stream_websocket(
         self,
-        text_stream: Union[str, AsyncIterable[Union[str, TextEvent, FlushEvent]]],
+        text_stream: Union[
+            str,
+            TextEvent,
+            FlushEvent,
+            AsyncIterable[Union[str, TextEvent, FlushEvent]],
+        ],
         *,
         reference_id: Optional[str] = None,
         references: Optional[list[ReferenceAudio]] = None,
@@ -1048,8 +1061,8 @@ class AsyncTTSClient:
 
         Args:
             text_stream: Text chunks to stream: an async generator or any other
-                async iterable of str, TextEvent and FlushEvent. A single str is
-                sent as one text. A sync iterable such as a list raises
+                async iterable of str, TextEvent and FlushEvent. A single str,
+                TextEvent or FlushEvent is sent as one item. A sync iterable such as a list raises
                 TypeError when the method is called: use FishAudio for it, or
                 yield its items from an async generator.
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -1080,7 +1093,9 @@ class AsyncTTSClient:
                 error is the ``__cause__``). When that error is httpx-ws's
                 ``WebSocketNetworkError``, this is also one, as in 1.9.1.
             WebSocketError: The server reported an error (its message is
-                kept), or the connection closed before the server finished.
+                kept), the connection closed before the server finished, or
+                the server sent a text message where audio was expected (also
+                an ``httpx_ws.WebSocketInvalidTypeReceived``, as before 1.10).
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
             Exception: Any ``Exception`` that ``text_stream`` raises, as the same

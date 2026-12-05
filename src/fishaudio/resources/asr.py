@@ -340,6 +340,8 @@ class ASRClient:
             APIConnectionError: If the connection cannot be opened
                 (APITimeoutError if it timed out)
             WebSocketConnectionError: If the connection is lost
+            WebSocketError: If the server sends a text message where an event
+                was expected (the connection is not lost)
 
         Example:
             ```python
@@ -382,7 +384,8 @@ class ASRClient:
 
         return ASRRealtimeStream(
             lambda: _MappedConnect(
-                connect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs)
+                connect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs),
+                upgrade_error_base=False,
             ),
             _realtime_config(
                 config,
@@ -594,6 +597,8 @@ class AsyncASRClient:
             APIConnectionError: If the connection cannot be opened
                 (APITimeoutError if it timed out)
             WebSocketConnectionError: If the connection is lost
+            WebSocketError: If the server sends a text message where an event
+                was expected (the connection is not lost)
 
         Example:
             ```python
@@ -636,7 +641,8 @@ class AsyncASRClient:
 
         return AsyncASRRealtimeStream(
             lambda: _MappedConnect(
-                aconnect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs)
+                aconnect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs),
+                upgrade_error_base=False,
             ),
             _realtime_config(
                 config,

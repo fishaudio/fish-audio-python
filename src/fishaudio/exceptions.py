@@ -1,5 +1,6 @@
 """Custom exceptions for the Fish Audio SDK."""
 
+import contextlib
 from collections.abc import Mapping
 from typing import Any, Optional, TypeVar, cast
 
@@ -51,7 +52,8 @@ def _also_class(
 
 def _reduce_also(self: BaseException) -> Any:
     sdk_class, original_class = type(self).__bases__[:2]
-    return (_rebuild_also, (sdk_class, original_class, self.args), vars(self))
+    state = _without_secrets(vars(self))
+    return (_rebuild_also, (sdk_class, original_class, self.args), state)
 
 
 def _rebuild_also(
@@ -63,6 +65,58 @@ def _rebuild_also(
     return error
 
 
+def _without_secrets(state: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """An error's ``__dict__`` for pickling, without what holds the API key.
+
+    httpx requests carry the ``Authorization`` header, and a response refers
+    to its request. Requests are left out, and a response is replaced by a
+    copy with the same status, headers and body but no request: after
+    unpickling, ``e.response.status_code`` and ``e.response.headers`` work,
+    ``e.request`` and ``e.response.request`` raise httpx's RuntimeError.
+    """
+    if not state:
+        return state
+    kept: dict[str, Any] = {}
+    for name, value in state.items():
+        if isinstance(value, httpx.Request):
+            continue
+        if isinstance(value, httpx.Response):
+            value = _response_without_request(value)
+        kept[name] = value
+    return kept
+
+
+def _response_without_request(response: httpx.Response) -> httpx.Response:
+    content = getattr(response, "_content", b"")  # not read: no body
+    return httpx.Response(
+        response.status_code,
+        headers=response.headers,
+        content=content,
+        extensions={
+            k: v
+            for k, v in response.extensions.items()
+            if isinstance(v, (bytes, str, int, float))
+        },
+    )
+
+
+_MISSING = object()
+
+
+def _attributes(error: BaseException) -> dict[str, Any]:
+    """``error``'s instance attributes: its ``__dict__`` and its slots."""
+    found = dict(getattr(error, "__dict__", {}))
+    for klass in type(error).__mro__:
+        slots = klass.__dict__.get("__slots__", ())
+        for name in (slots,) if isinstance(slots, str) else slots:
+            if name in ("__dict__", "__weakref__") or name in found:
+                continue
+            value = getattr(error, name, _MISSING)
+            if value is not _MISSING:
+                found[name] = value
+    return found
+
+
 def _also_catchable_as(error: _E, original: BaseException) -> _E:
     """``error``, made also an instance of ``original``'s class, with its
     attributes.
@@ -72,20 +126,40 @@ def _also_catchable_as(error: _E, original: BaseException) -> _E:
     for the old behaviour, such as ``except httpx.ConnectError`` or
     ``except WebSocketUpgradeError as e: e.response``, keeps working. The
     message, ``args`` and the SDK's attributes are ``error``'s; the
-    original's attributes (``response``, ``request``) are kept too.
+    original's attributes (``response``, ``request``, and any its class
+    adds, slots included) are kept too.
+
+    Never raises. If ``original``'s class cannot be combined with
+    ``error``'s (an instance layout Python cannot merge, or a ``__new__``
+    that needs arguments), the result is ``error`` itself, with those of the
+    original's attributes that ``error``'s class also has (an httpx error's
+    ``request``); the caller sets ``original`` as its ``__cause__``.
     """
-    if isinstance(error, type(original)):
-        return error
-    cls = _also_class(type(error), type(original))
-    if cls is None:
-        return error
-    both = cls.__new__(cls)
-    both.args = error.args
-    both.__dict__.update(vars(error))
-    for name, value in vars(original).items():
-        # httpx's __init__ gave error a request of None; the original has it.
-        if both.__dict__.get(name) is None:
-            both.__dict__[name] = value
+    both: BaseException = error
+    if not isinstance(error, type(original)):
+        try:
+            cls = _also_class(type(error), type(original))
+            if cls is not None:
+                combined = cls.__new__(cls)
+                combined.args = error.args
+                combined.__dict__.update(vars(error))
+                both = combined
+        except Exception:  # noqa: BLE001 - keep the SDK's error as it is
+            both = error
+    combined_class = both is not error or isinstance(error, type(original))
+    try:
+        attributes = _attributes(original)
+    except Exception:  # noqa: BLE001
+        attributes = {}
+    for name, value in attributes.items():
+        # httpx's __init__ gave error a request of None; the original has
+        # it. Names error's class does not have are added only when the
+        # result is also original's class. A property that raises or cannot
+        # be set is left as it is.
+        with contextlib.suppress(Exception):
+            current = getattr(both, name, _MISSING)
+            if current is None or (current is _MISSING and combined_class):
+                setattr(both, name, value)
     return cast("_E", both)
 
 
@@ -196,6 +270,14 @@ class APIConnectionError(FishAudioError, httpx.TransportError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+    def __reduce__(self) -> Any:
+        # The request holds the Authorization header: not pickled (see
+        # _without_secrets). After unpickling, e.request raises.
+        reduced = super().__reduce__()
+        if isinstance(reduced, tuple) and len(reduced) >= 3:
+            reduced = (*reduced[:2], _without_secrets(reduced[2]), *reduced[3:])
+        return reduced
 
 
 class APITimeoutError(APIConnectionError, httpx.TimeoutException):

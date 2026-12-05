@@ -152,6 +152,12 @@ class TestStatus:
         assert caught.value.trace_id == "trace-123"
         assert caught.value.error_code == "invalid_api_key"
         assert isinstance(caught.value.__cause__, WebSocketUpgradeError)
+        if path.endswith("asr"):
+            # As in 1.9: the plain status class, without the response (whose
+            # request holds the API key).
+            assert type(caught.value) is error_class
+            assert "response" not in vars(caught.value)
+            return
         # Code written for 1.9, which let httpx-ws's error through, still works.
         assert isinstance(caught.value, WebSocketUpgradeError)
         assert caught.value.response.status_code == status

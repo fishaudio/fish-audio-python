@@ -1,12 +1,13 @@
 """HTTP client wrapper for managing requests and authentication."""
 
 import codecs
+import contextlib
 import os
 import platform
 import re
 import sys
 from collections.abc import AsyncIterator, Iterable, Iterator
-from typing import Any, Optional, Union
+from typing import Any, Optional, TypeVar, Union
 
 import httpx
 
@@ -85,16 +86,23 @@ class _MappedConnect:
     """Wrap ``connect_ws(...)`` / ``aconnect_ws(...)``: a failure to connect
     raises ``_connect_error``'s error, as an HTTP call would. Only entering
     is mapped; anything raised inside the ``with`` block, such as an error of
-    the caller's own text or audio source, passes through unchanged."""
+    the caller's own text or audio source, passes through unchanged.
 
-    def __init__(self, connection: Any) -> None:
+    ``upgrade_error_base``: a refused handshake's error is also an
+    ``httpx_ws.WebSocketUpgradeError`` with ``.response``, as realtime text to
+    speech raised before 1.10. Realtime speech to text raised the plain
+    status class and passes False.
+    """
+
+    def __init__(self, connection: Any, *, upgrade_error_base: bool = True) -> None:
         self._connection = connection
+        self._upgrade_error_base = upgrade_error_base
 
     def __enter__(self) -> Any:
         try:
             return self._connection.__enter__()
         except BaseException as e:
-            mapped = _connect_error(e)
+            mapped = _connect_error(e, upgrade_error_base=self._upgrade_error_base)
             if mapped is e:
                 raise
             raise mapped from e
@@ -106,7 +114,7 @@ class _MappedConnect:
         try:
             return await self._connection.__aenter__()
         except BaseException as e:
-            mapped = _connect_error(e)
+            mapped = _connect_error(e, upgrade_error_base=self._upgrade_error_base)
             if mapped is e:
                 raise
             raise mapped from e
@@ -115,7 +123,9 @@ class _MappedConnect:
         return await self._connection.__aexit__(*exc_info)
 
 
-def _connect_error(error: BaseException) -> BaseException:
+def _connect_error(
+    error: BaseException, *, upgrade_error_base: bool = True
+) -> BaseException:
     """What a failed WebSocket connect raises: the status class for a refused
     handshake, ``_transport_error`` for a network failure, else the error
     itself. The original is the ``__cause__``."""
@@ -123,10 +133,10 @@ def _connect_error(error: BaseException) -> BaseException:
     from httpx_ws import WebSocketUpgradeError
 
     if isinstance(error, WebSocketUpgradeError):
-        # Also a WebSocketUpgradeError with .response, as in 1.9 and before.
-        mapped: BaseException = _also_catchable_as(
-            _handshake_error(error.response), error
-        )
+        mapped: BaseException = _handshake_error(error.response)
+        if upgrade_error_base:
+            # Also a WebSocketUpgradeError with .response, as in 1.9 and before.
+            mapped = _also_catchable_as(mapped, error)
     elif isinstance(error, httpx.TransportError) and not isinstance(
         error, APIConnectionError
     ):
@@ -613,6 +623,35 @@ def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
         error.trace_id = headers.get("x-fish-trace-id")
 
 
+def _handshake_response(ws: Any) -> Optional[httpx.Response]:
+    """The accepted handshake's response of an httpx-ws session, if it has one."""
+    response = getattr(ws, "response", None)
+    return response if isinstance(response, httpx.Response) else None
+
+
+_SessionError = TypeVar("_SessionError", bound=FishAudioError)
+
+
+def _session_error(
+    error: _SessionError, handshake: Optional[httpx.Response]
+) -> _SessionError:
+    """``error``, which the SDK has just built during a WebSocket session, with
+    that session's trace id. A lost connection (an ``APIConnectionError``,
+    so an ``httpx.TransportError``) also gets the handshake's request, so
+    ``e.request`` works as on any httpx error.
+
+    Only for errors the SDK builds: an exception of the caller's own text or
+    audio source reaches the caller as it was raised, never written to.
+    """
+    if handshake is None:
+        return error
+    error.trace_id = handshake.headers.get("x-fish-trace-id")
+    if isinstance(error, APIConnectionError):
+        with contextlib.suppress(RuntimeError):  # a response without a request
+            error.request = handshake.request
+    return error
+
+
 def iter_body(response: httpx.Response) -> Iterator[bytes]:
     """``response.iter_bytes()``, with a connection that breaks off raising
     ``APIConnectionError`` as on the request itself, with the response's
@@ -876,31 +915,28 @@ class ClientWrapper(BaseClientWrapper):
                 (APITimeoutError)
         """
         self._prepare_request_kwargs(request_options, kwargs)
-
+        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
-            if stream:
-                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-                http_request = self._client.build_request(
-                    method, path, timeout=timeout, **kwargs
-                )
-                response = self._client.send(http_request, stream=True)
-                if not response.is_success:
-                    try:
-                        response.read()
-                    finally:
-                        response.close()
-                    _raise_for_status(response)
-                return response
-
-            # Make the request
-            response = self._client.request(method, path, **kwargs)
+            http_request = self._client.build_request(
+                method, path, timeout=timeout, **kwargs
+            )
+            response = self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
-
-        # Handle errors
+        if stream and response.is_success:
+            return response
+        # The body is read here, once the headers have arrived: a connection
+        # that breaks while reading it raises with the response's trace id.
+        try:
+            response.read()
+        except httpx.TransportError as e:
+            error = _transport_error(e)
+            _stamp_trace_id(error, response.headers)
+            raise error from e
+        finally:
+            response.close()
         if not response.is_success:
             _raise_for_status(response)
-
         return response
 
     @property
@@ -971,31 +1007,28 @@ class AsyncClientWrapper(BaseClientWrapper):
                 (APITimeoutError)
         """
         self._prepare_request_kwargs(request_options, kwargs)
-
+        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
-            if stream:
-                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-                http_request = self._client.build_request(
-                    method, path, timeout=timeout, **kwargs
-                )
-                response = await self._client.send(http_request, stream=True)
-                if not response.is_success:
-                    try:
-                        await response.aread()
-                    finally:
-                        await response.aclose()
-                    _raise_for_status(response)
-                return response
-
-            # Make the request
-            response = await self._client.request(method, path, **kwargs)
+            http_request = self._client.build_request(
+                method, path, timeout=timeout, **kwargs
+            )
+            response = await self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
-
-        # Handle errors
+        if stream and response.is_success:
+            return response
+        # The body is read here, once the headers have arrived: a connection
+        # that breaks while reading it raises with the response's trace id.
+        try:
+            await response.aread()
+        except httpx.TransportError as e:
+            error = _transport_error(e)
+            _stamp_trace_id(error, response.headers)
+            raise error from e
+        finally:
+            await response.aclose()
         if not response.is_success:
             _raise_for_status(response)
-
         return response
 
     @property
