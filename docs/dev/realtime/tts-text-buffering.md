@@ -34,4 +34,4 @@ The text stream accepts an explicit flush. It is sent as the `flush` event at it
 | TypeScript | `autoFlush` in the fourth argument of `textToSpeech.convertRealtime` | `AUTO_FLUSH_DEFAULT` in `src/client/websocket/TextToSpeechWebSocketClient.ts` |
 | Go | `WebSocketOptions.AutoFlush` (`*bool`, nil = default) | `autoFlushDefault` in `tts.go` |
 
-Known limits: an abbreviation such as "Dr." followed by a pause of 300 ms or more is flushed, which leaves a short break before the next word (the words stay right). A sentence that ends in a number ("Your gate is 2.") gets no automatic flush; send an explicit one. A digit more than 31 characters before the period (behind a long run of closing quotes) is not seen.
+Known limits: an abbreviation such as "Dr." followed by a pause of 300 ms or more is flushed, which leaves a short break before the next word (the words stay right). A sentence that ends in a number ("Your gate is 2.") gets no automatic flush; send an explicit one. When about 30 or more closing quotes or brackets follow the period (in Go, about 10 CJK ones: the window counts bytes), the digit before it falls out of the 32-character window and is not seen.
