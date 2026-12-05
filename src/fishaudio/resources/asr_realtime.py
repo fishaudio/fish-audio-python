@@ -369,8 +369,6 @@ def _run_session_sync(
     with connect() as ws:
         link.handshake = protocol.handshake = _handshake_response(ws)
         try:
-            if link.stop_requested:  # close() from a handshake hook
-                return
             try:
                 ws.send_bytes(config)
             except LocalProtocolError:
