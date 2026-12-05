@@ -6,6 +6,7 @@ exercise the SDK's actual transport (httpx + httpx-ws) rather than mocks of it.
 
 from __future__ import annotations
 
+import array
 import asyncio
 import contextlib
 import socket
@@ -23,12 +24,21 @@ from wsproto.events import (
     Ping,
     RejectConnection,
     Request,
+    TextMessage,
 )
 
 from fishaudio import AsyncFishAudio, FishAudio
 
 if TYPE_CHECKING:
     from fishaudio.core import WebSocketOptions
+
+try:
+    import fcntl
+    import termios
+except ImportError:  # Windows
+    CAN_SEE_UNREAD_BYTES = False
+else:
+    CAN_SEE_UNREAD_BYTES = True
 
 SESSION_STARTED = {
     "type": "session_started",
@@ -49,6 +59,10 @@ REJECT_HEADERS = [
 
 class ClientGone(Exception):
     """The client closed the connection."""
+
+
+class _WriteFailed(Exception):
+    """A write to the client failed; decided in RealtimeServer._serve."""
 
 
 # Sent with every accepted handshake, as the API does.
@@ -72,9 +86,19 @@ class Connection:
         self.path: Optional[str] = None
         self.received: list[dict[str, Any]] = []
         self.close_code: Optional[int] = None
+        # A script write that failed because the client had already closed
+        # (see RealtimeServer._serve). Tests that need every write of the
+        # script to land can assert it is None.
+        self.write_lost_to_close: Optional[OSError] = None
 
     def _write(self, event: Any) -> None:
-        self._sock.sendall(self._ws.send(event))
+        self._write_bytes(self._ws.send(event))
+
+    def _write_bytes(self, data: bytes) -> None:
+        try:
+            self._sock.sendall(data)
+        except (BrokenPipeError, ConnectionResetError) as e:
+            raise _WriteFailed from e
 
     def _read(self) -> None:
         try:
@@ -153,11 +177,39 @@ class Connection:
             self._sock.settimeout(5)
         return not self._pending
 
+    def wait_for_a_stalled_write(self, still: float = 0.2) -> None:
+        """Block until the client's writes have stalled: bytes it sent wait
+        unread here and have not grown for ``still`` seconds, so a write of
+        the client's is blocked on this side not reading. FIONREAD: Linux
+        and macOS; tests that use it skip without CAN_SEE_UNREAD_BYTES."""
+        last, since = -1, time.monotonic()
+        deadline = since + 6.0
+        while time.monotonic() < deadline:
+            unread = array.array("i", [0])
+            fcntl.ioctl(self._sock.fileno(), termios.FIONREAD, unread)
+            now = time.monotonic()
+            if unread[0] != last:
+                last, since = unread[0], now
+            elif last > 0 and now - since >= still:
+                return
+            time.sleep(0.02)
+        raise TimeoutError("the client's writes did not stall")
+
     def send(self, message: dict[str, Any]) -> None:
         self._write(BytesMessage(data=ormsgpack.packb(message)))
 
     def send_raw(self, data: bytes) -> None:
         self._write(BytesMessage(data=data))
+
+    def send_text(self, text: str) -> None:
+        """A text frame, where the SDK expects binary ones."""
+        self._write(TextMessage(data=text))
+
+    def send_repeated(self, message: dict[str, Any], count: int) -> None:
+        """``count`` copies of one message in a single write, so the client
+        finds them all waiting at once."""
+        frame = self._ws.send(BytesMessage(data=ormsgpack.packb(message)))
+        self._write_bytes(frame * count)
 
     def close(self, code: int = 1000, reason: str = "") -> None:
         self._write(CloseConnection(code=code, reason=reason))
@@ -210,6 +262,25 @@ class RealtimeServer:
             self.connection.wait_gone()
         except ClientGone:
             pass
+        except _WriteFailed as e:
+            # A write can lose the race with the client's close: the client
+            # stopped early (break, cancel, an error on its side) while the
+            # script was still sending. That is an end like ClientGone, but
+            # only if the client did close: its close frame is then already
+            # here, so read what it sent. Without a close frame the
+            # connection broke for another reason and the test sees it.
+            cause = e.__cause__
+            assert isinstance(cause, OSError)
+            try:
+                with contextlib.suppress(ClientGone, _WriteFailed, OSError):
+                    self.connection.wait_gone()
+            except BaseException as unexpected:  # noqa: BLE001 - e.g. a frame that does not decode
+                self.error = unexpected
+            else:
+                if self.connection.close_code is None:
+                    self.error = cause
+                else:
+                    self.connection.write_lost_to_close = cause
         except BaseException as e:  # noqa: BLE001 - re-raised by the test
             self.error = e
         finally:

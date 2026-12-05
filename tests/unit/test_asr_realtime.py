@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import threading
 import time
+from unittest.mock import patch
 
 import ormsgpack
 import pytest
@@ -1501,3 +1502,261 @@ class TestAsyncSession:
             finally:
                 release.set()
             await astop(server)
+
+
+def closed_mid_turn_script(conn):
+    """A normal close (1000) before session_done: the turn is not finished."""
+    conn.recv()
+    conn.send(SESSION_STARTED)
+    conn.send(SPEECH_START)
+    conn.send(DRAFT)
+    conn.close(1000)
+
+
+class TestCloseBeforeSessionDone:
+    """The session's normal end is session_done; a close before it, even 1000,
+    raises after the events that did arrive."""
+
+    def test_sync(self):
+        events = []
+        with (
+            serving(closed_mid_turn_script) as (_, client),
+            pytest.raises(ASRRealtimeError, match="before session_done") as raised,
+        ):
+            for event in client.asr.stream_websocket(endless_audio()):
+                events.append(event.type)
+        assert events == ["session_started", "speech_start", "draft"]
+        assert raised.value.close_code == 1000
+
+    async def test_async(self):
+        events = []
+        async with aserving(closed_mid_turn_script) as (_, client):
+            with pytest.raises(ASRRealtimeError, match="before session_done") as raised:
+                async for event in client.asr.stream_websocket(aendless_audio()):
+                    events.append(event.type)
+        assert events == ["session_started", "speech_start", "draft"]
+        assert raised.value.close_code == 1000
+
+    async def test_async_aclose_while_the_close_is_being_handed_out(self):
+        """aclose() from another task lands after the session ended with the
+        close's error, but before the waiting read resumes: no error."""
+        async with aserving(closed_mid_turn_script) as (_, client):
+            stream = client.asr.stream_websocket(aendless_audio())
+            while (await stream.__anext__()).type != "draft":
+                pass
+            next_item = stream._next_item
+
+            async def closed_meanwhile():
+                item = await next_item()
+                await stream.aclose()
+                return item
+
+            with (
+                patch.object(stream, "_next_item", closed_meanwhile),
+                pytest.raises(StopAsyncIteration),
+            ):
+                await stream.__anext__()
+
+
+def test_sync_close_from_another_thread_ends_the_loop():
+    """A caller's deadline: close() from a timer thread while the loop is
+    waiting for the server ends the loop promptly, without an error."""
+    with serving(open_ended_script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        events, errors = [], []
+        first = threading.Event()
+
+        def consume():
+            try:
+                for event in stream:
+                    events.append(event.type)
+                    if event.type == "committed":
+                        first.set()  # now the loop waits for the server
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        reader = threading.Thread(target=consume)
+        reader.start()
+        assert first.wait(5)
+        started = time.monotonic()
+        stream.close()  # from this thread, while the reader waits
+        reader.join(2)
+        assert not reader.is_alive(), "the loop kept running after close()"
+        assert time.monotonic() - started < 1
+        assert errors == []
+        assert events == ["session_started", "committed"]
+        stream.close()  # still safe to call again
+        conn = server.stop()
+    assert conn.close_code == 1000
+    assert wait_for_no_sender_threads()
+
+
+def test_sync_reader_meeting_a_close_in_progress_ends_without_an_error(monkeypatch):
+    """close() from a timer while the reader is between events runs the
+    session's cleanup; a read that comes during it waits and then ends."""
+    drain = asr_realtime.drain_reader
+    cleaning = threading.Event()
+
+    def slow_drain(ws):
+        cleaning.set()
+        time.sleep(0.3)
+        drain(ws)
+
+    monkeypatch.setattr(asr_realtime, "drain_reader", slow_drain)
+    with serving(open_ended_script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        assert next(stream).type == "session_started"
+        closer = threading.Thread(target=stream.close)
+        closer.start()
+        assert cleaning.wait(5)  # close() is running the cleanup now
+        assert list(stream) == []  # waits for it, then ends: no ValueError
+        closer.join(5)
+        server.stop()
+
+
+def test_sync_server_close_after_close_was_requested_is_no_error(monkeypatch):
+    """The caller's stop wins over what the server does afterwards."""
+    monkeypatch.setattr(asr_realtime, "_POLL_SECONDS", 5)  # stay in receive
+    server_may_close = threading.Event()
+
+    def script(conn):
+        open_ended_script(conn)
+        server_may_close.wait(5)
+        conn.close(1000)
+
+    with serving(script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        errors = []
+        committed = threading.Event()
+
+        def consume():
+            try:
+                for event in stream:
+                    if event.type == "committed":
+                        committed.set()
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        reader = threading.Thread(target=consume)
+        reader.start()
+        assert committed.wait(5)
+        closer = threading.Thread(target=stream.close)
+        closer.start()
+        deadline = time.monotonic() + 5
+        while not stream._link.stop_requested:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        server_may_close.set()  # the close arrives after the stop request
+        closer.join(5)
+        reader.join(5)
+        assert not reader.is_alive()
+        assert errors == []
+        server.stop()
+
+
+class _Stop(BaseException):
+    pass
+
+
+class _NoAudio:
+    def __aiter__(self):
+        raise StopAsyncIteration("capture setup failed")
+
+
+async def _audio_then_stop():
+    yield CHUNK
+    raise _Stop
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [(_audio_then_stop, _Stop), (_NoAudio, RuntimeError)],
+    ids=["base-exception", "stop-async-iteration"],
+)
+async def test_async_session_that_did_not_finish_is_never_a_quiet_end(source, expected):
+    """An audio source that ends the session task without its end marker (a
+    BaseException), or whose StopAsyncIteration would end the loop: the
+    reader raises instead of ending as if the session had completed."""
+    async with aserving(open_ended_script) as (server, client):
+        with pytest.raises(BaseException) as raised:
+            async with client.asr.stream_websocket(source()) as stream:
+                async for _ in stream:
+                    pass
+        await astop(server)
+    # Newer httpx-ws wraps a BaseException in a BaseExceptionGroup.
+    error = raised.value
+    assert isinstance(error, expected) or any(
+        isinstance(e, expected) for e in getattr(error, "exceptions", ())
+    ), repr(error)
+
+
+async def test_async_session_task_cancelled_by_someone_else_is_never_a_quiet_end():
+    """The session task cancelled by anything but aclose() (here directly; in
+    use, a hook cancelled during the handshake): the reader raises."""
+    async with aserving(open_ended_script) as (server, client):
+        async with client.asr.stream_websocket(aendless_audio()) as stream:
+            await stream.__anext__()  # session_started
+            stream._task.cancel()
+            with pytest.raises(WebSocketError, match="before session_done"):
+                while True:  # events already queued come first
+                    await stream.__anext__()
+        await astop(server)
+
+
+class _PausingLock:
+    """The stream's lock, paused in the reader's release until ``go``."""
+
+    def __init__(self, lock, reader):
+        self._lock, self._reader = lock, reader
+        self.held, self.go = threading.Event(), threading.Event()
+
+    def acquire(self, blocking=True):
+        return self._lock.acquire(blocking)
+
+    def release(self):
+        if threading.current_thread() is self._reader and not self.held.is_set():
+            self.held.set()
+            assert self.go.wait(5)
+        self._lock.release()
+
+
+def test_sync_close_while_a_read_hands_out_an_event_closes_the_session():
+    """close() finds a read running just as it hands out an event, and returns
+    at once; that read then closes the session itself and delivers nothing."""
+    with serving(open_ended_script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        result = []
+
+        def read():
+            try:
+                result.append(next(stream))
+            except BaseException as e:  # noqa: BLE001
+                result.append(e)
+
+        reader = threading.Thread(target=read)
+        stream._lock = lock = _PausingLock(stream._lock, reader)
+        reader.start()
+        assert lock.held.wait(5)  # session_started is about to be handed out
+        stream.close()  # the read holds the lock: returns at once
+        lock.go.set()
+        reader.join(5)
+        assert isinstance(result[0], StopIteration), result
+        assert server.stop().close_code == 1000
+    assert wait_for_no_sender_threads()
+
+
+def test_sync_close_from_inside_a_read_on_the_same_thread_does_not_raise():
+    """close() from a callback that runs inside a read (an event hook, here
+    the message decoder) ends the session at once, without an error."""
+    with serving(open_ended_script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        decode = asr_realtime._Protocol.on_message
+
+        def closing(self, message):
+            stream.close()
+            return decode(self, message)
+
+        with patch.object(asr_realtime._Protocol, "on_message", closing):
+            assert list(stream) == []
+        assert server.stop().close_code == 1000
+    assert wait_for_no_sender_threads()

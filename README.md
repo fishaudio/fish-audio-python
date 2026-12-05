@@ -187,6 +187,25 @@ for chunk in client.tts.stream(text="Long content..."):
 audio = client.tts.stream(text="Hello!").collect()
 ```
 
+With `AsyncFishAudio`, await the call: it returns once the response starts, and the chunks arrive as you iterate.
+
+```python
+import asyncio
+
+from fishaudio import AsyncFishAudio
+
+
+async def main():
+    async with AsyncFishAudio() as client:
+        async with await client.tts.stream(text="Long content...") as stream:
+            with open("output.mp3", "wb") as f:
+                async for chunk in stream:
+                    f.write(chunk)
+
+
+asyncio.run(main())
+```
+
 **Word-level timestamps:**
 
 ```python
@@ -253,6 +272,8 @@ The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (spea
 ```python
 import wave
 
+from fishaudio import FishAudio
+
 
 def audio_chunks():
     with wave.open("speech.wav", "rb") as wav:  # 16-bit mono PCM, 16 kHz
@@ -260,6 +281,7 @@ def audio_chunks():
             yield chunk
 
 
+client = FishAudio()
 # diarize=False gives plain text; by default it starts with a speaker tag: "<|speaker:0|> Hello."
 for event in client.asr.stream_websocket(
     audio_chunks(), sample_rate=16000, drafts=True, diarize=False
@@ -282,7 +304,59 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-With `AsyncFishAudio`, pass an async iterator and use `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. An exception raised by your audio source reaches you as it is, even if the server then closes normally (1000). The session ends with `session_done`; a session that ends before it raises, after the events that did arrive: a connection closed before `session_done`, even normally, raises `ASRRealtimeError` with `close_code`. So a loop that you did not stop yourself (by leaving it, `close()` or a time limit) and that ends without an exception has the whole transcript.
+
+```python
+from fishaudio.exceptions import FishAudioError
+
+transcript = []
+try:
+    with client.asr.stream_websocket(
+        audio_chunks(), sample_rate=16000, diarize=False
+    ) as stream:
+        for event in stream:
+            if event.type == "committed":
+                # degraded: the final pass failed and the text is the turn's last draft
+                transcript.append(
+                    event.text + (" (last draft)" if event.degraded else "")
+                )
+            elif event.type == "error":  # recoverable: the session goes on
+                print(f"Warning: {event.error_type}: {event.message}")
+except FishAudioError as e:  # the session ended with an error
+    print(f"Failed: {e} (trace id {e.trace_id})")
+    raise
+
+print(" ".join(transcript))
+```
+
+The client's `timeout` covers HTTP requests and the WebSocket handshake, not a session in progress. To put a time limit on a session, use `asyncio.timeout` (Python 3.11+) with `AsyncFishAudio`, which raises `TimeoutError`, or with `FishAudio` call `stream.close()` from a timer thread, which ends the loop without an error. Either way you keep only what arrived before the limit:
+
+```python
+import asyncio
+import threading
+
+
+# AsyncFishAudio; audio is an async iterator of bytes
+async def transcribe(async_client, audio):
+    async with asyncio.timeout(60):
+        async with async_client.asr.stream_websocket(audio) as stream:
+            async for event in stream:
+                ...
+
+
+# FishAudio; audio is an iterator of bytes
+def transcribe_sync(client, audio):
+    with client.asr.stream_websocket(audio) as stream:
+        timer = threading.Timer(60, stream.close)
+        timer.start()
+        try:
+            for event in stream:
+                ...
+        finally:
+            timer.cancel()
+```
+
+With `AsyncFishAudio`, pass an async iterator and use `async with` and `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
 
 [Learn more](https://docs.fish.audio/features/speech-to-text/realtime)
 
@@ -293,15 +367,22 @@ Stream dynamically generated text for conversational AI and live applications:
 **Synchronous:**
 
 ```python
+from fishaudio import FishAudio
+
+
 def text_chunks():
     yield "Hello, "
     yield "this is "
     yield "streaming!"
 
 
-audio_stream = client.tts.stream_websocket(text_chunks(), latency="balanced")
-play(audio_stream)
+client = FishAudio()
+with open("output.mp3", "wb") as f:
+    for chunk in client.tts.stream_websocket(text_chunks(), latency="balanced"):
+        f.write(chunk)
 ```
+
+The text source can be a list or any other iterable. A single `str` is sent as one text.
 
 **Asynchronous:**
 
@@ -320,12 +401,44 @@ async def main():
     client = AsyncFishAudio()
     # stream_websocket is an async generator: iterate it, don't await the call
     audio_stream = client.tts.stream_websocket(text_chunks(), latency="balanced")
-    with open("output.mp3", "wb") as f:
-        async for chunk in audio_stream:
-            f.write(chunk)
+    try:
+        with open("output.mp3", "wb") as f:
+            async for chunk in audio_stream:
+                f.write(chunk)
+    finally:
+        # Ends the session and closes the connection, also when you leave
+        # the loop early (on Python 3.10+: contextlib.aclosing)
+        await audio_stream.aclose()
 
 
 asyncio.run(main())
+```
+
+`AsyncFishAudio` needs an async iterable, or a single `str`. A list or another sync iterable raises `TypeError` when you call `stream_websocket`: use `FishAudio` for it, or yield its items from an async generator.
+
+To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
+
+#### Voice agents: when the reply pauses
+
+The server collects text until it has about 50 characters, and it keeps the last sentence it received until more text, a flush or the end of the text arrives. When your text source pauses, for example while an LLM runs a tool after "One moment.", that sentence would wait in silence.
+
+By default (`auto_flush=True`), the SDK sends one flush when the source gives nothing for 300 ms after text that ends a sentence, so the server speaks it during the pause. It flushes only at the end of a sentence, not after a digit and a period such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. Pass `auto_flush=False` to decide every flush yourself.
+
+When a line before a pause does not end with punctuation, yield `FlushEvent()` yourself, at the place where the server should speak what it has:
+
+```python
+from fishaudio.types import FlushEvent
+
+
+def reply():
+    yield "Let me check that for you"
+    yield FlushEvent()  # spoken now, not after the tool call
+    flight = look_up_flight()  # your tool call
+    yield f"Your flight leaves at {flight.time}."
+
+
+for chunk in client.tts.stream_websocket(reply()):
+    ...
 ```
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/websocket)
@@ -415,12 +528,15 @@ client = FishAudio(httpx_client=http_client)
 
 ## Error Handling
 
+An error response from the API and a connection that fails are a `FishAudioError`. The same situation raises the same class on every call: an HTTP request, a streamed response, and the handshake of `tts.stream_websocket()` or `asr.stream_websocket()`. The table below lists what each situation raises, and the few cases that are deliberately left as they were.
+
 ```python
 from fishaudio.exceptions import (
+    APIConnectionError,
     APIError,
     AuthenticationError,
-    RateLimitError,
     FishAudioError,
+    RateLimitError,
 )
 
 try:
@@ -432,24 +548,70 @@ except RateLimitError:
 except APIError as e:
     # Any other error response, such as 400 for a request the API rejects
     print(f"API error {e.status}: {e.message}")
+except APIConnectionError as e:
+    # No response: the connection failed, broke or timed out
+    print(f"Connection error: {e}")
 except FishAudioError as e:
     print(f"Error: {e}")
 ```
 
-A value the SDK can check before sending, such as a `speed` outside 0.5 to 2.0, raises pydantic's `ValidationError` instead, and no request is sent. `fishaudio.exceptions.ValidationError` is not raised by the SDK.
+| Situation | Exception |
+|---|---|
+| Error response, or a refused WebSocket handshake | `APIError`, as one of the classes below |
+| 400 | `BadRequestError` |
+| 401 | `AuthenticationError` |
+| 402 | `PaymentRequiredError` |
+| 403 | `PermissionError` |
+| 404 | `NotFoundError` |
+| 422 | `UnprocessableEntityError` |
+| 429 | `RateLimitError` |
+| 5xx | `ServerError` |
+| Connection refused, DNS failure, connection broken | `APIConnectionError` |
+| Timeout of an HTTP request or a WebSocket handshake | `APITimeoutError`, a kind of `APIConnectionError` |
+| A WebSocket stream loses its connection, also when the server stops answering keepalive pings | `WebSocketConnectionError`, a kind of both `WebSocketError` and `APIConnectionError` (not `APITimeoutError`) |
+| The server ends a text-to-speech WebSocket stream with an error | `WebSocketError` |
+| The server ends a realtime transcription with an error | `ASRRealtimeError` |
+| A WebSocket stream gets a message larger than `max_message_size_bytes` | `WebSocketError` on text to speech, `ASRRealtimeError` on transcription, naming the option |
+| A realtime transcription gets a text message where the SDK expects binary | `WebSocketError`, not `WebSocketConnectionError`: the connection is not lost |
+| Left as they were: a text-to-speech WebSocket stream gets a text message where audio was expected | `httpx_ws.WebSocketInvalidTypeReceived` |
+| Left as they were: a response body httpx cannot decode (for example broken gzip) | `httpx.DecodingError` |
+| Left as they were: a WebSocket message the SDK cannot decode | the decoder's own error, not a `FishAudioError`: for example `ormsgpack.MsgpackDecodeError`, or pydantic's `ValidationError` for a transcription event that does not match its model |
 
-Every `APIError` carries the headers of the error response. When you contact support, include the trace id and the error code. Either can be absent.
+The limit on the size of a received WebSocket message (`WebSocketOptions(max_message_size_bytes=...)`) is enforced only with httpx-ws 0.10 or newer; older versions accept larger messages.
+
+Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
+
+- A connection that fails, breaks or times out is also the httpx class raised before, for example `httpx.ConnectError`, `httpx.ConnectTimeout` or `httpx.ReadError`, with `e.request`.
+- A refused `tts.stream_websocket` handshake is also an `httpx_ws.WebSocketUpgradeError`, with `e.response`. A refused `asr.stream_websocket` handshake raises the status class alone, as before.
+- A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause.
+- A `WebSocketConnectionError` is an `httpx.TransportError`, so `except httpx.TransportError` (or `httpx.HTTPError`) around a WebSocket stream now catches a lost connection too. Its `e.request` is the handshake request.
+
+Catching those httpx and httpx-ws classes is deprecated and will stop working in a later release. Catch the SDK's classes instead:
+
+| Deprecated | Use instead |
+|---|---|
+| `except httpx_ws.WebSocketUpgradeError as e:` `e.response.status_code` | `except APIError as e:` `e.status` (or the class for the status, such as `AuthenticationError`) |
+| `e.response.headers["x-fish-trace-id"]` on a refused handshake | `e.trace_id`, or `e.headers` |
+| `except httpx.ConnectError` / `httpx.ReadError` / `httpx.RemoteProtocolError` | `except APIConnectionError` |
+| `except httpx.ConnectTimeout` / `httpx.ReadTimeout` | `except APITimeoutError` |
+| `except httpx_ws.WebSocketNetworkError` around `tts.stream_websocket` | `except WebSocketConnectionError` |
+
+`APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
+
+When the error came from an httpx or httpx-ws exception (a connection failure, a timeout, a refused realtime handshake), that exception is the error's `__cause__`. A status error built from an HTTP response has no underlying exception, so its `__cause__` is `None`.
+
+Mistakes the SDK finds before sending raise Python's or pydantic's own errors, and no request is sent: a value such as a `speed` outside 0.5 to 2.0 raises pydantic's `ValidationError` (`fishaudio.exceptions.ValidationError` is not raised by the SDK), a missing API key raises `ValueError`, and a `stream_websocket` text source of the wrong kind raises `TypeError`.
+
+When you contact support, include the trace id and the error code. Every SDK error has them as `e.trace_id` and `e.error_code`; either can be `None`. An `APIError` also has all the headers of the error response as `e.headers`.
 
 ```python
-from fishaudio.exceptions import APIError
+from fishaudio.exceptions import FishAudioError
 
 try:
     audio = client.tts.convert(text="Hello!")
-except APIError as e:
-    print(e.headers.get("x-fish-trace-id"), e.headers.get("x-fish-error-code"))
+except FishAudioError as e:
+    print(e.trace_id, e.error_code)
 ```
-
-A `tts.stream_websocket` handshake that the server refuses raises `httpx_ws.WebSocketUpgradeError`; read the same headers from `e.response.headers`.
 
 ### Trace IDs
 

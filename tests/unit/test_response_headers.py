@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
-from fishaudio import ASRRealtimeError, AsyncFishAudio, FishAudio
+from fishaudio import APIConnectionError, ASRRealtimeError, AsyncFishAudio, FishAudio
 from fishaudio.types import ASRResponse, TTSTimestampResult
 
 from .realtime_server import RealtimeServer
@@ -110,9 +110,13 @@ class TestHTTPStreams:
             FishAudio(api_key="k", base_url=url) as client,
         ):
             stream = client.tts.stream(text="hi")
-            with pytest.raises(httpx.RemoteProtocolError):
+            with pytest.raises(APIConnectionError) as caught:
                 stream.collect()
             assert stream.headers["x-fish-trace-id"] == "trace-1"
+            assert caught.value.trace_id == "trace-1"
+            # Still the httpx error it was before 1.10, for code that caught it.
+            assert isinstance(caught.value, httpx.RemoteProtocolError)
+            assert isinstance(caught.value.__cause__, httpx.RemoteProtocolError)
 
     def test_a_stream_closed_before_iteration_keeps_its_headers(self):
         with accepting_server() as url, FishAudio(api_key="k", base_url=url) as client:

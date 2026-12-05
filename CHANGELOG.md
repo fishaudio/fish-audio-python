@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.10.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.9.1...fish-audio-sdk-v1.10.0) (2026-12-05)
+
+
+### Features
+
+* **errors:** one error family for every call, with trace id and error code ([#217](https://github.com/fishaudio/fish-audio-python/issues/217)) ([0f6bd0c](https://github.com/fishaudio/fish-audio-python/commit/0f6bd0ccad5846584eeead745bf0ea34915a1b7a))
+
+## [1.9.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.9.0...fish-audio-sdk-v1.9.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **tts:** give the realtime TTS connection one owner ([#213](https://github.com/fishaudio/fish-audio-python/issues/213)) ([2cdf163](https://github.com/fishaudio/fish-audio-python/commit/2cdf1630f71963f856c669018c87b53b38e11401))
+* **websocket:** accept the API's audio messages under httpx-ws 0.10 ([#215](https://github.com/fishaudio/fish-audio-python/issues/215)) ([05ea8be](https://github.com/fishaudio/fish-audio-python/commit/05ea8be0b9dd088282910ab64b8ed8d8fdea0d8e))
+
 ## [1.9.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.8.1...fish-audio-sdk-v1.9.0) (2026-12-03)
 
 

@@ -18,6 +18,7 @@ from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hint
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import (
     Callable,
+    NoReturn,
     Optional,
     Union,
 )
@@ -28,14 +29,21 @@ from httpx_ws import (
     AsyncWebSocketSession,
     HTTPXWSException,
     WebSocketDisconnect,
+    WebSocketInvalidTypeReceived,
     WebSocketSession,
-    WebSocketUpgradeError,
 )
 from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type_hints
+from wsproto.utilities import LocalProtocolError
 
 from fishaudio.core._ws_utils import drain_reader, interrupt_writes
-from fishaudio.core.client_wrapper import _api_error
-from fishaudio.exceptions import ASRRealtimeError, WebSocketError
+from fishaudio.core.client_wrapper import _handshake_response, _session_error
+from fishaudio.core.websocket_options import MESSAGE_TOO_BIG, disconnect_message
+from fishaudio.exceptions import (
+    ASRRealtimeError,
+    WebSocketConnectionError,
+    WebSocketError,
+)
+from fishaudio.resources.realtime import _connection_lost
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
@@ -135,21 +143,23 @@ def decode_event(message: bytes) -> Optional[ASRRealtimeEvent]:
     return event_type.model_validate(data) if event_type else None
 
 
-def _upgrade_error(response: httpx.Response) -> Exception:
-    """The WebSocket upgrade was refused (401, 402, 429, ...): map the HTTP status."""
-    status = response.status_code
-    # httpx-ws closes the response before the body can be read.
-    return _api_error(
-        status,
-        httpx.codes.get_reason_phrase(status) or "Upgrade failed",
-        headers=response.headers,
-    )
+def _headers_of(response: Optional[httpx.Response]) -> httpx.Headers:
+    return httpx.Headers(response.headers if response is not None else None)
 
 
-def _handshake_headers(
-    ws: Union[WebSocketSession, AsyncWebSocketSession],
-) -> httpx.Headers:
-    return httpx.Headers(getattr(ws.response, "headers", None))
+def _receive_failure(
+    error: HTTPXWSException, handshake: Optional[httpx.Response]
+) -> WebSocketError:
+    """The SDK's error when reading the next message fails (not a close)."""
+    if isinstance(error, WebSocketInvalidTypeReceived):
+        # The connection is not lost: the server sent a text frame.
+        failure = WebSocketError(
+            "WebSocket stream failed: the server sent a text message where an "
+            "event was expected"
+        )
+    else:
+        failure = WebSocketConnectionError("WebSocket connection lost")
+    return _session_error(failure, handshake)
 
 
 class _Protocol:
@@ -157,6 +167,8 @@ class _Protocol:
 
     def __init__(self) -> None:
         self._last_error: Optional[ASRErrorEvent] = None
+        # The accepted handshake: its trace id goes on the errors built here.
+        self.handshake: Optional[httpx.Response] = None
 
     def on_message(self, message: bytes) -> Optional[ASRRealtimeEvent]:
         event = decode_event(message)
@@ -166,27 +178,52 @@ class _Protocol:
             self._last_error = None
             return event
         if not event.recoverable:
-            raise ASRRealtimeError(
-                event.message,
-                error_type=event.error_type,
-                code=event.code,
-                request_id=event.request_id,
+            raise _session_error(
+                ASRRealtimeError(
+                    event.message,
+                    error_type=event.error_type,
+                    code=event.code,
+                    request_id=event.request_id,
+                ),
+                self.handshake,
             )
         # server_restarting is recoverable but is followed by close 1012.
         self._last_error = event
         return event
 
-    def on_close(self, code: int, reason: str) -> None:
+    def on_close(self, disconnect: WebSocketDisconnect) -> NoReturn:
+        """Raise for a close the session reads before session_done. The normal end
+        is session_done (read loops stop there), so any close before it, even
+        1000, means the transcript may be incomplete."""
+        code, reason = disconnect.code, disconnect.reason
         if code == 1000:
-            return
+            raise _session_error(
+                ASRRealtimeError(
+                    "WebSocket closed before session_done (code 1000"
+                    + (f": {reason})" if reason else ")")
+                    + ": the transcript may be incomplete",
+                    close_code=code,
+                ),
+                self.handshake,
+            ) from disconnect
         error = self._last_error
-        raise ASRRealtimeError(
-            (error.message if error else reason) or "WebSocket closed unexpectedly",
-            error_type=error.error_type if error else None,
-            code=error.code if error else None,
-            request_id=error.request_id if error else None,
-            close_code=code,
-        )
+        if code == MESSAGE_TOO_BIG and error is None:
+            # A server error event, if one came, says more than the close
+            # reason; without one, say which side refused a message.
+            raise _session_error(
+                ASRRealtimeError(disconnect_message(code, reason), close_code=code),
+                self.handshake,
+            ) from disconnect
+        raise _session_error(
+            ASRRealtimeError(
+                (error.message if error else reason) or "WebSocket closed unexpectedly",
+                error_type=error.error_type if error else None,
+                code=error.code if error else None,
+                request_id=error.request_id if error else None,
+                close_code=code,
+            ),
+            self.handshake,
+        ) from disconnect
 
 
 def _configure_event(
@@ -202,6 +239,7 @@ def _configure_event(
 
 
 _NOT_OPEN = "Realtime session is not open"
+_CLOSING = "Failed to send: WebSocket is closing"
 
 
 # Synchronous
@@ -214,7 +252,14 @@ class _Link:
         self._ws: Optional[WebSocketSession] = None
         self._lock = threading.Lock()
         self.closed = False
-        self.headers = httpx.Headers()  # of the handshake response, once connected
+        # Set by close() from any thread; the read loop stops at its next check.
+        self.stop_requested = False
+        self.handshake: Optional[httpx.Response] = None  # once connected
+
+    @property
+    def headers(self) -> httpx.Headers:
+        """The handshake response's headers (empty before it)."""
+        return _headers_of(self.handshake)
 
     def open(self, ws: WebSocketSession) -> None:
         with self._lock:
@@ -238,11 +283,33 @@ class _Link:
     def send(self, data: bytes) -> None:
         with self._lock:
             if self._ws is None:
-                raise WebSocketError(_NOT_OPEN)
+                raise _session_error(WebSocketError(_NOT_OPEN), self.handshake)
             try:
                 self._ws.send_bytes(data)
             except HTTPXWSException as e:
-                raise WebSocketError("Failed to send: WebSocket closed") from e
+                raise _session_error(
+                    WebSocketConnectionError("Failed to send: WebSocket closed"),
+                    self.handshake,
+                ) from e
+
+
+def _write(link: _Link, message: bytes) -> bool:
+    """Send; False when the connection is already closing. The refused write
+    only stops the sender: the close decides the outcome, as on TTS."""
+    try:
+        link.send(message)
+    except LocalProtocolError:
+        return False
+    return True
+
+
+async def _awrite(link: _AsyncLink, message: bytes) -> bool:
+    """``_write`` for the async client."""
+    try:
+        await link.send(message)
+    except LocalProtocolError:
+        return False
+    return True
 
 
 def _send_audio(
@@ -254,9 +321,9 @@ def _send_audio(
         for item in audio_stream:
             if link.closed:  # the session is over: stop at the next chunk
                 return
-            if item:
-                link.send(encode_message(item))
-        link.send(_AUDIO_DONE)
+            if item and not _write(link, encode_message(item)):
+                return
+        _write(link, _AUDIO_DONE)
     except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
         if not link.closed:  # otherwise the consumer left: nobody to tell
             failure.append(e)
@@ -276,71 +343,91 @@ def _iter_session(
     config: bytes,
     audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
 ) -> Generator[ASRRealtimeEvent, None, None]:
+    try:
+        yield from _run_session_sync(link, connect, config, audio_stream)
+    except Exception:
+        if link.stop_requested:
+            # The caller stopped the session (close(), possibly from another
+            # thread): whatever ended it meanwhile is no error.
+            return
+        raise
+
+
+def _run_session_sync(
+    link: _Link,
+    connect: Callable[[], AbstractContextManager[WebSocketSession]],
+    config: bytes,
+    audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
+) -> Generator[ASRRealtimeEvent, None, None]:
     protocol = _Protocol()
     failure: list[BaseException] = []
     sender: Optional[threading.Thread] = None
     done: Optional[ASRSessionDoneEvent] = None
     drain_until: Optional[float] = None
-    try:
-        with connect() as ws:
-            link.headers = _handshake_headers(ws)
+    with connect() as ws:
+        link.handshake = protocol.handshake = _handshake_response(ws)
+        try:
             try:
+                ws.send_bytes(config)
+            except LocalProtocolError:
+                pass  # the server is already closing: its close decides
+            except HTTPXWSException as e:
+                raise _session_error(
+                    WebSocketConnectionError("WebSocket connection lost"),
+                    link.handshake,
+                ) from e
+            while done is None:
+                if link.stop_requested:  # close() from another thread
+                    return
+                if failure and drain_until is None:
+                    # One deadline for the whole drain: events that keep
+                    # arriving must not postpone the audio stream's error.
+                    drain_until = time.monotonic() + _DRAIN_SECONDS
+                if drain_until is not None and time.monotonic() >= drain_until:
+                    raise failure[0]
                 try:
-                    ws.send_bytes(config)
+                    message = ws.receive_bytes(
+                        timeout=_POLL_SECONDS
+                        if drain_until is None
+                        else max(drain_until - time.monotonic(), 0.001)
+                    )
+                except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                    continue
+                except WebSocketDisconnect as e:
+                    if failure and e.code == 1000:
+                        # A failed audio stream says more than a normal close.
+                        raise failure[0] from None
+                    protocol.on_close(e)
                 except HTTPXWSException as e:
-                    raise WebSocketError("WebSocket connection lost") from e
-                while done is None:
-                    if failure and drain_until is None:
-                        # One deadline for the whole drain: events that keep
-                        # arriving must not postpone the audio stream's error.
-                        drain_until = time.monotonic() + _DRAIN_SECONDS
-                    if drain_until is not None and time.monotonic() >= drain_until:
-                        raise failure[0]
-                    try:
-                        message = ws.receive_bytes(
-                            timeout=_POLL_SECONDS
-                            if drain_until is None
-                            else max(drain_until - time.monotonic(), 0.001)
-                        )
-                    except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
-                        continue
-                    except WebSocketDisconnect as e:
-                        protocol.on_close(e.code, e.reason)
-                        if (
-                            failure
-                        ):  # a normal close does not hide a failed audio stream
-                            raise failure[0] from None
-                        return
-                    except HTTPXWSException as e:
-                        raise WebSocketError("WebSocket connection lost") from e
+                    raise _receive_failure(e, link.handshake) from e
 
-                    event = protocol.on_message(message)
-                    if event is None:
-                        continue
-                    if isinstance(event, ASRSessionDoneEvent):
-                        done = event
-                        continue
-                    if isinstance(event, ASRSessionStartedEvent) and sender is None:
-                        link.open(ws)
-                        sender = threading.Thread(
-                            target=_send_audio,
-                            args=(link, audio_stream, failure),
-                            name="fishaudio-asr-realtime-sender",
-                            daemon=True,
-                        )
-                        sender.start()
-                    yield event
-            finally:
-                link.close()
-                # Stop httpx-ws's reader thread before the socket is closed so it
-                # cannot read from a reused fd belonging to the next connection.
-                drain_reader(ws)
-        # The connection is closed before the last event is handed out, so a
-        # caller that stops at session_done does not leave it open.
-        if done is not None:
-            yield done
-    except WebSocketUpgradeError as e:
-        raise _upgrade_error(e.response) from e
+                event = protocol.on_message(message)
+                if event is None:
+                    continue
+                if isinstance(event, ASRSessionDoneEvent):
+                    done = event
+                    continue
+                if link.stop_requested:
+                    return
+                if isinstance(event, ASRSessionStartedEvent) and sender is None:
+                    link.open(ws)
+                    sender = threading.Thread(
+                        target=_send_audio,
+                        args=(link, audio_stream, failure),
+                        name="fishaudio-asr-realtime-sender",
+                        daemon=True,
+                    )
+                    sender.start()
+                yield event
+        finally:
+            link.close()
+            # Stop httpx-ws's reader thread before the socket is closed so it
+            # cannot read from a reused fd belonging to the next connection.
+            drain_reader(ws)
+    # The connection is closed before the last event is handed out, so a
+    # caller that stops at session_done does not leave it open.
+    if done is not None and not link.stop_requested:
+        yield done
 
 
 class ASRRealtimeStream:
@@ -362,7 +449,12 @@ class ASRRealtimeStream:
     is still pending after half a second is interrupted by cutting the
     connection, without a close frame.
 
-    Read the events from one thread at a time.
+    Read the events from one thread at a time. ``close()`` can be called from
+    any thread, for example a timer that enforces a deadline: a loop running
+    in another thread then ends without an error, within a quarter second
+    (or once a handshake or write in progress finishes), and the events that
+    arrived after the call are not delivered. Once ``close()`` has been
+    called, the loop ends without an error, whatever ends the session.
 
     The control methods send a message at the current position in the audio
     stream; they can be called from any thread once ``session_started`` has
@@ -378,6 +470,9 @@ class ASRRealtimeStream:
         # The generator must not reference this object: it is closed, and the
         # connection with it, as soon as the stream is garbage collected.
         self._link = _Link()
+        # Held while the session runs on a reader's thread, so close() from
+        # another thread never runs the generator at the same time.
+        self._lock = threading.RLock()
         self._events = _iter_session(
             self._link, connect, encode_config(config), audio_stream
         )
@@ -395,7 +490,22 @@ class ASRRealtimeStream:
         return self
 
     def __next__(self) -> ASRRealtimeEvent:
-        return next(self._events)
+        if not self._lock.acquire(blocking=False):
+            if not self._link.stop_requested:
+                # Another thread is reading: refuse, as for any generator.
+                raise ValueError("generator already executing")
+            self._lock.acquire()  # close() is ending the session: wait for it
+        try:
+            event = next(self._events)
+        finally:
+            self._lock.release()
+        if self._link.stop_requested:
+            # close() came while this read ran, so it left the session to this
+            # thread: close it here, and deliver nothing more. close() sets the
+            # request before it tries the lock, so it is never missed.
+            self.close()
+            raise StopIteration
+        return event
 
     def __enter__(self) -> Self:
         return self
@@ -404,8 +514,24 @@ class ASRRealtimeStream:
         self.close()
 
     def close(self) -> None:
-        """Close the connection. Safe to call more than once."""
-        self._events.close()
+        """Close the connection. Safe to call more than once, and from any thread.
+
+        Called while another thread is waiting for an event, it returns at once;
+        that loop ends without an error at its next check (within a quarter
+        second, or once a handshake or write in progress finishes) and closes
+        the connection itself.
+        """
+        self._link.stop_requested = True
+        if not self._lock.acquire(blocking=False):
+            return  # a read is running: it sees the request and closes
+        try:
+            self._events.close()
+        except ValueError:
+            # close() called from inside a read on the same thread (a hook):
+            # that read sees the request at its next check.
+            pass
+        finally:
+            self._lock.release()
 
     def send(self, message: ASRRealtimeControl) -> None:
         """Send a control message.
@@ -413,7 +539,10 @@ class ASRRealtimeStream:
         Raises:
             WebSocketError: If the session is not open (not started yet, or closed)
         """
-        self._link.send(encode_message(message))
+        try:
+            self._link.send(encode_message(message))
+        except LocalProtocolError as e:  # the connection is already closing
+            raise _session_error(WebSocketError(_CLOSING), self._link.handshake) from e
 
     def finalize(self) -> None:
         """Commit the current turn now (push-to-talk: the button was released)."""
@@ -452,7 +581,12 @@ class _AsyncLink:
 
     def __init__(self) -> None:
         self._ws: Optional[AsyncWebSocketSession] = None
-        self.headers = httpx.Headers()  # of the handshake response, once connected
+        self.handshake: Optional[httpx.Response] = None  # once connected
+
+    @property
+    def headers(self) -> httpx.Headers:
+        """The handshake response's headers (empty before it)."""
+        return _headers_of(self.handshake)
 
     def open(self, ws: AsyncWebSocketSession) -> None:
         self._ws = ws
@@ -462,11 +596,14 @@ class _AsyncLink:
 
     async def send(self, data: bytes) -> None:
         if self._ws is None:
-            raise WebSocketError(_NOT_OPEN)
+            raise _session_error(WebSocketError(_NOT_OPEN), self.handshake)
         try:
             await self._ws.send_bytes(data)
         except HTTPXWSException as e:
-            raise WebSocketError("Failed to send: WebSocket closed") from e
+            raise _session_error(
+                WebSocketConnectionError("Failed to send: WebSocket closed"),
+                self.handshake,
+            ) from e
 
 
 async def _asend_audio(
@@ -474,9 +611,9 @@ async def _asend_audio(
 ) -> None:
     try:
         async for item in audio_stream:
-            if item:
-                await link.send(encode_message(item))
-        await link.send(_AUDIO_DONE)
+            if item and not await _awrite(link, encode_message(item)):
+                return
+        await _awrite(link, _AUDIO_DONE)
     finally:
         # A cancelled task leaves an async generator suspended at its yield;
         # close it now rather than whenever the event loop finalizes it.
@@ -492,14 +629,20 @@ def _retrieve_exception(task: asyncio.Task[None]) -> None:
         task.exception()  # mark it as retrieved: nobody else will look
 
 
-def _failure(task: Optional[asyncio.Task[None]]) -> Optional[BaseException]:
-    """Why the audio sender stopped early, if it did."""
+def _failure(
+    task: Optional[asyncio.Task[None]], handshake: Optional[httpx.Response]
+) -> Optional[BaseException]:
+    """Why the audio sender stopped early, if it did: the audio stream's own
+    exception as it was raised, or the SDK's error for a cancel."""
     if task is None or not task.done():
         return None
     if task.cancelled():
         # Not our doing (cleanup cancels it only after the receive loop has ended):
         # the audio stream awaited something that was cancelled.
-        return WebSocketError("Audio stream was cancelled before the session ended")
+        return _session_error(
+            WebSocketError("Audio stream was cancelled before the session ended"),
+            handshake,
+        )
     return task.exception()
 
 
@@ -530,15 +673,20 @@ async def _run_session(
     error: Optional[BaseException] = None
     try:
         async with connect() as ws:
-            link.headers = _handshake_headers(ws)
+            link.handshake = protocol.handshake = _handshake_response(ws)
             try:
                 try:
                     await ws.send_bytes(config)
+                except LocalProtocolError:
+                    pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
-                    raise WebSocketError("WebSocket connection lost") from e
+                    raise _session_error(
+                        WebSocketConnectionError("WebSocket connection lost"),
+                        link.handshake,
+                    ) from e
                 drain_until: Optional[float] = None
                 while True:
-                    failure = _failure(sender)
+                    failure = _failure(sender, link.handshake)
                     if failure and drain_until is None:
                         # One deadline for the whole drain: events that keep
                         # arriving must not postpone the audio stream's error.
@@ -558,15 +706,13 @@ async def _run_session(
                     except TimeoutError:
                         continue
                     except WebSocketDisconnect as e:
-                        protocol.on_close(e.code, e.reason)
-                        failure = _failure(sender)
-                        if (
-                            failure
-                        ):  # a normal close does not hide a failed audio stream
+                        failure = _failure(sender, link.handshake)
+                        if failure is not None and e.code == 1000:
+                            # A failed audio stream says more than a normal close.
                             raise failure from None
-                        break
+                        protocol.on_close(e)
                     except HTTPXWSException as e:
-                        raise WebSocketError("WebSocket connection lost") from e
+                        raise _receive_failure(e, link.handshake) from e
 
                     event = protocol.on_message(message)
                     if event is None:
@@ -597,10 +743,12 @@ async def _run_session(
                     await asyncio.wait_for(ws.close(), _CLOSE_WRITE_SECONDS)
                 except Exception:  # includes the timeout
                     logger.debug("Close frame was not sent", exc_info=True)
-    except WebSocketUpgradeError as e:
-        error = _upgrade_error(e.response)
-        error.__cause__ = e
     except Exception as e:  # noqa: BLE001 - re-raised to the consumer
+        if error is None and link.handshake is not None:
+            # Left the open connection: httpx-ws's own background task failed
+            # (a keepalive ping whose write failed is an ExceptionGroup). The
+            # connection is gone, as on realtime text to speech.
+            error = _session_error(_connection_lost(e), link.handshake)
         error = error or e  # keep the session's own error over one from closing
     # The connection is closed by now. If the queue is full this waits for the
     # consumer; one that has left cancels the task (aclose, or garbage collection).
@@ -650,6 +798,7 @@ class AsyncASRRealtimeStream:
         self._getter: Optional[asyncio.Future[Union[ASRRealtimeEvent, _End]]] = None
         self._reading = False
         self._finished = False
+        self._closed_by_caller = False
 
     @property
     def headers(self) -> httpx.Headers:
@@ -693,11 +842,32 @@ class AsyncASRRealtimeStream:
             item = await self._next_item()
         finally:
             self._reading = False
-        if item is None:  # closed by aclose() while waiting
+        if self._closed_by_caller:
+            # aclose() while waiting: the caller's stop wins over whatever the
+            # session did meanwhile, as in the sync stream.
             self._finished = True
             raise StopAsyncIteration
+        if item is None:
+            self._finished = True
+            # The session task ended without saying how (cancelled, or a
+            # BaseException): never a quiet end, which would mean success.
+            task = self._task
+            assert task is not None
+            error = None if task.cancelled() else task.exception()
+            if error is not None:
+                raise error
+            raise _session_error(
+                WebSocketError("Realtime session stopped before session_done"),
+                self._link.handshake,
+            )
         if isinstance(item, _End):
             self._finished = True
+            if isinstance(item.error, StopAsyncIteration):
+                # From the audio stream: it must not end the loop as if the
+                # session had completed.
+                raise RuntimeError(  # noqa: TRY004 - as PEP 479 does for generators
+                    "Audio stream raised StopAsyncIteration"
+                ) from item.error
             if item.error is not None:
                 raise item.error
             raise StopAsyncIteration
@@ -748,6 +918,7 @@ class AsyncASRRealtimeStream:
     async def aclose(self) -> None:
         """Close the connection. Safe to call more than once."""
         self._finished = True
+        self._closed_by_caller = True
         self._drop_getter()
         if self._task is not None:
             self._task.cancel()
@@ -768,7 +939,10 @@ class AsyncASRRealtimeStream:
         Raises:
             WebSocketError: If the session is not open (not started yet, or closed)
         """
-        await self._link.send(encode_message(message))
+        try:
+            await self._link.send(encode_message(message))
+        except LocalProtocolError as e:  # the connection is already closing
+            raise _session_error(WebSocketError(_CLOSING), self._link.handshake) from e
 
     async def finalize(self) -> None:
         """Commit the current turn now (push-to-talk: the button was released)."""

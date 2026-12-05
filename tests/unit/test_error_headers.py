@@ -16,11 +16,14 @@ from httpx_ws import WebSocketUpgradeError
 from fishaudio import APIError, AsyncFishAudio, AuthenticationError, FishAudio
 from fishaudio.core.client_wrapper import _raise_for_status
 from fishaudio.exceptions import (
+    BadRequestError,
     DependencyError,
     NotFoundError,
+    PaymentRequiredError,
     PermissionError,
     RateLimitError,
     ServerError,
+    UnprocessableEntityError,
 )
 
 from .realtime_server import RealtimeServer
@@ -129,29 +132,34 @@ def test_error_built_without_headers_has_empty_headers():
     assert len(error.headers) == 0
 
 
-def test_refused_tts_websocket_exposes_the_headers_on_the_upgrade_error():
-    """The README's second path: tts.stream_websocket is not wrapped."""
+def test_refused_tts_websocket_raises_the_status_error_with_the_headers():
+    """A refused handshake raises the same class as an HTTP call would."""
     server = RealtimeServer(lambda conn: None, reject_status=401)
     try:
         with (
             FishAudio(api_key="k", base_url=server.url) as client,
-            pytest.raises(WebSocketUpgradeError) as exc_info,
+            pytest.raises(AuthenticationError) as exc_info,
         ):
             list(client.tts.stream_websocket(iter(["hi"])))
     finally:
         server.close()
-    assert exc_info.value.response.status_code == 401
-    assert exc_info.value.response.headers["x-fish-trace-id"] == "trace-123"
+    assert exc_info.value.status == 401
+    assert exc_info.value.headers["x-fish-trace-id"] == "trace-123"
+    assert exc_info.value.trace_id == "trace-123"
+    assert isinstance(exc_info.value.__cause__, WebSocketUpgradeError)
 
 
 @pytest.mark.parametrize(
     ("status", "error_class"),
     [
-        (400, APIError),
+        (400, BadRequestError),
         (401, AuthenticationError),
+        (402, PaymentRequiredError),
         (403, PermissionError),
         (404, NotFoundError),
+        (422, UnprocessableEntityError),
         (429, RateLimitError),
+        (418, APIError),
         (503, ServerError),
     ],
 )
