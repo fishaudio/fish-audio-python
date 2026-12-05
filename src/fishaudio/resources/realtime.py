@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
-import inspect
 import logging
 import queue
 import re
@@ -640,7 +639,7 @@ class AsyncTTSSession:
             self._cancel_flush()
             self._sender_closing = True
             # Closed here, by the task that pulled from it.
-            if inspect.isasyncgen(iterator):
+            if isinstance(iterator, AsyncGenerator):
                 try:
                     await iterator.aclose()
                 except Exception:
@@ -833,7 +832,7 @@ class SyncTTSSession:
             self._cancel_flush()
             # Closed here: a generator cannot be closed from another thread
             # while it is running.
-            if inspect.isgenerator(iterator):
+            if isinstance(iterator, Generator):
                 try:
                     iterator.close()
                 except Exception:
@@ -891,6 +890,10 @@ class StopRequest:
         if self.requested:  # read after the write above: never both missed
             session.stop()
 
+    def detach(self) -> None:
+        """The session is over: a stream kept afterwards keeps nothing of it."""
+        self._session = None
+
     def request(self) -> None:
         self.requested = True
         session = self._session  # read after the write above
@@ -910,17 +913,25 @@ class TTSAudioStream(Generator[bytes, None, None]):
         # connection with it, as soon as the stream is garbage collected.
         self._audio = run(self._stop)
         # Held while a read runs, so close() from another thread never runs
-        # the generator at the same time.
-        self._lock = threading.Lock()
+        # the generator at the same time. Reentrant: a hook on the reading
+        # thread that closes and reads again gets the end, not a deadlock.
+        self._lock = threading.RLock()
 
-    def _step(self, step: Callable[[], bytes]) -> bytes:
+    def _read(self, step: Callable[[], bytes]) -> bytes:
         if not self._lock.acquire(blocking=False):
             if not self._stop.requested:
                 # Another thread is reading: refuse, as for any generator.
                 raise ValueError("generator already executing")
             self._lock.acquire()  # close() is ending the session: wait for it
         try:
+            if self._stop.requested:
+                self._close_audio()
+                raise StopIteration
             chunk = step()
+        except Exception:
+            if not self._stop.requested:
+                raise
+            chunk = None  # stopped by the caller: whatever ended it is no error
         finally:
             self._lock.release()
         if self._stop.requested:
@@ -928,36 +939,39 @@ class TTSAudioStream(Generator[bytes, None, None]):
             # thread: close it here, and hand out nothing more.
             self.close()
             raise StopIteration
+        assert chunk is not None
         return chunk
 
     def __next__(self) -> bytes:
-        return self._step(lambda: next(self._audio))
+        return self._read(lambda: next(self._audio))
 
     def send(self, value: None) -> bytes:
-        return self._step(lambda: self._audio.send(value))
+        return self._read(lambda: self._audio.send(value))
 
     def throw(self, *args: Any) -> bytes:  # type: ignore[override]
-        return self._step(lambda: self._audio.throw(*args))
+        with self._lock:
+            return self._audio.throw(*args)
+
+    def _close_audio(self) -> None:
+        # ValueError: close() from inside a read on the same thread (a hook);
+        # that read sees the request at its next check.
+        with contextlib.suppress(ValueError):
+            self._audio.close()
 
     def close(self) -> None:
         """Stop the session and close the connection. Safe to call more than once,
         and from any thread.
 
         Called while another thread is waiting for audio, it returns at once;
-        that loop ends without an error at its next check (within a quarter
-        second, or once a handshake in progress finishes) and closes the
-        connection itself. Audio that arrives after the call is not handed out.
+        that loop stops waiting within a quarter second (or once a handshake in
+        progress finishes), ends without an error and closes the connection
+        itself. Audio that arrives after the call is not handed out.
         """
         self._stop.request()
         if not self._lock.acquire(blocking=False):
             return  # a read is running: it sees the request and closes
         try:
-            self._audio.close()
-        except ValueError:
-            # close() from inside a read on the same thread (the text source
-            # runs on another thread, so only a hook could): that read sees
-            # the request at its next check.
-            pass
+            self._close_audio()
         finally:
             self._lock.release()
 
@@ -966,17 +980,28 @@ class AsyncTTSAudioStream(AsyncGenerator[bytes, None]):
     """The audio of a realtime TTS session (async), as returned by ``stream_websocket``.
 
     An async generator, with one addition: ``aclose()`` can be awaited from
-    another task while a read is waiting.
+    another task, also while a read is waiting.
     """
 
     def __init__(self, run: Callable[[StopRequest], AsyncGenerator[bytes, None]]):
         self._stop = StopRequest()
         self._audio = run(self._stop)
         self._reading = False
-        # Set when a read ends. Made by the first read: in the running loop.
+        # Made on first use, in the running loop: set when a read ends, and
+        # when the session's generator has been closed.
         self._read_done: Optional[asyncio.Event] = None
+        self._closed: Optional[asyncio.Event] = None
+        self._closing = False
 
-    async def _step(self, step: Callable[[], Any]) -> bytes:
+    def _closed_event(self) -> asyncio.Event:
+        if self._closed is None:
+            self._closed = asyncio.Event()
+        return self._closed
+
+    async def _read(self, step: Callable[[], Any]) -> bytes:
+        if self._stop.requested:
+            await self._close_audio()  # or wait for the close in progress
+            raise StopAsyncIteration
         if self._reading:
             # Another task is reading: refuse, as for any async generator.
             raise RuntimeError("anext(): asynchronous generator is already running")
@@ -986,35 +1011,56 @@ class AsyncTTSAudioStream(AsyncGenerator[bytes, None]):
         self._read_done.clear()
         try:
             chunk = await step()
+        except Exception:
+            if not self._stop.requested:
+                raise
+            chunk = None  # stopped by the caller: whatever ended it is no error
         finally:
             self._reading = False
             self._read_done.set()
         if self._stop.requested:
-            # aclose() came while this read waited: hand out nothing more.
-            await self._audio.aclose()
+            # aclose() came while this read waited: close here, hand out
+            # nothing more.
+            await self._close_audio()
             raise StopAsyncIteration
+        assert chunk is not None
         return chunk
 
     def __anext__(self) -> Any:
-        return self._step(self._audio.__anext__)
+        return self._read(self._audio.__anext__)
 
     def asend(self, value: None) -> Any:
-        return self._step(lambda: self._audio.asend(value))
+        return self._read(lambda: self._audio.asend(value))
 
     def athrow(self, *args: Any) -> Any:  # type: ignore[override]
-        return self._step(lambda: self._audio.athrow(*args))
+        return self._audio.athrow(*args)
+
+    async def _close_audio(self) -> None:
+        """Close the session's generator once; later callers wait for that close."""
+        closed = self._closed_event()
+        if self._closing:
+            await closed.wait()
+            return
+        self._closing = True
+        try:
+            await self._audio.aclose()
+        finally:
+            closed.set()
 
     async def aclose(self) -> None:
         """Stop the session and close the connection. Safe to call more than once.
 
         Awaited from another task while a read is waiting, it ends that read
-        without an error and returns once the connection is closed. Audio that
-        arrives after the call is not handed out.
+        without an error. It returns once the session has stopped and its
+        connection is closed, or after the same bounded wait (about 1.5 s) as
+        leaving the loop, when the server is not reading.
         """
         self._stop.request()
+        # A waiting read wakes, ends without an error and closes; this call
+        # then finds the close done, or waits for it.
         while self._reading and self._read_done is not None:
             await self._read_done.wait()
-        await self._audio.aclose()
+        await self._close_audio()
 
 
 @contextlib.contextmanager

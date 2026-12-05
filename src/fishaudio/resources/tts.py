@@ -565,8 +565,8 @@ class TTSClient:
         Returns:
             Iterator of audio bytes. ``close()`` it from any thread, for
             example a timer: a loop waiting for audio in another thread
-            then ends without an error within a quarter second and closes
-            the connection.
+            then stops waiting within a quarter second, ends without an
+            error and closes the connection.
 
         Raises:
             APIError: The server refused the connection, as the class for its
@@ -690,6 +690,8 @@ class TTSClient:
                 auto_flush,
             )
             stop.attach(session)
+            if stop.requested:
+                return  # closed before connecting: no connection at all
             executor = ThreadPoolExecutor(max_workers=max_workers)
 
             try:
@@ -709,14 +711,14 @@ class TTSClient:
                     try:
                         yield from session.receive(ws)
                     finally:
-                        session.record(
-                            None
-                        )  # the caller stopped, if nothing else ended it
+                        # The caller stopped, if nothing else ended it.
+                        session.record(None)
                         # Stop httpx-ws's reader thread before the socket is closed so it
                         # cannot read from a reused fd belonging to the next connection.
                         drain_reader(ws)
             finally:
                 executor.shutdown(wait=False)
+                stop.detach()
 
         return TTSAudioStream(run)
 
@@ -1113,7 +1115,7 @@ class AsyncTTSClient:
             Async iterator of audio bytes. ``await aclose()`` it from another
             task to stop a loop that is waiting for audio: that loop ends
             without an error, and ``aclose()`` returns once the connection
-            is closed.
+            is closed (a bounded wait, about 1.5 s).
 
         Raises:
             APIError: The server refused the connection, as the class for its
@@ -1245,6 +1247,8 @@ class AsyncTTSClient:
                 auto_flush,
             )
             stop.attach(session)
+            if stop.requested:
+                return  # closed before connecting: no connection at all
             session.start()
             try:
                 while True:
@@ -1254,5 +1258,6 @@ class AsyncTTSClient:
                     yield audio_chunk
             finally:
                 await session.aclose()
+                stop.detach()
 
         return AsyncTTSAudioStream(run)

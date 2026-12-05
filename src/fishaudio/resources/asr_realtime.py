@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 import logging
 import queue
 import threading
 import time
-from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
+from collections.abc import (
+    AsyncGenerator,
     AsyncIterable,
     Generator,
     Iterable,
@@ -330,7 +330,7 @@ def _send_audio(
     finally:
         # Closed here, by the thread that runs it: a generator cannot be closed
         # from another thread while it is executing.
-        if inspect.isgenerator(audio_stream):
+        if isinstance(audio_stream, Generator):  # a TTS audio stream too
             try:
                 audio_stream.close()
             except Exception:
@@ -617,7 +617,7 @@ async def _asend_audio(
     finally:
         # A cancelled task leaves an async generator suspended at its yield;
         # close it now rather than whenever the event loop finalizes it.
-        if inspect.isasyncgen(audio_stream):
+        if isinstance(audio_stream, AsyncGenerator):  # a TTS audio stream too
             try:
                 await audio_stream.aclose()
             except Exception:

@@ -8,9 +8,13 @@ closed, the loop ends without an error, whatever ends the session.
 """
 
 import asyncio
+import collections.abc
+import gc
 import random
+import socket
 import threading
 import time
+import weakref
 
 import pytest
 
@@ -261,3 +265,163 @@ async def test_a_second_async_reader_is_still_refused():
             await stream.__anext__()
         await stream.aclose()
         assert await reader == []
+
+
+# What a first outside review found
+
+
+def _one_chunk_then_silent(conn):
+    conn.recv()  # start
+    conn.recv()  # text
+    conn.send({"event": "audio", "audio": b"a" * 64})
+    while True:
+        conn.recv()
+
+
+@pytest.mark.asyncio
+async def test_aclose_between_chunks_then_the_next_read_ends():
+    # A barge-in task closes while the playback loop is busy with a chunk;
+    # the loop then asks for the next one.
+    server = RealtimeServer(_one_chunk_then_silent)
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket("Hello there.")
+        assert await stream.__anext__() == b"a" * 64
+        closing = asyncio.create_task(stream.aclose())
+        await asyncio.sleep(0)  # the close is under way
+        with pytest.raises(StopAsyncIteration):
+            await stream.__anext__()
+        await asyncio.wait_for(closing, 2)
+
+
+@pytest.mark.asyncio
+async def test_two_acloses_between_chunks():
+    server = RealtimeServer(_one_chunk_then_silent)
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket("Hello there.")
+        assert await stream.__anext__() == b"a" * 64
+        await asyncio.wait_for(asyncio.gather(stream.aclose(), stream.aclose()), 2)
+        assert await _read_all(stream) == []
+
+
+class _HeldRefusal:
+    """Accepts the TCP connection, then answers the handshake with 401 when told to."""
+
+    def __init__(self):
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self._listener.getsockname()[1]}"
+        self.accepted = threading.Event()
+        self.answer = threading.Event()
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        sock, _ = self._listener.accept()
+        with sock:
+            sock.recv(65536)
+            self.accepted.set()
+            self.answer.wait(5)
+            sock.sendall(
+                b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n"
+                b"connection: close\r\n\r\n"
+            )
+        self._listener.close()
+
+
+def test_close_during_a_handshake_that_then_fails_raises_nothing():
+    server = _HeldRefusal()
+    out = {}
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(iter(["Hello there."]))
+        reader = _reader(stream, out)
+        assert server.accepted.wait(5)
+        stream.close()
+        server.answer.set()
+        reader.join(LOOP_END)
+        assert not reader.is_alive()
+        assert out["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_aclose_during_a_handshake_that_then_fails_raises_nothing():
+    server = _HeldRefusal()
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket("Hello there.")
+        reader = asyncio.create_task(_read_all(stream))
+        assert await asyncio.to_thread(server.accepted.wait, 5)
+        closing = asyncio.create_task(stream.aclose())
+        await asyncio.sleep(0)
+        server.answer.set()
+        await asyncio.wait_for(closing, 2)
+        assert await reader == []
+
+
+def test_the_streams_are_generators():
+    # So code that closes a generator it was given, such as the realtime ASR
+    # sender with a TTS stream as its audio, closes these too.
+    with FishAudio(api_key="test", base_url="http://127.0.0.1:9") as client:
+        stream = client.tts.stream_websocket(iter([]))
+        assert isinstance(stream, collections.abc.Generator)
+        stream.close()
+
+
+@pytest.mark.asyncio
+async def test_the_async_streams_are_async_generators():
+    async with AsyncFishAudio(api_key="test", base_url="http://127.0.0.1:9") as client:
+        stream = client.tts.stream_websocket("x")
+        assert isinstance(stream, collections.abc.AsyncGenerator)
+        await stream.aclose()
+
+
+class _Source:
+    def __init__(self):
+        self._items = iter(["Hello there."])
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._items)
+
+
+def _finishes(conn):
+    while conn.recv()["event"] != "stop":
+        pass
+    conn.send({"event": "finish", "reason": "stop"})
+
+
+def test_a_finished_stream_keeps_no_text_source():
+    server = RealtimeServer(_finishes)
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        source = _Source()
+        alive = weakref.ref(source)
+        stream = client.tts.stream_websocket(source)
+        del source
+        assert list(stream) == []
+        gc.collect()
+        assert alive() is None  # while the stream is still held
+
+
+@pytest.mark.asyncio
+async def test_a_finished_async_stream_keeps_no_text_source():
+    server = RealtimeServer(_finishes)
+
+    class AsyncSource:
+        def __init__(self):
+            self._sent = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self._sent:
+                raise StopAsyncIteration
+            self._sent = True
+            return "Hello there."
+
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        source = AsyncSource()
+        alive = weakref.ref(source)
+        stream = client.tts.stream_websocket(source)
+        del source
+        assert await _read_all(stream) == []
+        gc.collect()
+        assert alive() is None
