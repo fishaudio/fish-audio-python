@@ -17,7 +17,15 @@ import logging
 import queue
 import threading
 import warnings
-from typing import TYPE_CHECKING, Any, Callable, Optional, Union
+from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
+    AsyncIterable,
+    AsyncIterator,
+    Generator,
+    Iterable,
+    Iterator,
+)
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from typing import Any, Callable, Optional, Union
 
 import httpx
 import ormsgpack
@@ -38,16 +46,6 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 from fishaudio.types import CloseEvent, FlushEvent, TextEvent
-
-if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncIterable,
-        AsyncIterator,
-        Generator,
-        Iterable,
-        Iterator,
-    )
-    from contextlib import AbstractAsyncContextManager, AbstractContextManager
 
 logger = logging.getLogger(__name__)
 
