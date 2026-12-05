@@ -24,6 +24,7 @@ from wsproto.events import (
     Ping,
     RejectConnection,
     Request,
+    TextMessage,
 )
 
 from fishaudio import AsyncFishAudio, FishAudio
@@ -199,6 +200,10 @@ class Connection:
 
     def send_raw(self, data: bytes) -> None:
         self._write(BytesMessage(data=data))
+
+    def send_text(self, text: str) -> None:
+        """A text frame, where the SDK expects binary ones."""
+        self._write(TextMessage(data=text))
 
     def send_repeated(self, message: dict[str, Any], count: int) -> None:
         """``count`` copies of one message in a single write, so the client

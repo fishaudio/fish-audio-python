@@ -17,7 +17,7 @@ import pytest
 
 from fishaudio.core import AsyncClientWrapper, ClientWrapper
 from fishaudio.core.client_wrapper import _raise_for_status
-from fishaudio.exceptions import APIError, ServerError
+from fishaudio.exceptions import APIError, BadRequestError, ServerError
 
 UTF16_NO_BOM = '{"message": "bad"}'.encode("utf-16-be")
 CAFE_UTF16_NO_BOM = "caf\u00e9".encode("utf-16-be")
@@ -172,7 +172,7 @@ def _check(
 @pytest.mark.parametrize("body,content_type,message,body_text", BODIES)
 def test_sync_any_body_raises_api_error(body, content_type, message, body_text, stream):
     error = _sync_error(400, body, content_type, stream)
-    _check(error, APIError, 400, message, body_text)
+    _check(error, BadRequestError, 400, message, body_text)
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -189,7 +189,7 @@ async def test_async_any_body_raises_api_error(
 def test_object_body_message_then_detail(obj, message, stream):
     body = httpx.Response(400, json=obj).content
     error = _sync_error(400, body, "application/json", stream)
-    _check(error, APIError, 400, message, body.decode())
+    _check(error, BadRequestError, 400, message, body.decode())
 
 
 # Every stdlib codec name, a name that is no codec, and no charset at all.

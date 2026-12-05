@@ -80,3 +80,23 @@ def test_stream_websocket_returns_a_closable_generator(method, expected):
     """The documented contextlib.closing / aclosing pattern type-checks only
     if the declared return type has close() / aclose()."""
     assert typing.get_type_hints(method)["return"] == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "iter_websocket_audio",
+        "aiter_websocket_audio",
+        "sync_text_source",
+        "async_text_source",
+        "closing_after_outcome",
+    ],
+)
+def test_realtime_function_annotations_resolve(name):
+    # The deprecated helpers are re-exported from fishaudio.resources.tts for
+    # 1.9.0 code; their annotations must resolve where they are imported.
+    from fishaudio.resources import realtime, tts
+
+    typing.get_type_hints(getattr(realtime, name))
+    if hasattr(tts, name):
+        typing.get_type_hints(getattr(tts, name))

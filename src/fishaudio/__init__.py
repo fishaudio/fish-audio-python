@@ -36,16 +36,22 @@ from .core.iterators import (
 )
 from .core.websocket_options import WebSocketOptions
 from .exceptions import (
+    APIConnectionError,
     APIError,
+    APITimeoutError,
     ASRRealtimeError,
     AuthenticationError,
+    BadRequestError,
     DependencyError,
     FishAudioError,
     NotFoundError,
+    PaymentRequiredError,
     PermissionError,
     RateLimitError,
     ServerError,
+    UnprocessableEntityError,
     ValidationError,
+    WebSocketConnectionError,
     WebSocketError,
 )
 from .resources.asr_realtime import ASRRealtimeStream, AsyncASRRealtimeStream
@@ -102,16 +108,22 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "TTSTimestampResult",
     "TTSTimestampSegment",
     # Exceptions
+    "APIConnectionError",
     "APIError",
+    "APITimeoutError",
     "ASRRealtimeError",
     "AuthenticationError",
+    "BadRequestError",
     "DependencyError",
     "FishAudioError",
     "NotFoundError",
+    "PaymentRequiredError",
     "PermissionError",
     "RateLimitError",
     "ServerError",
+    "UnprocessableEntityError",
     "ValidationError",
+    "WebSocketConnectionError",
     "WebSocketError",
     # Version
     "__version__",

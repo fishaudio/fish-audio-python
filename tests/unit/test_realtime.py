@@ -10,7 +10,7 @@ from httpx_ws import (
     WebSocketNetworkError,
 )
 
-from fishaudio.exceptions import WebSocketError
+from fishaudio.exceptions import WebSocketConnectionError, WebSocketError
 from fishaudio.resources.realtime import (
     _FINISHED,
     _connection_lost,
@@ -219,13 +219,18 @@ def test_the_1_9_helpers_are_deprecated(name):
     [WebSocketDisconnect(1009, "Message too big"), OSError("reset"), RuntimeError()],
     ids=["disconnect", "os error", "other"],
 )
+# COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
 def test_only_a_network_error_is_also_a_network_error(cause):
     """1.9.0 raised WebSocketNetworkError raw, and the SDK's error is also
-    one only for that cause: nothing else changes type."""
+    one only for that cause: no other cause adds httpx-ws's class."""
     for make in (_receive_failure, _connection_lost):
         failure = make(cause)
-        assert type(failure) is WebSocketError
+        assert isinstance(failure, WebSocketError)
+        assert not isinstance(failure, WebSocketNetworkError)
         assert failure.__cause__ is cause
+    assert type(_connection_lost(cause)) is WebSocketConnectionError
+    if isinstance(cause, WebSocketDisconnect):  # a close, not a broken network
+        assert type(_receive_failure(cause)) is WebSocketError
     network = WebSocketNetworkError("read failed")
     for make in (_receive_failure, _connection_lost):
         assert isinstance(make(network), WebSocketNetworkError)

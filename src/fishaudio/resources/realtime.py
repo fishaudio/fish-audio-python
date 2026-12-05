@@ -17,7 +17,15 @@ import logging
 import queue
 import threading
 import warnings
-from typing import TYPE_CHECKING, Any, Callable, Optional, Union
+from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
+    AsyncIterable,
+    AsyncIterator,
+    Generator,
+    Iterable,
+    Iterator,
+)
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from typing import TYPE_CHECKING, Any, Callable, Optional, TypeVar, Union
 
 import ormsgpack
 from httpx_ws import (
@@ -29,19 +37,18 @@ from httpx_ws import (
 )
 from wsproto.utilities import LocalProtocolError
 
+from fishaudio.core.client_wrapper import _handshake_response, _session_error
 from fishaudio.core.websocket_options import disconnect_message
-from fishaudio.exceptions import WebSocketError
+from fishaudio.exceptions import (
+    FishAudioError,
+    WebSocketConnectionError,
+    WebSocketError,
+    _also_catchable_as,
+)
 from fishaudio.types import CloseEvent, FlushEvent, TextEvent
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncIterable,
-        AsyncIterator,
-        Generator,
-        Iterable,
-        Iterator,
-    )
-    from contextlib import AbstractAsyncContextManager, AbstractContextManager
+    import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +68,7 @@ _POLL_SECONDS = 0.25
 _CLOSE_MESSAGE = ormsgpack.packb(CloseEvent().model_dump())
 _FINISHED = object()  # what _decode returns for the server's finish
 _RUNNING_SESSION = object()  # a sync session's outcome until it has one
+_Built = TypeVar("_Built", bound=FishAudioError)
 
 
 def _should_stop(data: dict[str, Any]) -> bool:
@@ -130,14 +138,14 @@ def _receive_failure(error: Exception) -> Exception:
     return failure
 
 
-def _start_failure(error: BaseException) -> BaseException:
-    """What the caller gets when the text source fails to give its iterator.
+def _start_failure(error: BaseException) -> Optional[WebSocketError]:
+    """The SDK's error for a text source that fails to give its iterator, or
+    None: the caller then gets its own exception, as for a failed pull.
 
-    Its own exception, as for a failed pull, except two that cannot be raised
-    from the stream as they are: a CancelledError (it would look as if the
-    caller's own task had been cancelled) and StopIteration /
-    StopAsyncIteration (Python turns them into RuntimeError inside a
-    generator).
+    Two cannot be raised from the stream as they are: a CancelledError (it
+    would look as if the caller's own task had been cancelled) and
+    StopIteration / StopAsyncIteration (Python turns them into RuntimeError
+    inside a generator).
     """
     if isinstance(error, asyncio.CancelledError):
         failure = WebSocketError("text_stream was cancelled")
@@ -146,7 +154,7 @@ def _start_failure(error: BaseException) -> BaseException:
             f"text_stream raised {type(error).__name__} when asked for its iterator"
         )
     else:
-        return error
+        return None
     failure.__cause__ = error
     return failure
 
@@ -177,41 +185,104 @@ def _special(obj: Any, name: str) -> Any:
 # write that fails on the socket raises WebSocketNetworkError and is recorded.
 
 
-def _connection_lost(error: BaseException) -> WebSocketError:
+def _has_special(obj: Any, name: str) -> bool:
+    """Whether ``obj``'s type defines ``name``, as the ``for`` statements look it up."""
+    return any(name in vars(cls) for cls in type(obj).__mro__)
+
+
+def _is_one_item(text_stream: Any) -> bool:
+    """A str is one text, not its characters; an event is one event, not its fields."""
+    return isinstance(text_stream, (str, TextEvent, FlushEvent))
+
+
+def sync_text_source(text_stream: Any) -> Iterable[TextItem]:
+    """The text source of a sync stream, checked before connecting.
+
+    Raises:
+        TypeError: ``text_stream`` cannot be iterated with ``for``
+    """
+    if _is_one_item(text_stream):
+        return (text_stream,)
+    if _has_special(text_stream, "__iter__") or _has_special(
+        text_stream, "__getitem__"
+    ):
+        return text_stream
+    hint = (
+        " It is an async iterable: use AsyncFishAudio for it."
+        if _has_special(text_stream, "__aiter__")
+        else ""
+    )
+    raise TypeError(
+        "text_stream must be a str or an iterable of text, such as a list or a "
+        f"generator; got {type(text_stream).__name__}.{hint}"
+    )
+
+
+async def _one_item(item: TextItem) -> AsyncIterator[TextItem]:
+    yield item
+
+
+def async_text_source(text_stream: Any) -> AsyncIterable[TextItem]:
+    """The text source of an async stream, checked before connecting.
+
+    A sync iterable is refused rather than read on the event loop, where a
+    generator that waits for its next text would block every other task.
+
+    Raises:
+        TypeError: ``text_stream`` cannot be iterated with ``async for``
+    """
+    if _is_one_item(text_stream):
+        return _one_item(text_stream)
+    if _has_special(text_stream, "__aiter__"):
+        return text_stream
+    hint = (
+        " It is a sync iterable: use FishAudio for it, or yield its items from an"
+        " async generator."
+        if _has_special(text_stream, "__iter__")
+        else ""
+    )
+    raise TypeError(
+        "text_stream must be a str or an async iterable of text, such as an async "
+        f"generator; got {type(text_stream).__name__}.{hint}"
+    )
+
+
+def _connection_lost(error: BaseException) -> WebSocketConnectionError:
     """The exception the caller gets when the connection is gone.
 
     1.9.0 let httpx-ws's ``WebSocketNetworkError`` reach the caller. For that
-    cause the error is also a ``WebSocketNetworkError``, so an ``except``
-    written for 1.9.0 still catches it. Nothing else changes type.
+    cause the error is also a ``WebSocketNetworkError`` (``_also_catchable_as``),
+    so an ``except`` written for 1.9.0 still catches it.
     """
-    if isinstance(error, WebSocketNetworkError):
-        failure: WebSocketError = _AlsoNetworkError("WebSocket connection lost")
-    else:
-        failure = WebSocketError("WebSocket connection lost")
+    failure = WebSocketConnectionError("WebSocket connection lost")
+    network = _network_error(error)
+    if network is not None:
+        # COMPAT(1.9): `except WebSocketNetworkError` written for <= 1.9.x.
+        failure = _also_catchable_as(failure, network)
     failure.__cause__ = error
     return failure
 
 
-class _AlsoNetworkError(WebSocketError, WebSocketNetworkError):
-    """A ``WebSocketError`` that is also httpx-ws's ``WebSocketNetworkError``.
-
-    Named and shown as ``WebSocketError``. One fixed pair of the
-    (SDK class, original class) mechanism of the unified errors.
-    """
-
-    def __reduce__(self) -> Any:
-        return (_rebuild_also_network_error, (self.args,), vars(self))
-
-
-def _rebuild_also_network_error(args: tuple[Any, ...]) -> WebSocketError:
-    error = _AlsoNetworkError.__new__(_AlsoNetworkError)
-    error.args = args
-    return error
+def _network_error(error: BaseException) -> Optional[WebSocketNetworkError]:
+    """``error`` if it is a ``WebSocketNetworkError``, or the first one inside
+    an exception group: httpx-ws's background tasks (a keepalive ping whose
+    write failed) leave the connection block as a group."""
+    if isinstance(error, WebSocketNetworkError):
+        return error
+    for inner in getattr(error, "exceptions", ()):
+        if isinstance(inner, BaseException):
+            found = _network_error(inner)
+            if found is not None:
+                return found
+    return None
 
 
-_AlsoNetworkError.__name__ = WebSocketError.__name__
-_AlsoNetworkError.__qualname__ = WebSocketError.__qualname__
-_AlsoNetworkError.__module__ = WebSocketError.__module__
+def _rebuild_also_network_error(args: tuple[Any, ...]) -> WebSocketConnectionError:
+    """COMPAT(1.9): unpickle an error pickled by 1.9.1, whose lost connection was a
+    ``WebSocketError`` and a ``WebSocketNetworkError`` rebuilt by this name.
+    It loads as what 1.10 raises for that: a ``WebSocketConnectionError``
+    that is also a ``WebSocketNetworkError``."""
+    return _also_catchable_as(WebSocketConnectionError(*args), WebSocketNetworkError())
 
 
 # Asynchronous
@@ -276,9 +347,23 @@ class AsyncTTSSession:
         self._tasks_stopped = False
         self._stopping_sender = False  # set before the SDK cancels the sender
         self._sender_closing = False  # the sender is closing the text source
+        self._handshake: Optional[httpx.Response] = None  # once accepted
+
+    def _own(self, error: _Built) -> _Built:
+        """An error the SDK built for this session: with its trace id."""
+        return _session_error(error, self._handshake)
+
+    def _own_if_built(self, error: Exception) -> Exception:
+        """``_own`` for the SDK's errors; another (httpx-ws's) as it is."""
+        return self._own(error) if isinstance(error, FishAudioError) else error
 
     def record(self, error: Optional[BaseException]) -> None:
-        """Record how the session ends: None for a normal end. The first one wins."""
+        """Record how the session ends: None for a normal end. The first one wins.
+
+        ``error`` is recorded as it is: the SDK's own errors are given the
+        trace id where they are built (``_own``), and an exception of the
+        caller's text source is never written to.
+        """
         if self._outcome.done():
             if error is not None and not isinstance(error, asyncio.CancelledError):
                 logger.debug("After the stream had ended", exc_info=_exc_info(error))
@@ -331,6 +416,7 @@ class AsyncTTSSession:
         try:
             async with self._connect() as ws:
                 self._connected = True
+                self._handshake = _handshake_response(ws)
                 try:
                     if not self._outcome.done():  # the caller may have left already
                         self._receiver = self._spawn(self._receive(ws))
@@ -343,7 +429,7 @@ class AsyncTTSSession:
                 # Anything that leaves the connection block, a failure of
                 # httpx-ws's own background task included, means the
                 # connection is gone.
-                self.record(_connection_lost(e))
+                self.record(self._own(_connection_lost(e)))
             else:
                 self.record(e)  # refused or failed to connect: as before
             if isinstance(e, asyncio.CancelledError):
@@ -351,7 +437,9 @@ class AsyncTTSSession:
         finally:
             self._stop_tasks()
             if not self._outcome.done():
-                self.record(WebSocketError("WebSocket session ended unexpectedly"))
+                self.record(
+                    self._own(WebSocketError("WebSocket session ended unexpectedly"))
+                )
 
     def _spawn(self, work: Any) -> asyncio.Task[None]:
         task = asyncio.create_task(work)
@@ -370,14 +458,16 @@ class AsyncTTSSession:
             # Not the SDK's cancel, and one _send() could not record: the text
             # source cancelled the task it runs in during its own cleanup.
             if task is self._sender:
-                self.record(WebSocketError("text_stream was cancelled"))
+                self.record(self._own(WebSocketError("text_stream was cancelled")))
             else:
-                self.record(WebSocketError("WebSocket session ended unexpectedly"))
+                self.record(
+                    self._own(WebSocketError("WebSocket session ended unexpectedly"))
+                )
             return
         if task is self._sender and task.exception() is None:
             return  # the sender is done after the stop message: normal
         if not self._outcome.done():
-            error = WebSocketError("WebSocket session ended unexpectedly")
+            error = self._own(WebSocketError("WebSocket session ended unexpectedly"))
             error.__cause__ = task.exception()
             self.record(error)
 
@@ -415,13 +505,16 @@ class AsyncTTSSession:
             try:
                 message = await ws.receive_bytes()
             except Exception as e:  # noqa: BLE001 - recorded as the outcome
-                self.record(_receive_failure(e))
+                self.record(self._own_if_built(_receive_failure(e)))
                 return
             # From here to the end of the loop nothing awaits: what was read
             # is recorded or queued before anything else can run.
             try:
                 audio = _decode(message)
-            except Exception as e:  # noqa: BLE001 - the server error, or undecodable data
+            except WebSocketError as e:  # the server's error event
+                self.record(self._own(e))
+                return
+            except Exception as e:  # noqa: BLE001 - undecodable data: as it is
                 self.record(e)
                 return
             if audio is _FINISHED:
@@ -439,7 +532,8 @@ class AsyncTTSSession:
             try:
                 iterator = _special(self._text_stream, "__aiter__")()
             except Exception as e:  # noqa: BLE001 - the text source's own error
-                self.record(_start_failure(e))
+                failure = _start_failure(e)
+                self.record(e if failure is None else self._own(failure))
                 return
             while not self._outcome.done():  # no new pull once the stream has ended
                 try:
@@ -467,7 +561,7 @@ class AsyncTTSSession:
             # runs in (then the cancel can land in a write). Recorded now, not
             # after the source's cleanup below: CancelledError raised to the
             # caller would look as if the caller's own task had been cancelled.
-            error = WebSocketError("text_stream was cancelled")
+            error = self._own(WebSocketError("text_stream was cancelled"))
             error.__cause__ = e
             self.record(error)
         finally:
@@ -485,7 +579,7 @@ class AsyncTTSSession:
         except LocalProtocolError:
             return False  # already closing: see _write_refused
         except Exception as e:  # noqa: BLE001 - recorded as the outcome
-            self.record(_connection_lost(e))
+            self.record(self._own(_connection_lost(e)))
             return False
         return True
 
@@ -510,13 +604,29 @@ class SyncTTSSession:
         self._lock = threading.Lock()
         # One value, so the reader can never see the end without its error.
         self._outcome: Any = _RUNNING_SESSION
+        self._handshake: Optional[httpx.Response] = None  # once accepted
+
+    def connected(self, ws: WebSocketSession) -> None:
+        """Called once the handshake is accepted, before anything is sent."""
+        self._handshake = _handshake_response(ws)
+
+    def _own(self, error: _Built) -> _Built:
+        """An error the SDK built for this session: with its trace id."""
+        return _session_error(error, self._handshake)
+
+    def _own_if_built(self, error: Exception) -> Exception:
+        """``_own`` for the SDK's errors; another (httpx-ws's) as it is."""
+        return self._own(error) if isinstance(error, FishAudioError) else error
 
     @property
     def _ended(self) -> bool:
         return self._outcome is not _RUNNING_SESSION
 
     def record(self, error: Optional[BaseException]) -> None:
-        """Record how the session ends: None for a normal end. The first one wins."""
+        """Record how the session ends: None for a normal end. The first one wins.
+
+        ``error`` is recorded as it is (see ``AsyncTTSSession.record``).
+        """
         with self._lock:
             if self._outcome is _RUNNING_SESSION:
                 self._outcome = error
@@ -531,11 +641,14 @@ class SyncTTSSession:
             except (queue.Empty, TimeoutError):  # httpx-ws <= 0.9 / 0.10
                 continue
             except Exception as e:  # noqa: BLE001 - recorded as the outcome
-                self.record(_receive_failure(e))
+                self.record(self._own_if_built(_receive_failure(e)))
                 break
             try:
                 audio = _decode(message)
-            except Exception as e:  # noqa: BLE001 - recorded as the outcome
+            except WebSocketError as e:  # the server's error event
+                self.record(self._own(e))
+                break
+            except Exception as e:  # noqa: BLE001 - undecodable data: as it is
                 self.record(e)
                 break
             if audio is _FINISHED:
@@ -555,7 +668,8 @@ class SyncTTSSession:
             try:
                 iterator = iter(self._text_stream)
             except BaseException as e:  # noqa: BLE001 - the text source's own error
-                self.record(_start_failure(e))
+                failure = _start_failure(e)
+                self.record(e if failure is None else self._own(failure))
                 return
             while not self._ended:  # no new pull once the stream has ended
                 try:
@@ -590,7 +704,7 @@ class SyncTTSSession:
         except LocalProtocolError:
             return False  # already closing: see _write_refused
         except Exception as e:  # noqa: BLE001 - recorded as the outcome
-            self.record(_connection_lost(e))
+            self.record(self._own(_connection_lost(e)))
             return False
         return True
 
