@@ -52,6 +52,7 @@ from fishaudio.types import (
 from fishaudio.types.shared import warn_if_deprecated_model
 
 from .realtime import (
+    AUTO_FLUSH_DEFAULT,
     AsyncTTSSession,
     SyncTTSSession,
     aiter_websocket_audio,  # noqa: F401 - deprecated; 1.9.0 code imports it from here
@@ -525,6 +526,7 @@ class TTSClient:
         model: Union[Model, str] = "s3-pro",
         max_workers: int = 10,
         ws_options: Optional[WebSocketOptions] = None,
+        auto_flush: bool = AUTO_FLUSH_DEFAULT,
     ) -> Generator[bytes, None, None]:
         """
         Stream text and receive audio in real-time via WebSocket.
@@ -550,6 +552,12 @@ class TTSClient:
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 Useful for long-running generations that may exceed default timeout values.
                 See WebSocketOptions class for available parameters.
+            auto_flush: When the text sent so far ends a sentence and text_stream
+                then gives nothing for 300 ms, send one FlushEvent, so the
+                server speaks that sentence during the pause instead of
+                holding it until more text or the end of the stream. Never
+                mid-sentence, and not after a number followed by a period.
+                Set False to decide every flush yourself with FlushEvent.
 
         Returns:
             Iterator of audio bytes
@@ -667,7 +675,9 @@ class TTSClient:
 
         start = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
         session = SyncTTSSession(
-            start, cast("Iterable[Union[str, TextEvent, FlushEvent]]", text_stream)
+            start,
+            cast("Iterable[Union[str, TextEvent, FlushEvent]]", text_stream),
+            auto_flush,
         )
         executor = ThreadPoolExecutor(max_workers=max_workers)
 
@@ -1051,6 +1061,7 @@ class AsyncTTSClient:
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
         ws_options: Optional[WebSocketOptions] = None,
+        auto_flush: bool = AUTO_FLUSH_DEFAULT,
     ) -> AsyncGenerator[bytes, None]:
         """
         Stream text and receive audio in real-time via WebSocket (async).
@@ -1076,6 +1087,12 @@ class AsyncTTSClient:
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 Useful for long-running generations that may exceed default timeout values.
                 See WebSocketOptions class for available parameters.
+            auto_flush: When the text sent so far ends a sentence and text_stream
+                then gives nothing for 300 ms, send one FlushEvent, so the
+                server speaks that sentence during the pause instead of
+                holding it until more text or the end of the stream. Never
+                mid-sentence, and not after a number followed by a period.
+                Set False to decide every flush yourself with FlushEvent.
 
         Returns:
             Async iterator of audio bytes
@@ -1203,6 +1220,7 @@ class AsyncTTSClient:
             ormsgpack.packb(StartEvent(request=tts_request).model_dump()),
             # _checked_when_called made a str into an async iterable.
             cast("AsyncIterable[Union[str, TextEvent, FlushEvent]]", text_stream),
+            auto_flush,
         )
         session.start()
         try:

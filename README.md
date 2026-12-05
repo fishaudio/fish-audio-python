@@ -382,6 +382,29 @@ asyncio.run(main())
 
 To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
 
+#### Voice agents: when the reply pauses
+
+The server collects text until it has about 50 characters, and it keeps the last sentence it received until more text, a flush or the end of the text arrives. When your text source pauses, for example while an LLM runs a tool after "One moment.", that sentence would wait in silence.
+
+By default (`auto_flush=True`), the SDK sends one flush when the source gives nothing for 300 ms after text that ends a sentence, so the server speaks it during the pause. It never flushes mid-sentence, nor after a number such as "3.". Pass `auto_flush=False` to decide every flush yourself.
+
+When a line before a pause does not end with punctuation, yield `FlushEvent()` yourself, at the place where the server should speak what it has:
+
+```python
+from fishaudio.types import FlushEvent
+
+
+def reply():
+    yield "Let me check that for you"
+    yield FlushEvent()  # spoken now, not after the tool call
+    flight = look_up_flight()  # your tool call
+    yield f"Your flight leaves at {flight.time}."
+
+
+for chunk in client.tts.stream_websocket(reply()):
+    ...
+```
+
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/websocket)
 
 ### Voice Cloning
