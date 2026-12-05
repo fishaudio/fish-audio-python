@@ -425,3 +425,115 @@ async def test_a_finished_async_stream_keeps_no_text_source():
         assert await _read_all(stream) == []
         gc.collect()
         assert alive() is None
+
+
+# The rest of the generator interface, and the narrow windows
+
+
+def _start_then_chunks(seen):
+    def handler(conn):
+        seen["start"] = conn.recv()  # start
+        conn.recv()  # text
+        conn.send({"event": "audio", "audio": b"a" * 64})
+        conn.send({"event": "audio", "audio": b"b" * 64})
+        while True:
+            conn.recv()
+
+    return handler
+
+
+def test_send_throw_and_the_request_options_pass_through():
+    seen = {}
+    server = RealtimeServer(_start_then_chunks(seen))
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(
+            iter(["Hello there."]), format="pcm", latency="normal", speed=1.5
+        )
+        assert stream.send(None) == b"a" * 64  # send(None) is next()
+        with pytest.raises(KeyError):
+            stream.throw(KeyError("from the caller"))  # raised inside, ends it
+        assert list(stream) == []
+    request = seen["start"]["request"]
+    assert (request["format"], request["latency"]) == ("pcm", "normal")
+    assert request["prosody"]["speed"] == 1.5
+    assert server.finished.wait(5), "the connection was not closed"
+
+
+@pytest.mark.asyncio
+async def test_asend_and_athrow_pass_through():
+    seen = {}
+    server = RealtimeServer(_start_then_chunks(seen))
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(
+            "Hello there.", format="pcm", latency="normal", speed=1.5
+        )
+        assert await stream.asend(None) == b"a" * 64
+        with pytest.raises(KeyError):
+            await stream.athrow(KeyError("from the caller"))
+        assert await _read_all(stream) == []
+    request = seen["start"]["request"]
+    assert (request["format"], request["latency"]) == ("pcm", "normal")
+    assert request["prosody"]["speed"] == 1.5
+    assert server.finished.wait(5), "the connection was not closed"
+
+
+def test_close_while_the_first_read_prepares_opens_no_connection(monkeypatch):
+    # close() from another thread after the first read began, before it connects.
+    from fishaudio.resources import tts as tts_module
+
+    holder = {}
+    build = tts_module.Prosody.from_speed_override
+
+    def close_meanwhile(*args, **kwargs):
+        closer = threading.Thread(target=holder["stream"].close)
+        closer.start()
+        closer.join(QUICK)
+        assert not closer.is_alive()  # returned at once, though a read runs
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(tts_module.Prosody, "from_speed_override", close_meanwhile)
+    server = RealtimeServer(_silent)
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        holder["stream"] = client.tts.stream_websocket(iter(["Hi."]), speed=1.2)
+        assert list(holder["stream"]) == []
+    time.sleep(0.2)
+    assert server.connection is None
+    server.close()
+
+
+def test_a_read_after_close_ends_even_while_the_old_read_is_unwinding():
+    # Not "already executing": after close() every read ends.
+    server = RealtimeServer(_silent)
+    out = {}
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(iter(["Hello there."]))
+        reader = _reader(stream, out)
+        time.sleep(0.5)
+        stream.close()
+        assert list(stream) == []  # the first reader may still be polling
+        reader.join(LOOP_END)
+        assert out["error"] is None
+
+
+def test_audio_that_arrives_after_close_is_not_handed_out():
+    closed = threading.Event()
+
+    def audio_after_close(conn):
+        conn.recv()  # start
+        conn.recv()  # text
+        closed.wait(5)
+        conn.send({"event": "audio", "audio": b"late" * 16})
+        while True:
+            conn.recv()
+
+    server = RealtimeServer(audio_after_close)
+    out = {}
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(iter(["Hello there."]))
+        reader = _reader(stream, out)
+        time.sleep(0.5)  # waiting inside a poll
+        stream.close()
+        closed.set()  # the frame lands within that poll
+        reader.join(LOOP_END)
+        assert out["error"] is None
+        assert out["chunks"] == []

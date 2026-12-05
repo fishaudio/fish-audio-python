@@ -1246,9 +1246,10 @@ class AsyncTTSClient:
                 cast("AsyncIterable[Union[str, TextEvent, FlushEvent]]", text_stream),
                 auto_flush,
             )
+            # Nothing above awaits, so no other task can have closed the
+            # stream since this read began (aclose() before it ends the read
+            # before this body runs): connect.
             stop.attach(session)
-            if stop.requested:
-                return  # closed before connecting: no connection at all
             session.start()
             try:
                 while True:
