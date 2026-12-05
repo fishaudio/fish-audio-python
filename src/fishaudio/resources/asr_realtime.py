@@ -254,8 +254,6 @@ class _Link:
         self.closed = False
         # Set by close() from any thread; the read loop stops at its next check.
         self.stop_requested = False
-        # The session failed before close() was called: its error still counts.
-        self.failed = False
         self.handshake: Optional[httpx.Response] = None  # once connected
 
     @property
@@ -348,9 +346,9 @@ def _iter_session(
     try:
         yield from _run_session_sync(link, connect, config, audio_stream)
     except Exception:
-        if link.stop_requested and not link.failed:
-            # The caller stopped the session (close() from another thread):
-            # what the server or the connection did afterwards is no error.
+        if link.stop_requested:
+            # The caller stopped the session (close(), possibly from another
+            # thread): whatever ended it meanwhile is no error.
             return
         raise
 
@@ -366,9 +364,13 @@ def _run_session_sync(
     sender: Optional[threading.Thread] = None
     done: Optional[ASRSessionDoneEvent] = None
     drain_until: Optional[float] = None
+    if link.stop_requested:  # closed before the first read
+        return
     with connect() as ws:
         link.handshake = protocol.handshake = _handshake_response(ws)
         try:
+            if link.stop_requested:  # close() from a handshake hook
+                return
             try:
                 ws.send_bytes(config)
             except LocalProtocolError:
@@ -409,6 +411,8 @@ def _run_session_sync(
                 if isinstance(event, ASRSessionDoneEvent):
                     done = event
                     continue
+                if link.stop_requested:
+                    return
                 if isinstance(event, ASRSessionStartedEvent) and sender is None:
                     link.open(ws)
                     sender = threading.Thread(
@@ -418,14 +422,7 @@ def _run_session_sync(
                         daemon=True,
                     )
                     sender.start()
-                if link.stop_requested:
-                    return
                 yield event
-        except Exception:
-            # Noted before the cleanup below, which can take a moment: a
-            # close() that comes during it does not hide this error.
-            link.failed = not link.stop_requested
-            raise
         finally:
             link.close()
             # Stop httpx-ws's reader thread before the socket is closed so it
@@ -460,8 +457,8 @@ class ASRRealtimeStream:
     any thread, for example a timer that enforces a deadline: a loop running
     in another thread then ends without an error, within a quarter second
     (or once a handshake or write in progress finishes), and the events that
-    arrived after the call are not delivered. An error the session raised
-    before the call is still raised.
+    arrived after the call are not delivered. Once ``close()`` has been
+    called, the loop ends without an error, whatever ends the session.
 
     The control methods send a message at the current position in the audio
     stream; they can be called from any thread once ``session_started`` has
@@ -503,9 +500,16 @@ class ASRRealtimeStream:
                 raise ValueError("generator already executing")
             self._lock.acquire()  # close() is ending the session: wait for it
         try:
-            return next(self._events)
+            event = next(self._events)
         finally:
             self._lock.release()
+        if self._link.stop_requested:
+            # close() came while this read ran, so it left the session to this
+            # thread: close it here, and deliver nothing more. close() sets the
+            # request before it tries the lock, so it is never missed.
+            self.close()
+            raise StopIteration
+        return event
 
     def __enter__(self) -> Self:
         return self
@@ -859,6 +863,12 @@ class AsyncASRRealtimeStream:
             )
         if isinstance(item, _End):
             self._finished = True
+            if isinstance(item.error, StopAsyncIteration):
+                # From the audio stream: it must not end the loop as if the
+                # session had completed.
+                raise RuntimeError(  # noqa: TRY004 - as PEP 479 does for generators
+                    "Audio stream raised StopAsyncIteration"
+                ) from item.error
             if item.error is not None:
                 raise item.error
             raise StopAsyncIteration

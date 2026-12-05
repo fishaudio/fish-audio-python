@@ -1610,8 +1610,13 @@ async def test_async_session_task_that_dies_is_never_a_quiet_end():
         raise Stop
 
     async with aserving(open_ended_script) as (server, client):
-        with pytest.raises(Stop):
+        with pytest.raises(BaseException) as raised:
             async with client.asr.stream_websocket(audio()) as stream:
                 async for _ in stream:
                     pass
         await astop(server)
+    # Newer httpx-ws wraps it in a BaseExceptionGroup from its task group.
+    error = raised.value
+    assert isinstance(error, Stop) or any(
+        isinstance(e, Stop) for e in getattr(error, "exceptions", ())
+    ), repr(error)
