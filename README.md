@@ -292,10 +292,10 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises `ASRRealtimeError`. Trust the transcript only after `session_done`: a stream that ends without it, for example because you left the loop, may be missing turns.
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. Trust the transcript only after `session_done`: a stream that ends without it may be missing turns.
 
 ```python
-from fishaudio.exceptions import ASRRealtimeError
+from fishaudio.exceptions import FishAudioError
 
 transcript = []
 finished = False
@@ -310,12 +310,14 @@ try:
                 print(f"Warning: {event.error_type}: {event.message}")
             elif event.type == "session_done":
                 finished = True
-except ASRRealtimeError as e:  # the session ended with an error
-    print(f"Failed: {e.error_type} (trace id {e.trace_id})")
+except FishAudioError as e:  # the session ended with an error
+    print(f"Failed: {e} (trace id {e.trace_id})")
     raise
 
 if finished:
     print(" ".join(transcript))
+else:
+    print("The session ended without session_done: the transcript may be incomplete")
 ```
 
 With `AsyncFishAudio`, pass an async iterator and use `async with` and `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
