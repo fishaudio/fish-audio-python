@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import pickle
+import threading
 import time
 from typing import Any
 
@@ -765,13 +766,45 @@ def _started_then_closed(conn: Connection) -> None:
     conn.close(1000)  # before the client's audio_done
 
 
-def test_sync_asr_ends_normally_when_audio_done_meets_a_normal_close():
+def _watch_refusals(monkeypatch: Any, marker: bytes) -> threading.Event:
+    """Set once wsproto refuses a sync write of a message containing
+    ``marker``: the test waits on the refusal itself, not on a clock."""
+    from httpx_ws import WebSocketSession
+    from wsproto.utilities import LocalProtocolError
+
+    send_bytes = WebSocketSession.send_bytes
+    refused = threading.Event()
+
+    def watching(self: Any, data: bytes) -> None:
+        try:
+            send_bytes(self, data)
+        except LocalProtocolError:
+            if marker in data:
+                refused.set()
+            raise
+
+    monkeypatch.setattr(WebSocketSession, "send_bytes", watching)
+    return refused
+
+
+def _until_the_close_is_in(stream: Any) -> None:
+    """Return once httpx-ws's reader thread has taken in the server's close
+    (the connection is no longer open), however slow the runner is."""
+    from wsproto.connection import ConnectionState
+
+    connection = stream._link._ws.connection
+    deadline = time.monotonic() + 10
+    while connection.state is ConnectionState.OPEN:
+        assert time.monotonic() < deadline, "the server's close never arrived"
+        time.sleep(0.005)
+
+
+def test_sync_asr_ends_normally_when_audio_done_meets_a_normal_close(monkeypatch):
     """The caller holds session_started while httpx-ws's reader thread takes
     in the server's close; only then does the audio source end, so audio_done
     is written to a closing connection and wsproto refuses it. As on realtime
     TTS, the close decides the outcome: a normal end."""
-    import threading
-
+    refused = _watch_refusals(monkeypatch, b"audio_done")
     server = RealtimeServer(_started_then_closed)
     client = _client(server.url, False)
     source_may_end = threading.Event()
@@ -784,9 +817,9 @@ def test_sync_asr_ends_normally_when_audio_done_meets_a_normal_close():
     try:
         with client.asr.stream_websocket(audio()) as stream:
             events = [next(stream).type]
-            time.sleep(0.3)  # the close is in; the main loop has not seen it
+            _until_the_close_is_in(stream)  # the main loop has not seen it
             source_may_end.set()
-            time.sleep(0.3)  # audio_done is refused meanwhile
+            assert refused.wait(10)  # audio_done is refused
             events += [event.type for event in stream]
     finally:
         _close(client)
@@ -798,25 +831,8 @@ def test_async_asr_ends_normally_when_audio_done_meets_a_normal_close(monkeypatc
     """Async twin. The session loop does not wait for the caller, so the
     ordering is forced: wsproto refuses audio_done as it does on a closing
     connection, then the server's normal close arrives."""
-    from httpx_ws import AsyncWebSocketSession
-    from wsproto.utilities import LocalProtocolError
-
-    send_bytes = AsyncWebSocketSession.send_bytes
-
-    async def refusing(self: Any, data: bytes) -> None:
-        if b"audio_done" in data:
-            raise LocalProtocolError("cannot be sent in state REMOTE_CLOSING")
-        await send_bytes(self, data)
-
-    monkeypatch.setattr(AsyncWebSocketSession, "send_bytes", refusing)
-
-    def script(conn: Connection) -> None:
-        conn.recv()  # config
-        conn.send(SESSION_STARTED)
-        time.sleep(0.3)  # after the refused write
-        conn.close(1000)
-
-    server = RealtimeServer(script)
+    refused = _refuse_writes_after_config(monkeypatch, b"audio_done")
+    server = RealtimeServer(_started_then_closed_after(refused))
     client = _client(server.url, True)
 
     async def audio() -> Any:
@@ -828,16 +844,16 @@ def test_async_asr_ends_normally_when_audio_done_meets_a_normal_close(monkeypatc
     finally:
         _close(client)
         server.close()
+    assert refused.is_set()
     assert error is None, repr(error)
 
 
-def _hold_until_close_is_in(script: Any, control: bool) -> Any:
+def _hold_until_close_is_in(script: Any, control: bool, monkeypatch: Any) -> Any:
     """Run sync ASR against ``script``; the caller holds session_started
     while the close comes in, then the audio source ends (or, with
     ``control``, the caller calls finalize()). Returns (events, error,
     control_error)."""
-    import threading
-
+    refused = _watch_refusals(monkeypatch, b"audio_done")
     server = RealtimeServer(script)
     client = _client(server.url, False)
     source_may_end = threading.Event()
@@ -852,14 +868,14 @@ def _hold_until_close_is_in(script: Any, control: bool) -> Any:
     try:
         with client.asr.stream_websocket(audio()) as stream:
             events.append(next(stream).type)
-            time.sleep(0.3)
+            _until_the_close_is_in(stream)
             if control:
                 try:
                     stream.finalize()
                 except BaseException as e:  # noqa: BLE001
                     control_error = e
             source_may_end.set()
-            time.sleep(0.3)
+            assert refused.wait(10)  # audio_done is refused
             events += [event.type for event in stream]
     except BaseException as e:  # noqa: BLE001
         error = e
@@ -869,15 +885,19 @@ def _hold_until_close_is_in(script: Any, control: bool) -> Any:
     return events, error, control_error
 
 
-def test_a_control_message_on_a_closing_sync_asr_session_is_a_websocket_error():
-    events, error, control_error = _hold_until_close_is_in(_started_then_closed, True)
+def test_a_control_message_on_a_closing_sync_asr_session_is_a_websocket_error(
+    monkeypatch,
+):
+    events, error, control_error = _hold_until_close_is_in(
+        _started_then_closed, True, monkeypatch
+    )
     assert isinstance(control_error, WebSocketError), repr(control_error)
     assert control_error.trace_id == "trace-123"
     assert error is None  # the normal close still decides the outcome
     assert events == ["session_started"]
 
 
-def test_after_a_refused_audio_done_an_abnormal_close_gives_its_error():
+def test_after_a_refused_audio_done_an_abnormal_close_gives_its_error(monkeypatch):
     from fishaudio import ASRRealtimeError
 
     def script(conn: Connection) -> None:
@@ -885,7 +905,7 @@ def test_after_a_refused_audio_done_an_abnormal_close_gives_its_error():
         conn.send(SESSION_STARTED)
         conn.close(1011, "internal error")
 
-    _, error, _ = _hold_until_close_is_in(script, False)
+    _, error, _ = _hold_until_close_is_in(script, False, monkeypatch)
     assert isinstance(error, ASRRealtimeError), repr(error)
     assert error.close_code == 1011
 
@@ -926,29 +946,39 @@ def test_a_local_protocol_error_from_the_audio_source_reaches_the_caller(is_asyn
     assert error is raised
 
 
-def _refuse_writes_after_config(monkeypatch: Any) -> None:
+def _refuse_writes_after_config(monkeypatch: Any, marker: bytes) -> threading.Event:
     """Make wsproto refuse every async write after the session config, as it
-    does once the connection is closing."""
+    does once the connection is closing. The event is set when a refused
+    write contains ``marker``."""
     from httpx_ws import AsyncWebSocketSession
     from wsproto.utilities import LocalProtocolError
 
     send_bytes = AsyncWebSocketSession.send_bytes
     sent: list[bytes] = []
+    refused = threading.Event()
 
     async def refusing(self: Any, data: bytes) -> None:
         if sent:
+            if marker in data:
+                refused.set()
             raise LocalProtocolError("cannot be sent in state REMOTE_CLOSING")
         sent.append(data)
         await send_bytes(self, data)
 
     monkeypatch.setattr(AsyncWebSocketSession, "send_bytes", refusing)
+    return refused
 
 
-def _started_then_closed_later(conn: Connection) -> None:
-    conn.recv()  # config
-    conn.send(SESSION_STARTED)
-    time.sleep(0.3)  # after the refused writes
-    conn.close(1000)
+def _started_then_closed_after(refused: threading.Event) -> Any:
+    """A server that closes normally only once the test's write was refused."""
+
+    def script(conn: Connection) -> None:
+        conn.recv()  # config
+        conn.send(SESSION_STARTED)
+        refused.wait(10)
+        conn.close(1000)
+
+    return script
 
 
 def test_async_asr_ends_normally_when_an_audio_write_meets_a_normal_close(
@@ -956,8 +986,8 @@ def test_async_asr_ends_normally_when_an_audio_write_meets_a_normal_close(
 ):
     """Async twin of a refused write mid-stream: the sender stops, and the
     server's normal close decides the outcome."""
-    _refuse_writes_after_config(monkeypatch)
-    server = RealtimeServer(_started_then_closed_later)
+    refused = _refuse_writes_after_config(monkeypatch, b"audio")
+    server = RealtimeServer(_started_then_closed_after(refused))
     client = _client(server.url, True)
 
     async def audio() -> Any:
@@ -969,14 +999,15 @@ def test_async_asr_ends_normally_when_an_audio_write_meets_a_normal_close(
     finally:
         _close(client)
         server.close()
+    assert refused.is_set()
     assert error is None, repr(error)
 
 
 def test_a_control_message_on_a_closing_async_asr_session_is_a_websocket_error(
     monkeypatch,
 ):
-    _refuse_writes_after_config(monkeypatch)
-    server = RealtimeServer(_started_then_closed_later)
+    refused = _refuse_writes_after_config(monkeypatch, b"finalize")
+    server = RealtimeServer(_started_then_closed_after(refused))
     client = _client(server.url, True)
 
     async def audio() -> Any:
