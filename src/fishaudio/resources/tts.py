@@ -559,8 +559,12 @@ class TTSClient:
             APIConnectionError: The connection could not be opened
                 (``APITimeoutError`` if it timed out).
             WebSocketConnectionError: The connection was lost (the underlying
-                error is the ``__cause__``).
-            WebSocketError: The server reported an error (its message is kept).
+                error is the ``__cause__``). When that error is httpx-ws's
+                ``WebSocketNetworkError``, this is also one, as in 1.9.1.
+            WebSocketError: The server reported an error (its message is
+                kept), or the connection closed before the server finished.
+            TypeError: ``text_stream`` cannot be read; raised by this call,
+                before any connection is opened.
             Exception: Whatever ``text_stream`` raises, as the same object.
 
         To stop early (for example when the user interrupts), close the stream:
@@ -1073,8 +1077,12 @@ class AsyncTTSClient:
             APIConnectionError: The connection could not be opened
                 (``APITimeoutError`` if it timed out).
             WebSocketConnectionError: The connection was lost (the underlying
-                error is the ``__cause__``).
-            WebSocketError: The server reported an error (its message is kept).
+                error is the ``__cause__``). When that error is httpx-ws's
+                ``WebSocketNetworkError``, this is also one, as in 1.9.1.
+            WebSocketError: The server reported an error (its message is
+                kept), or the connection closed before the server finished.
+            TypeError: ``text_stream`` cannot be read; raised by this call,
+                before any connection is opened.
             Exception: Any ``Exception`` that ``text_stream`` raises, as the same
                 object. A ``CancelledError`` from it becomes ``WebSocketError``.
 
