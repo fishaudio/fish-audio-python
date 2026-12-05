@@ -10,7 +10,8 @@ from .shared import _get_response_headers
 # Speaker identification on HTTP transcription: True, False, or the server's
 # default "auto". False removes speaker markers and speaker turns.
 ASRDiarize = Union[bool, Literal["auto"]]
-# How transcribe-2-pro writes numbers, dates, times and amounts.
+# How transcribe-2-pro (file transcription) and transcribe-stream-2 (realtime,
+# results.text_format) write numbers, dates, times and amounts.
 ASRTextFormat = Literal["written", "spoken"]
 
 
