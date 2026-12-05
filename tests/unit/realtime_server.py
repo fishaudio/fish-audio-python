@@ -49,6 +49,13 @@ SESSION_STARTED = {
     "limits": {"max_session_ms": 3600000},
 }
 
+# The live API sends this before it closes a session normally (1000).
+SESSION_DONE = {
+    "type": "session_done",
+    "seq": 1,
+    "stats": {"audio_ms": 0, "turns": 0, "request_id": "req_test"},
+}
+
 
 # Test values, sent with every handshake this server refuses.
 REJECT_HEADERS = [

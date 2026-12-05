@@ -32,7 +32,12 @@ from fishaudio import (
     WebSocketOptions,
 )
 
-from .realtime_server import SESSION_STARTED, Connection, RealtimeServer
+from .realtime_server import (
+    SESSION_DONE,
+    SESSION_STARTED,
+    Connection,
+    RealtimeServer,
+)
 
 SECRET = "secret-api-key-1205"
 
@@ -717,24 +722,6 @@ def test_a_connect_failure_that_is_not_httpxs_passes_unchanged():
     assert error is raised
 
 
-def test_a_normal_close_before_session_done_ends_the_sync_asr_stream():
-    def script(conn: Connection) -> None:
-        conn.recv()  # config
-        conn.send(SESSION_STARTED)
-        conn.recv()  # audio_done: the client has nothing left to send
-        conn.close(1000)
-
-    server = RealtimeServer(script)
-    client = _client(server.url, False)
-    try:
-        with client.asr.stream_websocket(iter([])) as stream:
-            events = [event.type for event in stream]
-    finally:
-        _close(client)
-        server.close()
-    assert events == ["session_started"]
-
-
 def _undecodable(conn: Connection) -> None:
     conn.recv()  # start
     conn.send_raw(b"\xc1")  # never valid MessagePack
@@ -763,6 +750,7 @@ def test_an_undecodable_tts_message_raises_the_decoders_error(is_async):
 def _started_then_closed(conn: Connection) -> None:
     conn.recv()  # config
     conn.send(SESSION_STARTED)
+    conn.send(SESSION_DONE)  # as the API does before a normal close
     conn.close(1000)  # before the client's audio_done
 
 
@@ -824,7 +812,7 @@ def test_sync_asr_ends_normally_when_audio_done_meets_a_normal_close(monkeypatch
     finally:
         _close(client)
         server.close()
-    assert events == ["session_started"]
+    assert events == ["session_started", "session_done"]
 
 
 def test_async_asr_ends_normally_when_audio_done_meets_a_normal_close(monkeypatch):
@@ -894,7 +882,7 @@ def test_a_control_message_on_a_closing_sync_asr_session_is_a_websocket_error(
     assert isinstance(control_error, WebSocketError), repr(control_error)
     assert control_error.trace_id == "trace-123"
     assert error is None  # the normal close still decides the outcome
-    assert events == ["session_started"]
+    assert events == ["session_started", "session_done"]
 
 
 def test_after_a_refused_audio_done_an_abnormal_close_gives_its_error(monkeypatch):
@@ -976,6 +964,7 @@ def _started_then_closed_after(refused: threading.Event) -> Any:
         conn.recv()  # config
         conn.send(SESSION_STARTED)
         refused.wait(10)
+        conn.send(SESSION_DONE)  # as the API does before a normal close
         conn.close(1000)
 
     return script
@@ -1039,4 +1028,4 @@ def test_a_control_message_on_a_closing_async_asr_session_is_a_websocket_error(
     assert str(control_error) == "Failed to send: WebSocket is closing"
     assert control_error.trace_id == "trace-123"
     assert error is None, repr(error)  # the normal close decides the outcome
-    assert events == ["session_started"]
+    assert events == ["session_started", "session_done"]

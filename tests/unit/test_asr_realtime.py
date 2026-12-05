@@ -1466,3 +1466,70 @@ class TestAsyncSession:
             finally:
                 release.set()
             await astop(server)
+
+
+def closed_mid_turn_script(conn):
+    """A normal close (1000) before session_done: the turn is not finished."""
+    conn.recv()
+    conn.send(SESSION_STARTED)
+    conn.send(SPEECH_START)
+    conn.send(DRAFT)
+    conn.close(1000)
+
+
+class TestCloseBeforeSessionDone:
+    """The session's normal end is session_done; a close before it, even 1000,
+    raises after the events that did arrive."""
+
+    def test_sync(self):
+        events = []
+        with (
+            serving(closed_mid_turn_script) as (_, client),
+            pytest.raises(ASRRealtimeError, match="before session_done") as raised,
+        ):
+            for event in client.asr.stream_websocket(endless_audio()):
+                events.append(event.type)
+        assert events == ["session_started", "speech_start", "draft"]
+        assert raised.value.close_code == 1000
+
+    async def test_async(self):
+        events = []
+        async with aserving(closed_mid_turn_script) as (_, client):
+            with pytest.raises(ASRRealtimeError, match="before session_done") as raised:
+                async for event in client.asr.stream_websocket(aendless_audio()):
+                    events.append(event.type)
+        assert events == ["session_started", "speech_start", "draft"]
+        assert raised.value.close_code == 1000
+
+
+def test_sync_close_from_another_thread_ends_the_loop():
+    """A caller's deadline: close() from a timer thread while the loop is
+    waiting for the server ends the loop promptly, without an error."""
+    with serving(open_ended_script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        events, errors = [], []
+        first = threading.Event()
+
+        def consume():
+            try:
+                for event in stream:
+                    events.append(event.type)
+                    if event.type == "committed":
+                        first.set()  # now the loop waits for the server
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        reader = threading.Thread(target=consume)
+        reader.start()
+        assert first.wait(5)
+        started = time.monotonic()
+        stream.close()  # from this thread, while the reader waits
+        reader.join(2)
+        assert not reader.is_alive(), "the loop kept running after close()"
+        assert time.monotonic() - started < 1
+        assert errors == []
+        assert events == ["session_started", "committed"]
+        stream.close()  # still safe to call again
+        conn = server.stop()
+    assert conn.close_code == 1000
+    assert wait_for_no_sender_threads()
