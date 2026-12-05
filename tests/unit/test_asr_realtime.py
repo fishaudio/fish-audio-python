@@ -23,6 +23,7 @@ from fishaudio import (
     FishAudio,
     WebSocketError,
 )
+from fishaudio.core._ws_utils import _socket
 from fishaudio.core.client_wrapper import USER_AGENT
 from fishaudio.resources import asr_realtime
 from fishaudio.resources.asr import _realtime_config
@@ -1493,6 +1494,16 @@ class TestAsyncSession:
 
         async with aserving(script) as (server, client):
             stream = client.asr.stream_websocket(audio())
+            sockets = []
+            connect = stream._connect
+
+            @contextlib.asynccontextmanager
+            async def connect_and_keep_the_socket():
+                async with connect() as ws:
+                    sockets.append(_socket(ws))
+                    yield ws
+
+            stream._connect = connect_and_keep_the_socket
             closer = control = None
             try:
                 assert (await stream.__anext__()).type == "session_started"
@@ -1504,13 +1515,16 @@ class TestAsyncSession:
                 await cleanup_started.wait()
                 closer = asyncio.ensure_future(stream.aclose())
                 done, _ = await asyncio.wait({closer}, timeout=2)
+                assert done, "aclose() waited for the peer to read again"
+                assert closer.result() is None
+                assert stream._task is not None and stream._task.done()
+                assert sockets[0].fileno() == -1  # dropped while the peer is stalled
             finally:
                 release.set()
-            # Both return once the peer reads again, if they were stuck.
-            await asyncio.gather(
-                *filter(None, [closer, control]), return_exceptions=True
-            )
-            assert done, "aclose() waited for the peer to read again"
+                # Both return once the peer reads again, if they were stuck.
+                await asyncio.gather(
+                    *filter(None, [closer, control]), return_exceptions=True
+                )
             await astop(server)
 
 
