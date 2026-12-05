@@ -112,9 +112,11 @@ def _transcribe_options(
     return {name: value for name, value in options.items() if value is not None}
 
 
-# Checks the direct text_format argument as ASRResults(text_format=...) would,
-# so a typo fails before the connection opens.
+# Check the direct arguments as the model fields would, so a typo or a wrong
+# type fails before the connection opens.
 _TEXT_FORMAT = TypeAdapter(ASRTextFormat)
+_PRIMARY_SPEAKER = TypeAdapter(bool)
+_LANGUAGE_HINTS = TypeAdapter(list[str])
 
 
 def _realtime_config(
@@ -127,6 +129,8 @@ def _realtime_config(
     diarize: Optional[bool],
     terms: Optional[list[str]],
     text_format: Optional[ASRTextFormat] = None,
+    primary_speaker: Optional[bool] = None,
+    language_hints: Optional[list[str]] = None,
 ) -> ASRRealtimeConfig:
     """Apply direct parameters on top of config (they win when provided)."""
     config = config.model_copy(deep=True)
@@ -138,7 +142,7 @@ def _realtime_config(
             config.turn_detection.mode = turn_detection
         if eager is not None:
             config.turn_detection.eager = eager
-    if drafts is not None or diarize is not None or text_format is not None:
+    if any(v is not None for v in (drafts, diarize, text_format, primary_speaker)):
         config.results = config.results or ASRResults()
         if drafts is not None:
             config.results.drafts = drafts
@@ -146,6 +150,12 @@ def _realtime_config(
             config.results.diarize = diarize
         if text_format is not None:
             config.results.text_format = _TEXT_FORMAT.validate_python(text_format)
+        if primary_speaker is not None:
+            config.results.primary_speaker = _PRIMARY_SPEAKER.validate_python(
+                primary_speaker
+            )
+    if language_hints is not None:
+        config.language_hints = _LANGUAGE_HINTS.validate_python(language_hints)
     if terms is not None:
         config.context = config.context or ASRContext()
         config.context.terms = terms
@@ -297,6 +307,8 @@ class ASRClient:
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
         text_format: Optional[ASRTextFormat] = None,
+        primary_speaker: Optional[bool] = None,
+        language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
@@ -337,6 +349,17 @@ class ASRClient:
                 "spoken" (words, the way they were said). ``transcribe-stream-1``
                 refuses it with invalid_config. Not sent when None
                 (overrides config.results.text_format if provided)
+            primary_speaker: ``transcribe-stream-2`` only. True transcribes the
+                person speaking to your agent and leaves out other voices in the
+                background (server default: False). ``transcribe-stream-1``
+                refuses it with invalid_config. Not sent when None
+                (overrides config.results.primary_speaker if provided)
+            language_hints: ``transcribe-stream-2`` only. The language you expect
+                in the session, as a language code such as ``["en"]``, so accented
+                speech is transcribed in the right language. The server currently
+                takes one language and refuses more with invalid_config.
+                ``transcribe-stream-1`` ignores it without an error. Not sent
+                when None (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
             model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
                 the default) or "transcribe-stream-2". Any other value gets a
@@ -414,6 +437,8 @@ class ASRClient:
                 diarize=diarize,
                 terms=terms,
                 text_format=text_format,
+                primary_speaker=primary_speaker,
+                language_hints=language_hints,
             ),
             audio_stream,
         )
@@ -564,6 +589,8 @@ class AsyncASRClient:
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
         text_format: Optional[ASRTextFormat] = None,
+        primary_speaker: Optional[bool] = None,
+        language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
@@ -604,6 +631,17 @@ class AsyncASRClient:
                 "spoken" (words, the way they were said). ``transcribe-stream-1``
                 refuses it with invalid_config. Not sent when None
                 (overrides config.results.text_format if provided)
+            primary_speaker: ``transcribe-stream-2`` only. True transcribes the
+                person speaking to your agent and leaves out other voices in the
+                background (server default: False). ``transcribe-stream-1``
+                refuses it with invalid_config. Not sent when None
+                (overrides config.results.primary_speaker if provided)
+            language_hints: ``transcribe-stream-2`` only. The language you expect
+                in the session, as a language code such as ``["en"]``, so accented
+                speech is transcribed in the right language. The server currently
+                takes one language and refuses more with invalid_config.
+                ``transcribe-stream-1`` ignores it without an error. Not sent
+                when None (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
             model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
                 the default) or "transcribe-stream-2". Any other value gets a
@@ -681,6 +719,8 @@ class AsyncASRClient:
                 diarize=diarize,
                 terms=terms,
                 text_format=text_format,
+                primary_speaker=primary_speaker,
+                language_hints=language_hints,
             ),
             audio_stream,
         )

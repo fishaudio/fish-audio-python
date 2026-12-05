@@ -53,6 +53,13 @@ class ASRResults(BaseModel):
             (ASRRealtimeError); in a mid-session ``configure``, with a configured
             event whose ok is False, and the session goes on without any of that
             update applied
+        primary_speaker: ``transcribe-stream-2`` only. True transcribes the person
+            speaking to your agent and leaves out other voices in the background.
+            Server default: False. Can also be changed in a mid-session
+            ``configure``. ``transcribe-stream-1`` refuses the field: in the
+            session's config with an invalid_config error that ends the session
+            (ASRRealtimeError); in a ``configure`` with a configured event whose
+            ok is False
         vad_events: Send vad events (voice activity, up to 10 per second). Server default: False
         eot_events: Send eot_prob events (end-of-turn likelihood). Server default: False
     """
@@ -62,6 +69,7 @@ class ASRResults(BaseModel):
     diarize: Optional[bool] = None
     tag_audio_events: Optional[bool] = None
     text_format: Optional[ASRTextFormat] = None
+    primary_speaker: Optional[bool] = None
     vad_events: Optional[bool] = None
     eot_events: Optional[bool] = None
 
@@ -101,6 +109,14 @@ class ASRRealtimeConfig(BaseModel):
         turn_detection: Turn detection settings. Default: None (server defaults)
         results: Result settings. Default: None (server defaults)
         context: Conversation history and custom vocabulary. Default: None
+        language_hints: ``transcribe-stream-2`` only. The language you expect in
+            the session, as a language code such as ``["en"]``, so accented speech
+            is transcribed in the right language. The server currently takes one
+            language: more, or a code it does not support, is an invalid_config
+            error that ends the session (ASRRealtimeError). It accepts some other
+            spellings ("en-US", "english") and ``session_started.config`` shows
+            the code in effect. ``transcribe-stream-1`` ignores the field without
+            an error. Default: None (not sent)
         client_reference_id: Your own ID for the session (up to 256 characters).
             Recorded with the session; not sent back. Default: None
     """
@@ -109,6 +125,7 @@ class ASRRealtimeConfig(BaseModel):
     turn_detection: Optional[ASRTurnDetection] = None
     results: Optional[ASRResults] = None
     context: Optional[ASRContext] = None
+    language_hints: Optional[list[str]] = None
     client_reference_id: Optional[str] = None
 
 
