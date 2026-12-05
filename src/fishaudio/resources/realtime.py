@@ -76,7 +76,7 @@ _FLUSH_MESSAGE = ormsgpack.packb(FlushEvent().model_dump())
 # ends a sentence and the text source then gives nothing for this long, the
 # SDK sends one flush. Never mid-sentence, and never after a number followed
 # by a period ("3." may be the start of "3.5"). The rule is the same in the
-# three SDKs: docs/dev/realtime.md.
+# three SDKs: docs/dev/realtime/tts-text-buffering.md.
 AUTO_FLUSH_DEFAULT = True
 _AUTO_FLUSH_SECONDS = 0.3
 _SENTENCE_END = re.compile(

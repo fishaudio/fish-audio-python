@@ -1,12 +1,12 @@
 # Realtime TTS: text buffering and flush
 
-The rule every Fish Audio SDK (Python, TypeScript, Go) follows for realtime text to speech (`/v1/tts/live`). The same page is in each SDK repository and is kept in step by hand: change it in all three together.
+The rule every Fish Audio SDK (Python, TypeScript, Go) follows for realtime text to speech (`/v1/tts/live`). Kept in step by hand across the three repositories (see `../README.md`).
 
 ## What the server does
 
 The client sends `start`, then `text` events, then `stop`. The server starts synthesizing once it has about 50 characters, and it holds the last sentence it received until more text, a `flush` event or `stop` arrives. So text that stops arriving while the stream stays open (an LLM says "One moment." and then runs a tool; the next turn on the same connection) is not spoken until the pause ends.
 
-A `flush` with nothing buffered does nothing. A `flush` after a complete sentence sounds the same as the server's own split; a `flush` inside a sentence adds pauses and can change the words ("3." then "5" is read "three, five").
+A `flush` with nothing buffered does nothing. A `flush` after a complete sentence keeps the words (at most the break after that sentence gets a little longer); a `flush` inside a sentence adds pauses and can change the words ("3." then "5" is read "three, five").
 
 ## Explicit flush
 

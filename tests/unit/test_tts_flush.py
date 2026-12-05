@@ -1,4 +1,4 @@
-"""Automatic flush when the text source pauses after a sentence (docs/dev/realtime.md)."""
+"""Automatic flush when the text source pauses after a sentence (docs/dev/realtime/tts-text-buffering.md)."""
 
 import asyncio
 import time
