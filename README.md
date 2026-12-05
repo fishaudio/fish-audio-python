@@ -292,32 +292,56 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. Trust the transcript only after `session_done`: a stream that ends without it may be missing turns.
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. An exception raised by your audio source reaches you as it is, even if the server then closes normally (1000). The session ends with `session_done`; a session that ends before it raises, after the events that did arrive: a connection closed before `session_done`, even normally, raises `ASRRealtimeError` with `close_code`. So a loop that you did not stop yourself (by leaving it, `close()` or a time limit) and that ends without an exception has the whole transcript.
 
 ```python
 from fishaudio.exceptions import FishAudioError
 
 transcript = []
-finished = False
 try:
     with client.asr.stream_websocket(
         audio_chunks(), sample_rate=16000, diarize=False
     ) as stream:
         for event in stream:
             if event.type == "committed":
-                transcript.append(event.text)
+                # degraded: the final pass failed and the text is the turn's last draft
+                transcript.append(
+                    event.text + (" (last draft)" if event.degraded else "")
+                )
             elif event.type == "error":  # recoverable: the session goes on
                 print(f"Warning: {event.error_type}: {event.message}")
-            elif event.type == "session_done":
-                finished = True
 except FishAudioError as e:  # the session ended with an error
     print(f"Failed: {e} (trace id {e.trace_id})")
     raise
 
-if finished:
-    print(" ".join(transcript))
-else:
-    print("The session ended without session_done: the transcript may be incomplete")
+print(" ".join(transcript))
+```
+
+The client's `timeout` covers HTTP requests and the WebSocket handshake, not a session in progress. To put a time limit on a session, use `asyncio.timeout` (Python 3.11+) with `AsyncFishAudio`, which raises `TimeoutError`, or with `FishAudio` call `stream.close()` from a timer thread, which ends the loop without an error. Either way you keep only what arrived before the limit:
+
+```python
+import asyncio
+import threading
+
+
+# AsyncFishAudio; audio is an async iterator of bytes
+async def transcribe(async_client, audio):
+    async with asyncio.timeout(60):
+        async with async_client.asr.stream_websocket(audio) as stream:
+            async for event in stream:
+                ...
+
+
+# FishAudio; audio is an iterator of bytes
+def transcribe_sync(client, audio):
+    with client.asr.stream_websocket(audio) as stream:
+        timer = threading.Timer(60, stream.close)
+        timer.start()
+        try:
+            for event in stream:
+                ...
+        finally:
+            timer.cancel()
 ```
 
 With `AsyncFishAudio`, pass an async iterator and use `async with` and `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.

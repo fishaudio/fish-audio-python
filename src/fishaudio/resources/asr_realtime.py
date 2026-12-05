@@ -18,6 +18,7 @@ from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hint
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import (
     Callable,
+    NoReturn,
     Optional,
     Union,
 )
@@ -190,10 +191,21 @@ class _Protocol:
         self._last_error = event
         return event
 
-    def on_close(self, disconnect: WebSocketDisconnect) -> None:
+    def on_close(self, disconnect: WebSocketDisconnect) -> NoReturn:
+        """Raise for a close the session reads before session_done. The normal end
+        is session_done (read loops stop there), so any close before it, even
+        1000, means the transcript may be incomplete."""
         code, reason = disconnect.code, disconnect.reason
         if code == 1000:
-            return
+            raise _session_error(
+                ASRRealtimeError(
+                    "WebSocket closed before session_done (code 1000"
+                    + (f": {reason})" if reason else ")")
+                    + ": the transcript may be incomplete",
+                    close_code=code,
+                ),
+                self.handshake,
+            ) from disconnect
         error = self._last_error
         if code == MESSAGE_TOO_BIG and error is None:
             # A server error event, if one came, says more than the close
@@ -240,6 +252,8 @@ class _Link:
         self._ws: Optional[WebSocketSession] = None
         self._lock = threading.Lock()
         self.closed = False
+        # Set by close() from any thread; the read loop stops at its next check.
+        self.stop_requested = False
         self.handshake: Optional[httpx.Response] = None  # once connected
 
     @property
@@ -329,6 +343,22 @@ def _iter_session(
     config: bytes,
     audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
 ) -> Generator[ASRRealtimeEvent, None, None]:
+    try:
+        yield from _run_session_sync(link, connect, config, audio_stream)
+    except Exception:
+        if link.stop_requested:
+            # The caller stopped the session (close(), possibly from another
+            # thread): whatever ended it meanwhile is no error.
+            return
+        raise
+
+
+def _run_session_sync(
+    link: _Link,
+    connect: Callable[[], AbstractContextManager[WebSocketSession]],
+    config: bytes,
+    audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
+) -> Generator[ASRRealtimeEvent, None, None]:
     protocol = _Protocol()
     failure: list[BaseException] = []
     sender: Optional[threading.Thread] = None
@@ -339,12 +369,16 @@ def _iter_session(
         try:
             try:
                 ws.send_bytes(config)
+            except LocalProtocolError:
+                pass  # the server is already closing: its close decides
             except HTTPXWSException as e:
                 raise _session_error(
                     WebSocketConnectionError("WebSocket connection lost"),
                     link.handshake,
                 ) from e
             while done is None:
+                if link.stop_requested:  # close() from another thread
+                    return
                 if failure and drain_until is None:
                     # One deadline for the whole drain: events that keep
                     # arriving must not postpone the audio stream's error.
@@ -360,10 +394,10 @@ def _iter_session(
                 except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
                     continue
                 except WebSocketDisconnect as e:
-                    protocol.on_close(e)
-                    if failure:  # a normal close does not hide a failed audio stream
+                    if failure and e.code == 1000:
+                        # A failed audio stream says more than a normal close.
                         raise failure[0] from None
-                    return
+                    protocol.on_close(e)
                 except HTTPXWSException as e:
                     raise _receive_failure(e, link.handshake) from e
 
@@ -373,6 +407,8 @@ def _iter_session(
                 if isinstance(event, ASRSessionDoneEvent):
                     done = event
                     continue
+                if link.stop_requested:
+                    return
                 if isinstance(event, ASRSessionStartedEvent) and sender is None:
                     link.open(ws)
                     sender = threading.Thread(
@@ -390,7 +426,7 @@ def _iter_session(
             drain_reader(ws)
     # The connection is closed before the last event is handed out, so a
     # caller that stops at session_done does not leave it open.
-    if done is not None:
+    if done is not None and not link.stop_requested:
         yield done
 
 
@@ -413,7 +449,12 @@ class ASRRealtimeStream:
     is still pending after half a second is interrupted by cutting the
     connection, without a close frame.
 
-    Read the events from one thread at a time.
+    Read the events from one thread at a time. ``close()`` can be called from
+    any thread, for example a timer that enforces a deadline: a loop running
+    in another thread then ends without an error, within a quarter second
+    (or once a handshake or write in progress finishes), and the events that
+    arrived after the call are not delivered. Once ``close()`` has been
+    called, the loop ends without an error, whatever ends the session.
 
     The control methods send a message at the current position in the audio
     stream; they can be called from any thread once ``session_started`` has
@@ -429,6 +470,9 @@ class ASRRealtimeStream:
         # The generator must not reference this object: it is closed, and the
         # connection with it, as soon as the stream is garbage collected.
         self._link = _Link()
+        # Held while the session runs on a reader's thread, so close() from
+        # another thread never runs the generator at the same time.
+        self._lock = threading.RLock()
         self._events = _iter_session(
             self._link, connect, encode_config(config), audio_stream
         )
@@ -446,7 +490,22 @@ class ASRRealtimeStream:
         return self
 
     def __next__(self) -> ASRRealtimeEvent:
-        return next(self._events)
+        if not self._lock.acquire(blocking=False):
+            if not self._link.stop_requested:
+                # Another thread is reading: refuse, as for any generator.
+                raise ValueError("generator already executing")
+            self._lock.acquire()  # close() is ending the session: wait for it
+        try:
+            event = next(self._events)
+        finally:
+            self._lock.release()
+        if self._link.stop_requested:
+            # close() came while this read ran, so it left the session to this
+            # thread: close it here, and deliver nothing more. close() sets the
+            # request before it tries the lock, so it is never missed.
+            self.close()
+            raise StopIteration
+        return event
 
     def __enter__(self) -> Self:
         return self
@@ -455,8 +514,24 @@ class ASRRealtimeStream:
         self.close()
 
     def close(self) -> None:
-        """Close the connection. Safe to call more than once."""
-        self._events.close()
+        """Close the connection. Safe to call more than once, and from any thread.
+
+        Called while another thread is waiting for an event, it returns at once;
+        that loop ends without an error at its next check (within a quarter
+        second, or once a handshake or write in progress finishes) and closes
+        the connection itself.
+        """
+        self._link.stop_requested = True
+        if not self._lock.acquire(blocking=False):
+            return  # a read is running: it sees the request and closes
+        try:
+            self._events.close()
+        except ValueError:
+            # close() called from inside a read on the same thread (a hook):
+            # that read sees the request at its next check.
+            pass
+        finally:
+            self._lock.release()
 
     def send(self, message: ASRRealtimeControl) -> None:
         """Send a control message.
@@ -602,6 +677,8 @@ async def _run_session(
             try:
                 try:
                     await ws.send_bytes(config)
+                except LocalProtocolError:
+                    pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
                     raise _session_error(
                         WebSocketConnectionError("WebSocket connection lost"),
@@ -629,13 +706,11 @@ async def _run_session(
                     except TimeoutError:
                         continue
                     except WebSocketDisconnect as e:
-                        protocol.on_close(e)
                         failure = _failure(sender, link.handshake)
-                        if (
-                            failure
-                        ):  # a normal close does not hide a failed audio stream
+                        if failure is not None and e.code == 1000:
+                            # A failed audio stream says more than a normal close.
                             raise failure from None
-                        break
+                        protocol.on_close(e)
                     except HTTPXWSException as e:
                         raise _receive_failure(e, link.handshake) from e
 
@@ -723,6 +798,7 @@ class AsyncASRRealtimeStream:
         self._getter: Optional[asyncio.Future[Union[ASRRealtimeEvent, _End]]] = None
         self._reading = False
         self._finished = False
+        self._closed_by_caller = False
 
     @property
     def headers(self) -> httpx.Headers:
@@ -766,11 +842,32 @@ class AsyncASRRealtimeStream:
             item = await self._next_item()
         finally:
             self._reading = False
-        if item is None:  # closed by aclose() while waiting
+        if self._closed_by_caller:
+            # aclose() while waiting: the caller's stop wins over whatever the
+            # session did meanwhile, as in the sync stream.
             self._finished = True
             raise StopAsyncIteration
+        if item is None:
+            self._finished = True
+            # The session task ended without saying how (cancelled, or a
+            # BaseException): never a quiet end, which would mean success.
+            task = self._task
+            assert task is not None
+            error = None if task.cancelled() else task.exception()
+            if error is not None:
+                raise error
+            raise _session_error(
+                WebSocketError("Realtime session stopped before session_done"),
+                self._link.handshake,
+            )
         if isinstance(item, _End):
             self._finished = True
+            if isinstance(item.error, StopAsyncIteration):
+                # From the audio stream: it must not end the loop as if the
+                # session had completed.
+                raise RuntimeError(  # noqa: TRY004 - as PEP 479 does for generators
+                    "Audio stream raised StopAsyncIteration"
+                ) from item.error
             if item.error is not None:
                 raise item.error
             raise StopAsyncIteration
@@ -821,6 +918,7 @@ class AsyncASRRealtimeStream:
     async def aclose(self) -> None:
         """Close the connection. Safe to call more than once."""
         self._finished = True
+        self._closed_by_caller = True
         self._drop_getter()
         if self._task is not None:
             self._task.cancel()
