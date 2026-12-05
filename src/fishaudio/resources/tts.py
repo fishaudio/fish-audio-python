@@ -53,8 +53,11 @@ from fishaudio.types.shared import warn_if_deprecated_model
 
 from .realtime import (
     AUTO_FLUSH_DEFAULT,
+    AsyncTTSAudioStream,
     AsyncTTSSession,
+    StopRequest,
     SyncTTSSession,
+    TTSAudioStream,
     aiter_websocket_audio,  # noqa: F401 - deprecated; 1.9.0 code imports it from here
     async_text_source,
     closing_after_outcome,
@@ -560,7 +563,10 @@ class TTSClient:
                 Set False to decide every flush yourself with FlushEvent.
 
         Returns:
-            Iterator of audio bytes
+            Iterator of audio bytes. ``close()`` it from any thread, for
+            example a timer: a loop waiting for audio in another thread
+            then ends without an error within a quarter second and closes
+            the connection.
 
         Raises:
             APIError: The server refused the connection, as the class for its
@@ -645,65 +651,74 @@ class TTSClient:
                     f.write(audio_chunk)
             ```
         """
-        # Build TTSRequest from config
-        tts_request = _config_to_tts_request(config, text="")
 
-        # Apply direct parameters (always override config when provided)
-        if reference_id is not None:
-            tts_request.reference_id = reference_id
+        # A generator object cannot be closed from another thread while it
+        # runs; TTSAudioStream can (its close() is a stop request).
+        def run(stop: StopRequest) -> Generator[bytes, None, None]:
+            # Build TTSRequest from config
+            tts_request = _config_to_tts_request(config, text="")
 
-        if references is not None:
-            tts_request.references = references
+            # Apply direct parameters (always override config when provided)
+            if reference_id is not None:
+                tts_request.reference_id = reference_id
 
-        if format is not None:
-            tts_request.format = format
+            if references is not None:
+                tts_request.references = references
 
-        if latency is not None:
-            tts_request.latency = latency
+            if format is not None:
+                tts_request.format = format
 
-        if speed is not None:
-            tts_request.prosody = Prosody.from_speed_override(
-                speed, base=config.prosody
-            )
+            if latency is not None:
+                tts_request.latency = latency
 
-        if language is not None:
-            tts_request.language = language
-
-        # Prepare WebSocket connection kwargs
-        ws_kwargs = httpx_ws_kwargs(ws_options)
-        headers = _handshake_headers(self._client, model, ws_options)
-
-        start = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
-        session = SyncTTSSession(
-            start,
-            cast("Iterable[Union[str, TextEvent, FlushEvent]]", text_stream),
-            auto_flush,
-        )
-        executor = ThreadPoolExecutor(max_workers=max_workers)
-
-        try:
-            ws: WebSocketSession
-            with closing_after_outcome(
-                _MappedConnect(
-                    connect_ws(
-                        "/v1/tts/live",
-                        client=self._client.client,
-                        headers=headers,
-                        **ws_kwargs,
-                    )
+            if speed is not None:
+                tts_request.prosody = Prosody.from_speed_override(
+                    speed, base=config.prosody
                 )
-            ) as ws:
-                session.connected(ws)
-                executor.submit(session.send, ws)
-                try:
-                    yield from session.receive(ws)
-                finally:
-                    session.record(None)  # the caller stopped, if nothing else ended it
-                    # Stop httpx-ws's reader thread before the socket is closed so it
-                    # cannot read from a reused fd belonging to the next connection.
-                    drain_reader(ws)
-        finally:
-            executor.shutdown(wait=False)
+
+            if language is not None:
+                tts_request.language = language
+
+            # Prepare WebSocket connection kwargs
+            ws_kwargs = httpx_ws_kwargs(ws_options)
+            headers = _handshake_headers(self._client, model, ws_options)
+
+            start = ormsgpack.packb(StartEvent(request=tts_request).model_dump())
+            session = SyncTTSSession(
+                start,
+                cast("Iterable[Union[str, TextEvent, FlushEvent]]", text_stream),
+                auto_flush,
+            )
+            stop.attach(session)
+            executor = ThreadPoolExecutor(max_workers=max_workers)
+
+            try:
+                ws: WebSocketSession
+                with closing_after_outcome(
+                    _MappedConnect(
+                        connect_ws(
+                            "/v1/tts/live",
+                            client=self._client.client,
+                            headers=headers,
+                            **ws_kwargs,
+                        )
+                    )
+                ) as ws:
+                    session.connected(ws)
+                    executor.submit(session.send, ws)
+                    try:
+                        yield from session.receive(ws)
+                    finally:
+                        session.record(
+                            None
+                        )  # the caller stopped, if nothing else ended it
+                        # Stop httpx-ws's reader thread before the socket is closed so it
+                        # cannot read from a reused fd belonging to the next connection.
+                        drain_reader(ws)
+            finally:
+                executor.shutdown(wait=False)
+
+        return TTSAudioStream(run)
 
 
 class AsyncTTSClient:
@@ -1043,7 +1058,7 @@ class AsyncTTSClient:
         return await stream.collect()
 
     @_checked_when_called(async_text_source)
-    async def stream_websocket(
+    def stream_websocket(
         self,
         text_stream: Union[
             str,
@@ -1095,7 +1110,10 @@ class AsyncTTSClient:
                 Set False to decide every flush yourself with FlushEvent.
 
         Returns:
-            Async iterator of audio bytes
+            Async iterator of audio bytes. ``await aclose()`` it from another
+            task to stop a loop that is waiting for audio: that loop ends
+            without an error, and ``aclose()`` returns once the connection
+            is closed.
 
         Raises:
             APIError: The server refused the connection, as the class for its
@@ -1180,54 +1198,61 @@ class AsyncTTSClient:
                     await f.write(audio_chunk)
             ```
         """
-        # Build TTSRequest from config
-        tts_request = _config_to_tts_request(config, text="")
 
-        # Apply direct parameters (always override config when provided)
-        if reference_id is not None:
-            tts_request.reference_id = reference_id
+        # An async generator cannot be closed from another task while a read
+        # waits; AsyncTTSAudioStream can (its aclose() is a stop request).
+        async def run(stop: StopRequest) -> AsyncGenerator[bytes, None]:
+            # Build TTSRequest from config
+            tts_request = _config_to_tts_request(config, text="")
 
-        if references is not None:
-            tts_request.references = references
+            # Apply direct parameters (always override config when provided)
+            if reference_id is not None:
+                tts_request.reference_id = reference_id
 
-        if format is not None:
-            tts_request.format = format
+            if references is not None:
+                tts_request.references = references
 
-        if latency is not None:
-            tts_request.latency = latency
+            if format is not None:
+                tts_request.format = format
 
-        if speed is not None:
-            tts_request.prosody = Prosody.from_speed_override(
-                speed, base=config.prosody
-            )
+            if latency is not None:
+                tts_request.latency = latency
 
-        if language is not None:
-            tts_request.language = language
-
-        # Prepare WebSocket connection kwargs
-        ws_kwargs = httpx_ws_kwargs(ws_options)
-        headers = _handshake_headers(self._client, model, ws_options)
-
-        session = AsyncTTSSession(
-            lambda: _MappedConnect(
-                aconnect_ws(
-                    "/v1/tts/live",
-                    client=self._client.client,
-                    headers=headers,
-                    **ws_kwargs,
+            if speed is not None:
+                tts_request.prosody = Prosody.from_speed_override(
+                    speed, base=config.prosody
                 )
-            ),
-            ormsgpack.packb(StartEvent(request=tts_request).model_dump()),
-            # _checked_when_called made a str into an async iterable.
-            cast("AsyncIterable[Union[str, TextEvent, FlushEvent]]", text_stream),
-            auto_flush,
-        )
-        session.start()
-        try:
-            while True:
-                audio_chunk = await session.next_audio()
-                if audio_chunk is None:
-                    return
-                yield audio_chunk
-        finally:
-            await session.aclose()
+
+            if language is not None:
+                tts_request.language = language
+
+            # Prepare WebSocket connection kwargs
+            ws_kwargs = httpx_ws_kwargs(ws_options)
+            headers = _handshake_headers(self._client, model, ws_options)
+
+            session = AsyncTTSSession(
+                lambda: _MappedConnect(
+                    aconnect_ws(
+                        "/v1/tts/live",
+                        client=self._client.client,
+                        headers=headers,
+                        **ws_kwargs,
+                    )
+                ),
+                ormsgpack.packb(StartEvent(request=tts_request).model_dump()),
+                # _checked_when_called made a str into an async iterable.
+                cast("AsyncIterable[Union[str, TextEvent, FlushEvent]]", text_stream),
+                auto_flush,
+            )
+            stop.attach(session)
+            session.start()
+            try:
+                while True:
+                    audio_chunk = await session.next_audio()
+                    if audio_chunk is None:
+                        return
+                    yield audio_chunk
+            finally:
+                await session.aclose()
+
+        return AsyncTTSAudioStream(run)
