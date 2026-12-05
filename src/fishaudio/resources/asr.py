@@ -347,19 +347,22 @@ class ASRClient:
             text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
                 and times: "written" (digits and symbols, the server default) or
                 "spoken" (words, the way they were said). ``transcribe-stream-1``
-                refuses it with invalid_config. Not sent when None
+                refuses it with invalid_config. None keeps the value in config;
+                the field is sent only when it ends up set
                 (overrides config.results.text_format if provided)
             primary_speaker: ``transcribe-stream-2`` only. True transcribes the
                 person speaking to your agent and leaves out other voices in the
                 background (server default: False). ``transcribe-stream-1``
-                refuses it with invalid_config. Not sent when None
+                refuses it with invalid_config. None keeps the value in config;
+                the field is sent only when it ends up set
                 (overrides config.results.primary_speaker if provided)
             language_hints: ``transcribe-stream-2`` only. The language you expect
                 in the session, as a language code such as ``["en"]``, so accented
                 speech is transcribed in the right language. The server currently
                 takes one language and refuses more with invalid_config.
-                ``transcribe-stream-1`` ignores it without an error. Not sent
-                when None (overrides config.language_hints if provided)
+                ``transcribe-stream-1`` ignores it without an error. None keeps
+                the value in config; the field is sent only when it ends up set
+                (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
             model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
                 the default) or "transcribe-stream-2". Any other value gets a
@@ -629,19 +632,22 @@ class AsyncASRClient:
             text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
                 and times: "written" (digits and symbols, the server default) or
                 "spoken" (words, the way they were said). ``transcribe-stream-1``
-                refuses it with invalid_config. Not sent when None
+                refuses it with invalid_config. None keeps the value in config;
+                the field is sent only when it ends up set
                 (overrides config.results.text_format if provided)
             primary_speaker: ``transcribe-stream-2`` only. True transcribes the
                 person speaking to your agent and leaves out other voices in the
                 background (server default: False). ``transcribe-stream-1``
-                refuses it with invalid_config. Not sent when None
+                refuses it with invalid_config. None keeps the value in config;
+                the field is sent only when it ends up set
                 (overrides config.results.primary_speaker if provided)
             language_hints: ``transcribe-stream-2`` only. The language you expect
                 in the session, as a language code such as ``["en"]``, so accented
                 speech is transcribed in the right language. The server currently
                 takes one language and refuses more with invalid_config.
-                ``transcribe-stream-1`` ignores it without an error. Not sent
-                when None (overrides config.language_hints if provided)
+                ``transcribe-stream-1`` ignores it without an error. None keeps
+                the value in config; the field is sent only when it ends up set
+                (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
             model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
                 the default) or "transcribe-stream-2". Any other value gets a

@@ -314,25 +314,36 @@ class TestEncoding:
                 terms=None,
                 **kw,
             )
-            message = ormsgpack.unpackb(encode_config(merged))
-            return message.get("results"), message.get("language_hints")
+            return ormsgpack.unpackb(encode_config(merged))
 
         # transcribe-stream-1 refuses results.primary_speaker even when false,
-        # so None must leave both fields off the wire.
-        assert sent() == (None, None)
-        assert sent(primary_speaker=None, language_hints=None) == (None, None)
-        assert sent(primary_speaker=False) == ({"primary_speaker": False}, None)
-        # language_hints is a top-level config field, not under results; codes
-        # are passed through for the server to judge.
-        assert sent(language_hints=["zz"]) == (None, ["zz"])
+        # so None must leave the keys off the wire, not send null.
+        for message in (sent(), sent(primary_speaker=None, language_hints=None)):
+            assert "results" not in message
+            assert "language_hints" not in message
+        assert sent(primary_speaker=False)["results"] == {"primary_speaker": False}
+        # language_hints is a top-level config field, not under results; the
+        # codes are passed through for the server to judge.
+        message = sent(language_hints=["zz", "en"])
+        assert "results" not in message
+        assert message["language_hints"] == ["zz", "en"]
+
         nested = ASRRealtimeConfig(
-            results=ASRResults(primary_speaker=True), language_hints=["fr"]
+            results=ASRResults(text_format="written", primary_speaker=True),
+            language_hints=["fr"],
         )
-        assert sent(nested) == ({"primary_speaker": True}, ["fr"])
-        assert sent(nested, primary_speaker=False, language_hints=["en"]) == (
-            {"primary_speaker": False},
-            ["en"],
+        before = nested.model_copy(deep=True)
+        # None keeps what config says.
+        message = sent(nested)
+        assert message["results"] == {"text_format": "written", "primary_speaker": True}
+        assert message["language_hints"] == ["fr"]
+        # A direct argument wins, and the caller's config is left as it was.
+        message = sent(
+            nested, text_format="spoken", primary_speaker=False, language_hints=["en"]
         )
+        assert message["results"] == {"text_format": "spoken", "primary_speaker": False}
+        assert message["language_hints"] == ["en"]
+        assert nested == before
 
     @pytest.mark.parametrize(
         "kw", [{"language_hints": "en"}, {"primary_speaker": "maybe"}]
@@ -620,16 +631,22 @@ class TestSyncSession:
         ):
             list(
                 client.asr.stream_websocket(
-                    iter([CHUNK]), primary_speaker=True, language_hints=["en"]
+                    iter([CHUNK]),
+                    model="transcribe-stream-1",
+                    text_format="spoken",
+                    primary_speaker=True,
+                    language_hints=["en"],
                 )
             )
         conn = server.stop()
 
         config = conn.received[0]
-        assert config["results"] == {"primary_speaker": True}
+        assert config["results"] == {"text_format": "spoken", "primary_speaker": True}
         assert config["language_hints"] == ["en"]
         assert exc_info.value.error_type == "invalid_config"
-        assert "primary_speaker is not supported" in str(exc_info.value)
+        assert "results.primary_speaker is not supported by this model" in str(
+            exc_info.value
+        )
 
     def test_fatal_error_event_raises(self):
         def script(conn):
@@ -1123,6 +1140,28 @@ class TestAsyncSession:
             "error",
             "session_done",
         ]
+
+    async def test_stream_2_arguments_reach_the_config_message(self):
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("audio_done")
+            conn.send(SESSION_DONE)
+            conn.close(1000, "done")
+
+        async with aserving(script) as (server, client):
+            async for _ in client.asr.stream_websocket(
+                aiter_chunks(CHUNK),
+                model="transcribe-stream-2",
+                text_format="spoken",
+                primary_speaker=True,
+                language_hints=["en"],
+            ):
+                pass
+            conn = await astop(server)
+        config = conn.received[0]
+        assert config["results"] == {"text_format": "spoken", "primary_speaker": True}
+        assert config["language_hints"] == ["en"]
 
     async def test_fatal_error_event_raises(self):
         def script(conn):
