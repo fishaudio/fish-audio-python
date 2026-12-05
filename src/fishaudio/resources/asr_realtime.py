@@ -779,10 +779,6 @@ class AsyncASRRealtimeStream:
         getter.cancel()
         with contextlib.suppress(asyncio.QueueEmpty):
             return events.get_nowait()
-        if task.done() and not task.cancelled() and task.exception() is not None:
-            # The session task failed before it could queue its end: that is
-            # the error, never a normal end.
-            return _End(task.exception())
         return None
 
     def _drop_getter(self) -> None:

@@ -605,3 +605,133 @@ def test_a_failed_keepalive_write_is_a_lost_connection(path, monkeypatch):
     assert isinstance(error, WebSocketConnectionError), repr(error)
     assert isinstance(error, WebSocketNetworkError)  # COMPAT(1.9): old catch
     assert error.trace_id == "trace-123"
+
+
+# Paths a caller reaches that the tests above do not
+
+
+class _BreakingBody(httpx.SyncByteStream):
+    def __iter__(self) -> Any:
+        yield b"audio-1"
+        raise httpx.ReadError("connection reset")
+
+
+class _ABreakingBody(httpx.AsyncByteStream):
+    async def __aiter__(self) -> Any:
+        yield b"audio-1"
+        raise httpx.ReadError("connection reset")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_streamed_body_that_breaks_is_a_connection_error(is_async):
+    """tts.stream(): the body breaks after the first chunk. The caller gets
+    the chunk, then APIConnectionError with the response's trace id."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = _ABreakingBody() if is_async else _BreakingBody()
+        return httpx.Response(
+            200, headers={"x-fish-trace-id": "trace-stream"}, stream=body
+        )
+
+    transport = httpx.MockTransport(respond)
+    chunks: list[bytes] = []
+    if is_async:
+
+        async def go() -> Any:
+            client = AsyncFishAudio(
+                api_key="k",
+                httpx_client=httpx.AsyncClient(
+                    base_url="https://api.example", transport=transport
+                ),
+            )
+            async with client:
+                try:
+                    async for chunk in await client.tts.stream(text="Hello"):
+                        chunks.append(chunk)
+                except BaseException as e:  # noqa: BLE001
+                    return e
+            return None
+
+        error = asyncio.run(go())
+    else:
+        client = FishAudio(
+            api_key="k",
+            httpx_client=httpx.Client(
+                base_url="https://api.example", transport=transport
+            ),
+        )
+        with client:
+            try:
+                for chunk in client.tts.stream(text="Hello"):
+                    chunks.append(chunk)  # noqa: PERF402 - one at a time
+                error = None
+            except BaseException as e:  # noqa: BLE001
+                error = e
+    assert chunks == [b"audio-1"]
+    assert isinstance(error, APIConnectionError)
+    assert isinstance(error, httpx.ReadError)  # COMPAT(1.9): old catch
+    assert isinstance(error.__cause__, httpx.ReadError)
+    assert error.trace_id == "trace-stream"
+
+
+def test_a_connect_failure_that_is_not_httpxs_passes_unchanged():
+    """Only httpx and httpx-ws errors are mapped when a WebSocket connects;
+    anything else (here a custom transport's own bug) is the same object."""
+    raised = RuntimeError("transport bug")
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise raised
+
+    client = FishAudio(
+        api_key="k",
+        httpx_client=httpx.Client(
+            base_url="https://api.example", transport=httpx.MockTransport(fail)
+        ),
+    )
+    with client:
+        try:
+            list(client.tts.stream_websocket(["Hello"]))
+            error = None
+        except BaseException as e:  # noqa: BLE001
+            error = e
+    assert error is raised
+
+
+def test_a_normal_close_before_session_done_ends_the_sync_asr_stream():
+    def script(conn: Connection) -> None:
+        conn.recv()  # config
+        conn.send(SESSION_STARTED)
+        conn.recv()  # audio_done: the client has nothing left to send
+        conn.close(1000)
+
+    server = RealtimeServer(script)
+    client = _client(server.url, False)
+    try:
+        with client.asr.stream_websocket(iter([])) as stream:
+            events = [event.type for event in stream]
+    finally:
+        _close(client)
+        server.close()
+    assert events == ["session_started"]
+
+
+def _undecodable(conn: Connection) -> None:
+    conn.recv()  # start
+    conn.send_raw(b"\xc1")  # never valid MessagePack
+    conn.wait_gone()
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_an_undecodable_tts_message_raises_the_decoders_error(is_async):
+    """Left as it was (README): not a FishAudioError, not a lost connection."""
+    import ormsgpack
+
+    server = RealtimeServer(_undecodable)
+    client = _client(server.url, is_async)
+    try:
+        error = _run_tts(client, _agen("Hello") if is_async else ["Hello"])
+    finally:
+        _close(client)
+        server.close()
+    assert isinstance(error, ormsgpack.MsgpackDecodeError), repr(error)
+    assert not isinstance(error, FishAudioError)
