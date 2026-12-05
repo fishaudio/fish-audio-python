@@ -485,9 +485,13 @@ def test_an_unanswered_keepalive_is_a_lost_connection(path):
         yield item
         await asyncio.sleep(5)
 
+    released = threading.Event()
+
     def slow_sync() -> Any:
         yield item
-        time.sleep(5)
+        # A source blocked waiting for audio: the SDK cannot interrupt it, so
+        # the test releases it when it ends instead of leaving its thread behind.
+        released.wait(5)
 
     source = slow_async() if is_async else slow_sync()
     try:
@@ -536,6 +540,7 @@ def test_an_unanswered_keepalive_is_a_lost_connection(path):
             except BaseException as e:  # noqa: BLE001
                 error = e
     finally:
+        released.set()
         _close(client)
         server.close()
     assert isinstance(error, WebSocketConnectionError), repr(error)
