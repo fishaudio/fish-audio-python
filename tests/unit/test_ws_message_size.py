@@ -9,6 +9,7 @@ These tests run the SDK's real transport against a scripted server.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.metadata
 import inspect
 import threading
@@ -28,8 +29,10 @@ from fishaudio.exceptions import ASRRealtimeError, WebSocketError
 from .realtime_server import (
     SESSION_STARTED,
     WS_PATHS,
+    ClientGone,
     Connection,
     RealtimeServer,
+    _WriteFailed,
     open_stream,
 )
 
@@ -362,9 +365,13 @@ class _TooBigThenClosed:
         conn.recv()  # the first text
         for chunk in self.chunks:
             conn.send({"event": "audio", "audio": chunk})
-        conn.send({"event": "audio", "audio": b"\x01" * 200_000})
         try:
-            conn.wait_gone()
+            # The client closes over this message while it is still being
+            # sent, if the socket buffers cannot hold all of it: the write
+            # then fails, after the client's close frame was sent.
+            with contextlib.suppress(_WriteFailed, ClientGone, OSError):
+                conn.send({"event": "audio", "audio": b"\x01" * 200_000})
+                conn.wait_gone()
         finally:
             self.closed.set()
 
