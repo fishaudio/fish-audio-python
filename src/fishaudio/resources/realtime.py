@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import inspect
 import logging
 import queue
 import re
@@ -639,7 +640,8 @@ class AsyncTTSSession:
             self._cancel_flush()
             self._sender_closing = True
             # Closed here, by the task that pulled from it.
-            if isinstance(iterator, AsyncGenerator):
+            # Only a native async generator: another iterable stays the caller's.
+            if inspect.isasyncgen(iterator):
                 try:
                     await iterator.aclose()
                 except Exception:
@@ -834,7 +836,8 @@ class SyncTTSSession:
             self._cancel_flush()
             # Closed here: a generator cannot be closed from another thread
             # while it is running.
-            if isinstance(iterator, Generator):
+            # Only a native generator: another iterable stays the caller's.
+            if inspect.isgenerator(iterator):
                 try:
                     iterator.close()
                 except Exception:
@@ -957,6 +960,10 @@ class TTSAudioStream(Generator[bytes, None, None]):
             return self._audio.throw(*args)
         finally:
             self._lock.release()
+            if self._stop.requested:
+                # close() came while this ran and left the session to this
+                # thread (as for a read): close it, whatever throw() did.
+                self.close()
 
     def _close_audio(self) -> None:
         # ValueError: close() from inside a read on the same thread (a hook);

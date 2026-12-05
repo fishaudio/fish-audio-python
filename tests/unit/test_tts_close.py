@@ -98,29 +98,6 @@ def test_close_twice_from_two_threads_and_after_the_end():
         assert list(stream) == []
 
 
-def test_an_error_after_close_is_not_raised():
-    closed = threading.Event()
-
-    def error_after_close(conn):
-        conn.recv()  # start
-        conn.recv()  # text
-        closed.wait(5)
-        conn.send({"event": "error", "error": "boom"})
-        while True:
-            conn.recv()
-
-    server = RealtimeServer(error_after_close)
-    out = {}
-    with FishAudio(api_key="test", base_url=server.url) as client:
-        stream = client.tts.stream_websocket(iter(["Hello there."]))
-        reader = _reader(stream, out)
-        time.sleep(0.5)
-        stream.close()
-        closed.set()
-        reader.join(LOOP_END)
-        assert out["error"] is None
-
-
 @pytest.mark.parametrize("run", range(20))
 def test_close_racing_the_end_of_the_stream(run):
     def finishes(conn):
@@ -144,20 +121,6 @@ def test_close_racing_the_end_of_the_stream(run):
         assert not reader.is_alive()
         assert out["error"] is None
         assert out["chunks"] in ([], [b"a" * 64])
-
-
-def test_a_second_reader_is_still_refused():
-    server = RealtimeServer(_silent)
-    out = {}
-    with FishAudio(api_key="test", base_url=server.url) as client:
-        stream = client.tts.stream_websocket(iter(["Hello there."]))
-        reader = _reader(stream, out)
-        time.sleep(0.5)
-        with pytest.raises(ValueError, match="already executing"):
-            next(stream)
-        stream.close()
-        reader.join(LOOP_END)
-        assert out["error"] is None
 
 
 # Async
@@ -205,30 +168,6 @@ async def test_aclose_twice_from_two_tasks():
         await asyncio.wait_for(asyncio.gather(stream.aclose(), stream.aclose()), 2)
         assert await reader == []
         await stream.aclose()
-
-
-@pytest.mark.asyncio
-async def test_an_error_after_aclose_is_not_raised():
-    closed = threading.Event()
-
-    def error_after_close(conn):
-        conn.recv()  # start
-        conn.recv()  # text
-        closed.wait(5)
-        conn.send({"event": "error", "error": "boom"})
-        while True:
-            conn.recv()
-
-    server = RealtimeServer(error_after_close)
-    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
-        stream = client.tts.stream_websocket("Hello there.")
-        reader = asyncio.create_task(_read_all(stream))
-        await asyncio.sleep(0.5)
-        closing = asyncio.create_task(stream.aclose())
-        await asyncio.sleep(0)  # the stop request is made
-        closed.set()
-        await asyncio.wait_for(closing, 2)
-        assert await reader == []
 
 
 @pytest.mark.asyncio
@@ -520,47 +459,7 @@ def test_a_read_after_close_ends_even_while_the_old_read_is_unwinding():
         assert out["error"] is None
 
 
-def test_audio_that_arrives_after_close_is_not_handed_out():
-    closed = threading.Event()
-
-    def audio_after_close(conn):
-        conn.recv()  # start
-        conn.recv()  # text
-        closed.wait(5)
-        conn.send({"event": "audio", "audio": b"late" * 16})
-        while True:
-            conn.recv()
-
-    server = RealtimeServer(audio_after_close)
-    out = {}
-    with FishAudio(api_key="test", base_url=server.url) as client:
-        stream = client.tts.stream_websocket(iter(["Hello there."]))
-        reader = _reader(stream, out)
-        time.sleep(0.5)  # waiting inside a poll
-        stream.close()
-        closed.set()  # the frame lands within that poll
-        reader.join(LOOP_END)
-        assert out["error"] is None
-        assert out["chunks"] == []
-
-
 # What a second outside review found
-
-
-def test_throw_while_another_thread_reads_is_refused_at_once():
-    server = RealtimeServer(_silent)
-    out = {}
-    with FishAudio(api_key="test", base_url=server.url) as client:
-        stream = client.tts.stream_websocket(iter(["Hello there."]))
-        reader = _reader(stream, out)
-        time.sleep(0.5)
-        started = time.monotonic()
-        with pytest.raises(ValueError, match="already executing"):
-            stream.throw(KeyError("x"))
-        assert time.monotonic() - started < QUICK  # not stuck behind the reader
-        stream.close()
-        reader.join(LOOP_END)
-        assert out["error"] is None
 
 
 def test_close_on_the_reading_thread_while_the_outcome_is_being_recorded():
@@ -640,3 +539,273 @@ async def test_a_cancelled_aclose_keeps_no_text_source():
         assert stream._stop._session is None
         assert alive() is None  # while the stream is still held
         assert stream is not None
+
+
+# Review threads: deterministic boundaries, and what the SDK closes
+
+
+def _entered():
+    """A silent server that says when the first read has connected and sent text.
+
+    The first read holds the stream from before it connects, so once the
+    text arrives, that read owns the generator.
+    """
+    entered = threading.Event()
+
+    def handler(conn):
+        conn.recv()  # start
+        conn.recv()  # text
+        entered.set()
+        while True:
+            conn.recv()
+
+    return entered, handler
+
+
+def _late(event):
+    """Sends ``event`` as soon as the text arrives; the client stops before reading it."""
+
+    def handler(conn):
+        conn.recv()  # start
+        conn.recv()  # text
+        conn.send(event)
+        while True:
+            conn.recv()
+
+    return handler
+
+
+def _stop_before_decoding(monkeypatch, stop):
+    """Calls ``stop()`` when the first frame reaches the client, before it is read."""
+    from fishaudio.resources import realtime
+
+    decode = realtime._decode
+    seen = []
+
+    def decode_after_stop(message):
+        if not seen:
+            stop()
+        seen.append(message)
+        return decode(message)
+
+    monkeypatch.setattr(realtime, "_decode", decode_after_stop)
+    return seen
+
+
+def _close_from_another_thread(stream):
+    closer = threading.Thread(target=stream.close)
+    closer.start()
+    closer.join(QUICK)
+    assert not closer.is_alive()  # returned at once, though a read runs
+
+
+@pytest.mark.parametrize(
+    "event",
+    [{"event": "error", "error": "boom"}, {"event": "audio", "audio": b"late" * 16}],
+    ids=["error", "audio"],
+)
+def test_a_frame_read_after_close_is_neither_raised_nor_handed_out(monkeypatch, event):
+    holder = {}
+    seen = _stop_before_decoding(
+        monkeypatch, lambda: _close_from_another_thread(holder["stream"])
+    )
+    server = RealtimeServer(_late(event))
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        holder["stream"] = client.tts.stream_websocket(iter(["Hello there."]))
+        assert list(holder["stream"]) == []  # no error, no audio
+    assert seen, "the frame never reached the client"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "event",
+    [{"event": "error", "error": "boom"}, {"event": "audio", "audio": b"late" * 16}],
+    ids=["error", "audio"],
+)
+async def test_a_frame_read_after_aclose_is_neither_raised_nor_handed_out(
+    monkeypatch, event
+):
+    holder = {}
+    # aclose() from another task begins with this request; the rest of it
+    # waits for the read below to end.
+    seen = _stop_before_decoding(monkeypatch, lambda: holder["stream"]._stop.request())
+    server = RealtimeServer(_late(event))
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        holder["stream"] = client.tts.stream_websocket("Hello there.")
+        assert await _read_all(holder["stream"]) == []
+    assert seen, "the frame never reached the client"
+
+
+def _contend(call):
+    """Runs ``call`` in a helper thread; returns what it raised, within a deadline."""
+    out = {}
+
+    def run():
+        try:
+            call()
+            out["raised"] = None
+        except BaseException as e:  # noqa: BLE001 - what the test looks at
+            out["raised"] = e
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(QUICK)
+    assert not thread.is_alive(), "the competing call waited behind the read"
+    return out["raised"]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [lambda stream: next(stream), lambda stream: stream.throw(KeyError("x"))],
+    ids=["next", "throw"],
+)
+def test_a_competing_read_or_throw_is_refused_at_once(call):
+    entered, handler = _entered()
+    server = RealtimeServer(handler)
+    out = {}
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(iter(["Hello there."]))
+        reader = _reader(stream, out)
+        try:
+            assert entered.wait(5)
+            raised = _contend(lambda: call(stream))
+            assert isinstance(raised, ValueError)
+            assert "already executing" in str(raised)
+        finally:
+            stream.close()
+        reader.join(LOOP_END)
+        assert out["error"] is None
+
+
+def test_close_during_a_throw_that_leaves_the_generator_suspended(monkeypatch):
+    # A close() that comes while throw() runs leaves the session to that
+    # thread, as for a read. Here throw(42) inside the session's generator
+    # unwinds it anyway (the TypeError is raised inside); a throw refused
+    # before it reaches the generator would leave it suspended, so the
+    # stand-in below refuses it that way.
+    server = RealtimeServer(_one_chunk_then_silent)
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(iter(["Hello there."]))
+        assert next(stream) == b"a" * 64
+        audio = stream._audio
+
+        class RefusesBeforeEntering:
+            def throw(self, *args):
+                _close_from_another_thread(stream)
+                raise TypeError("refused before entering the generator")
+
+            def close(self):
+                return audio.close()
+
+        monkeypatch.setattr(stream, "_audio", RefusesBeforeEntering())
+        with pytest.raises(TypeError):
+            stream.throw(42)
+        try:
+            # Still held, and not read again: closed all the same, by the client.
+            assert server.finished.wait(2), "the connection was not closed"
+            assert server.connection.close_code is not None
+        finally:
+            audio.close()  # if it was not, so a failure does not hang
+
+
+class _Feed(collections.abc.Generator):
+    """A caller's reusable feed that implements the generator protocol."""
+
+    def __init__(self, items):
+        self._items = iter(items)
+        self.closed = False
+
+    def send(self, value):
+        return next(self._items)
+
+    def throw(self, typ, val=None, tb=None):
+        raise typ if val is None else val
+
+    def close(self):
+        self.closed = True
+
+
+class _AsyncFeed(collections.abc.AsyncGenerator):
+    def __init__(self, items):
+        self._items = iter(items)
+        self.closed = False
+
+    async def asend(self, value):
+        try:
+            return next(self._items)
+        except StopIteration:
+            raise StopAsyncIteration from None
+
+    async def athrow(self, typ, val=None, tb=None):
+        raise typ if val is None else val
+
+    async def aclose(self):
+        self.closed = True
+
+
+def test_a_text_feed_that_is_not_a_native_generator_stays_open():
+    server = RealtimeServer(_finishes)
+    feed = _Feed(["Hello there."])
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        assert list(client.tts.stream_websocket(feed)) == []
+    assert feed.closed is False
+
+
+@pytest.mark.asyncio
+async def test_an_async_text_feed_that_is_not_a_native_generator_stays_open():
+    server = RealtimeServer(_finishes)
+    feed = _AsyncFeed(["Hello there."])
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        assert await _read_all(client.tts.stream_websocket(feed)) == []
+    assert feed.closed is False
+
+
+def test_asr_closes_a_tts_stream_but_not_a_callers_feed():
+    from fishaudio.resources.realtime import TTSAudioStream
+
+    from .test_asr_realtime import CHUNK, open_ended_script, serving
+
+    closed = threading.Event()
+
+    def run(stop):
+        try:
+            while True:
+                yield CHUNK
+                time.sleep(0.01)
+        finally:
+            closed.set()
+
+    feed = _Feed([CHUNK] * 1000)
+    for source in (TTSAudioStream(run), feed):
+        with serving(open_ended_script) as (server, client):
+            with client.asr.stream_websocket(source) as stream:
+                next(stream)
+            server.stop()
+    assert closed.wait(2)  # the SDK's own stream: closed
+    assert feed.closed is False  # the caller's feed: left open
+
+
+@pytest.mark.asyncio
+async def test_async_asr_closes_a_tts_stream_but_not_a_callers_feed():
+    from fishaudio.resources.realtime import AsyncTTSAudioStream
+
+    from .test_asr_realtime import CHUNK, aserving, astop, open_ended_script
+
+    closed = asyncio.Event()
+
+    async def run(stop):
+        try:
+            while True:
+                yield CHUNK
+                await asyncio.sleep(0.01)
+        finally:
+            closed.set()
+
+    feed = _AsyncFeed([CHUNK] * 1000)
+    for source in (AsyncTTSAudioStream(run), feed):
+        async with aserving(open_ended_script) as (server, client):
+            async with client.asr.stream_websocket(source) as stream:
+                await stream.__anext__()
+            await astop(server)
+    assert closed.is_set()
+    assert feed.closed is False

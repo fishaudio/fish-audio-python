@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import queue
 import threading
 import time
-from collections.abc import (
-    AsyncGenerator,
+from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
     AsyncIterable,
     Generator,
     Iterable,
@@ -43,7 +43,11 @@ from fishaudio.exceptions import (
     WebSocketConnectionError,
     WebSocketError,
 )
-from fishaudio.resources.realtime import _connection_lost
+from fishaudio.resources.realtime import (
+    AsyncTTSAudioStream,
+    TTSAudioStream,
+    _connection_lost,
+)
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
@@ -330,7 +334,11 @@ def _send_audio(
     finally:
         # Closed here, by the thread that runs it: a generator cannot be closed
         # from another thread while it is executing.
-        if isinstance(audio_stream, Generator):  # a TTS audio stream too
+        # A native generator, or a TTS audio stream (the SDK's own); another
+        # iterable stays the caller's.
+        if inspect.isgenerator(audio_stream) or isinstance(
+            audio_stream, TTSAudioStream
+        ):
             try:
                 audio_stream.close()
             except Exception:
@@ -617,7 +625,9 @@ async def _asend_audio(
     finally:
         # A cancelled task leaves an async generator suspended at its yield;
         # close it now rather than whenever the event loop finalizes it.
-        if isinstance(audio_stream, AsyncGenerator):  # a TTS audio stream too
+        if inspect.isasyncgen(audio_stream) or isinstance(
+            audio_stream, AsyncTTSAudioStream
+        ):  # a native async generator, or a TTS audio stream (the SDK's own)
             try:
                 await audio_stream.aclose()
             except Exception:
