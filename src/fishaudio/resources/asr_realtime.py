@@ -729,11 +729,18 @@ async def _run_session(
                 error = e
             finally:
                 link.close()
+                # aclose() can cancel this task during the cleanup below. The
+                # bounded close must still run: without it, leaving the block
+                # closes the connection with no time limit.
+                cancelled = False
                 if sender is not None:
                     sender.cancel()
                     # Bounded: an audio stream whose cleanup never finishes must
                     # not keep the connection open and the consumer waiting.
-                    await asyncio.wait({sender}, timeout=_SENDER_CLEANUP_SECONDS)
+                    try:
+                        await asyncio.wait({sender}, timeout=_SENDER_CLEANUP_SECONDS)
+                    except asyncio.CancelledError:
+                        cancelled = True
                     sender.add_done_callback(_retrieve_exception)
                 # The close frame is a write like any other: it does not finish
                 # while the server is not reading, or while a control message
@@ -741,8 +748,12 @@ async def _run_session(
                 # leaving the block then closes the transport without the frame.
                 try:
                     await asyncio.wait_for(ws.close(), _CLOSE_WRITE_SECONDS)
+                except asyncio.CancelledError:
+                    cancelled = True
                 except Exception:  # includes the timeout
                     logger.debug("Close frame was not sent", exc_info=True)
+                if cancelled:
+                    raise asyncio.CancelledError
     except Exception as e:  # noqa: BLE001 - re-raised to the consumer
         if error is None and link.handshake is not None:
             # Left the open connection: httpx-ws's own background task failed

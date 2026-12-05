@@ -1468,6 +1468,51 @@ class TestAsyncSession:
                 release.set()
             await astop(server)
 
+    async def test_aclose_during_cleanup_is_bounded_by_a_stuck_write(self):
+        """aclose() that lands while the session cleans up its audio source,
+        with a control message stuck in a write to a peer that stopped
+        reading: it still returns promptly and the connection is dropped."""
+        announce, release = threading.Event(), threading.Event()
+        cleanup_started = asyncio.Event()
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv()  # first chunk
+            assert announce.wait(5)
+            conn.send(SESSION_DONE)
+            release.wait(10)  # stops reading
+
+        async def audio():
+            try:
+                yield CHUNK
+                await asyncio.sleep(10)
+            finally:
+                cleanup_started.set()
+                await asyncio.sleep(0.2)  # a source that takes a moment to close
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            closer = control = None
+            try:
+                assert (await stream.__anext__()).type == "session_started"
+                control = asyncio.create_task(stream.configure(terms=["x" * 4_000_000]))
+                await asyncio.sleep(0.2)
+                assert not control.done()  # stuck: the peer is not reading
+                announce.set()
+                assert (await stream.__anext__()).type == "session_done"
+                await cleanup_started.wait()
+                closer = asyncio.ensure_future(stream.aclose())
+                done, _ = await asyncio.wait({closer}, timeout=2)
+            finally:
+                release.set()
+            # Both return once the peer reads again, if they were stuck.
+            await asyncio.gather(
+                *filter(None, [closer, control]), return_exceptions=True
+            )
+            assert done, "aclose() waited for the peer to read again"
+            await astop(server)
+
 
 def closed_mid_turn_script(conn):
     """A normal close (1000) before session_done: the turn is not finished."""
