@@ -422,7 +422,7 @@ client = FishAudio(httpx_client=http_client)
 
 ## Error Handling
 
-Every error from the API or the connection is a `FishAudioError`. The same situation raises the same class on every call: an HTTP request, a streamed response, and the handshake of `tts.stream_websocket()` or `asr.stream_websocket()`.
+An error response from the API and a connection that fails are a `FishAudioError`. The same situation raises the same class on every call: an HTTP request, a streamed response, and the handshake of `tts.stream_websocket()` or `asr.stream_websocket()`. The table below lists what each situation raises, and the few cases that are deliberately left as they were.
 
 ```python
 from fishaudio.exceptions import (
@@ -461,18 +461,23 @@ except FishAudioError as e:
 | 429 | `RateLimitError` |
 | 5xx | `ServerError` |
 | Connection refused, DNS failure, connection broken | `APIConnectionError` |
-| Timeout | `APITimeoutError`, a kind of `APIConnectionError` |
-| A WebSocket stream loses its connection | `WebSocketConnectionError`, a kind of both `WebSocketError` and `APIConnectionError` |
+| Timeout of an HTTP request or a WebSocket handshake | `APITimeoutError`, a kind of `APIConnectionError` |
+| A WebSocket stream loses its connection, also when the server stops answering keepalive pings | `WebSocketConnectionError`, a kind of both `WebSocketError` and `APIConnectionError` (not `APITimeoutError`) |
 | The server ends a text-to-speech WebSocket stream with an error | `WebSocketError` |
 | The server ends a realtime transcription with an error | `ASRRealtimeError` |
+| A WebSocket stream gets a message larger than `max_message_size_bytes` | `WebSocketError` on text to speech, `ASRRealtimeError` on transcription, naming the option |
+| A WebSocket stream gets a text message where the SDK expects binary | `WebSocketError`, not `WebSocketConnectionError`: the connection is not lost (on text to speech also `httpx_ws.WebSocketInvalidTypeReceived`, as before) |
+| Left as they were: a response body httpx cannot decode (for example broken gzip) | `httpx.DecodingError` |
+| Left as they were: a WebSocket message the SDK cannot decode | the decoder's own error, not a `FishAudioError`: for example `ormsgpack.MsgpackDecodeError`, or pydantic's `ValidationError` for a transcription event that does not match its model |
 
 Code written for earlier versions keeps working. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
 
 - A connection that fails, breaks or times out is also the httpx class raised before, for example `httpx.ConnectError`, `httpx.ConnectTimeout` or `httpx.ReadError`, with `e.request`.
-- A refused `tts.stream_websocket` handshake is also an `httpx_ws.WebSocketUpgradeError`, with `e.response`.
+- A refused `tts.stream_websocket` handshake is also an `httpx_ws.WebSocketUpgradeError`, with `e.response`. A refused `asr.stream_websocket` handshake raises the status class alone, as before.
 - A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause.
+- A `WebSocketConnectionError` is an `httpx.TransportError`, so `except httpx.TransportError` (or `httpx.HTTPError`) around a WebSocket stream now catches a lost connection too. Its `e.request` is the handshake request.
 
-The original exception is the error's `__cause__`.
+The original exception is the error's `__cause__`. A pickled error leaves out the request, which holds your API key: after unpickling, `e.response.status_code` and `e.response.headers` work and `e.request` raises.
 
 Mistakes the SDK finds before sending raise Python's or pydantic's own errors, and no request is sent: a value such as a `speed` outside 0.5 to 2.0 raises pydantic's `ValidationError` (`fishaudio.exceptions.ValidationError` is not raised by the SDK), a missing API key raises `ValueError`, and a `stream_websocket` text source of the wrong kind raises `TypeError`.
 
