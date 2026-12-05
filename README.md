@@ -429,6 +429,7 @@ To continue your trace in the Fish Audio API, send a W3C `traceparent` header on
 
 **With OpenTelemetry**, configure a tracer provider and enable [`opentelemetry-instrumentation-httpx`](https://pypi.org/project/opentelemetry-instrumentation-httpx/). HTTP calls and the WebSocket handshakes of `tts.stream_websocket()` and `asr.stream_websocket()` then carry the current trace: the same trace id, under a client span that the instrumentation creates. A WebSocket stream connects when you first iterate it, so iterate it inside your span.
 
+<!-- example: skip needs the OpenTelemetry packages -->
 ```python
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
