@@ -152,15 +152,9 @@ class TestReceiveFailure:
         assert str(error) == "WebSocket connection lost"
         assert error.__cause__ is cause
 
-    def test_text_frame_is_the_sdks_error_and_still_httpx_ws_one(self):
+    def test_text_frame_error_is_unchanged(self):
         cause = WebSocketInvalidTypeReceived("text")
-        error = _receive_failure(cause)
-        assert isinstance(error, WebSocketError)
-        assert not isinstance(error, WebSocketConnectionError)  # not lost
-        # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
-        assert isinstance(error, WebSocketInvalidTypeReceived)  # as before 1.10
-        assert error.event == "text"
-        assert error.__cause__ is cause
+        assert _receive_failure(cause) is cause
 
 
 class TestClosingAfterOutcome:

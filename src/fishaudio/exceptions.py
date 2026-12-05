@@ -21,8 +21,7 @@ def _builds_as(error: BaseException, cls: type) -> bool:
 
 _E = TypeVar("_E", bound=BaseException)
 
-# COMPAT(1.9): everything from here to _also_catchable_as (except _without_secrets and
-# _response_without_request, which every pickle uses) exists only so code
+# COMPAT(1.9): everything from here to _also_catchable_as exists only so code
 # written for fish-audio-sdk <= 1.9.x keeps catching the httpx and httpx-ws
 # classes it caught then. Deprecated; to be removed in the next major version.
 
@@ -59,8 +58,7 @@ def _also_class(
 # COMPAT(1.9): pickling of the dual classes; remove with _also_catchable_as.
 def _reduce_also(self: BaseException) -> Any:
     sdk_class, original_class = type(self).__bases__[:2]
-    state = _without_secrets(vars(self))
-    return (_rebuild_also, (sdk_class, original_class, self.args), state)
+    return (_rebuild_also, (sdk_class, original_class, self.args), vars(self))
 
 
 def _rebuild_also(
@@ -70,41 +68,6 @@ def _rebuild_also(
     error = cls.__new__(cls)
     error.args = args
     return error
-
-
-def _without_secrets(state: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """An error's ``__dict__`` for pickling, without what holds the API key.
-
-    httpx requests carry the ``Authorization`` header, and a response refers
-    to its request. Requests are left out, and a response is replaced by a
-    copy with the same status, headers and body but no request: after
-    unpickling, ``e.response.status_code`` and ``e.response.headers`` work,
-    ``e.request`` and ``e.response.request`` raise httpx's RuntimeError.
-    """
-    if not state:
-        return state
-    kept: dict[str, Any] = {}
-    for name, value in state.items():
-        if isinstance(value, httpx.Request):
-            continue
-        if isinstance(value, httpx.Response):
-            value = _response_without_request(value)
-        kept[name] = value
-    return kept
-
-
-def _response_without_request(response: httpx.Response) -> httpx.Response:
-    content = getattr(response, "_content", b"")  # not read: no body
-    return httpx.Response(
-        response.status_code,
-        headers=response.headers,
-        content=content,
-        extensions={
-            k: v
-            for k, v in response.extensions.items()
-            if isinstance(v, (bytes, str, int, float))
-        },
-    )
 
 
 _MISSING = object()
@@ -279,14 +242,6 @@ class APIConnectionError(FishAudioError, httpx.TransportError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
-
-    def __reduce__(self) -> Any:
-        # The request holds the Authorization header: not pickled (see
-        # _without_secrets). After unpickling, e.request raises.
-        reduced = super().__reduce__()
-        if isinstance(reduced, tuple) and len(reduced) >= 3:
-            reduced = (*reduced[:2], _without_secrets(reduced[2]), *reduced[3:])
-        return reduced
 
 
 class APITimeoutError(APIConnectionError, httpx.TimeoutException):

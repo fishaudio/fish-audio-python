@@ -921,28 +921,31 @@ class ClientWrapper(BaseClientWrapper):
                 (APITimeoutError)
         """
         self._prepare_request_kwargs(request_options, kwargs)
-        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
+
         try:
-            http_request = self._client.build_request(
-                method, path, timeout=timeout, **kwargs
-            )
-            response = self._client.send(http_request, stream=True)
+            if stream:
+                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
+                http_request = self._client.build_request(
+                    method, path, timeout=timeout, **kwargs
+                )
+                response = self._client.send(http_request, stream=True)
+                if not response.is_success:
+                    try:
+                        response.read()
+                    finally:
+                        response.close()
+                    _raise_for_status(response)
+                return response
+
+            # Make the request
+            response = self._client.request(method, path, **kwargs)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
-        if stream and response.is_success:
-            return response
-        # The body is read here, once the headers have arrived: a connection
-        # that breaks while reading it raises with the response's trace id.
-        try:
-            response.read()
-        except httpx.TransportError as e:
-            error = _transport_error(e)
-            _stamp_trace_id(error, response.headers)
-            raise error from e
-        finally:
-            response.close()
+
+        # Handle errors
         if not response.is_success:
             _raise_for_status(response)
+
         return response
 
     @property
@@ -1013,28 +1016,31 @@ class AsyncClientWrapper(BaseClientWrapper):
                 (APITimeoutError)
         """
         self._prepare_request_kwargs(request_options, kwargs)
-        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
+
         try:
-            http_request = self._client.build_request(
-                method, path, timeout=timeout, **kwargs
-            )
-            response = await self._client.send(http_request, stream=True)
+            if stream:
+                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
+                http_request = self._client.build_request(
+                    method, path, timeout=timeout, **kwargs
+                )
+                response = await self._client.send(http_request, stream=True)
+                if not response.is_success:
+                    try:
+                        await response.aread()
+                    finally:
+                        await response.aclose()
+                    _raise_for_status(response)
+                return response
+
+            # Make the request
+            response = await self._client.request(method, path, **kwargs)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
-        if stream and response.is_success:
-            return response
-        # The body is read here, once the headers have arrived: a connection
-        # that breaks while reading it raises with the response's trace id.
-        try:
-            await response.aread()
-        except httpx.TransportError as e:
-            error = _transport_error(e)
-            _stamp_trace_id(error, response.headers)
-            raise error from e
-        finally:
-            await response.aclose()
+
+        # Handle errors
         if not response.is_success:
             _raise_for_status(response)
+
         return response
 
     @property

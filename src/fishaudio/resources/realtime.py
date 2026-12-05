@@ -124,23 +124,14 @@ def _encode(item: TextItem) -> bytes:
     return ormsgpack.packb(event.model_dump())
 
 
-def _receive_failure(error: Exception) -> WebSocketError:
+def _receive_failure(error: Exception) -> Exception:
     """The exception the caller gets when reading from the socket fails."""
     if isinstance(error, WebSocketDisconnect):
         # The connection closed before the server's finish event. A 1009 says
         # which side refused a message too large for it.
         failure = WebSocketError(disconnect_message(error.code, error.reason))
     elif isinstance(error, WebSocketInvalidTypeReceived):
-        # A text frame where audio was expected. COMPAT(1.9): also a
-        # WebSocketInvalidTypeReceived, so `except WebSocketInvalidTypeReceived`
-        # written for <= 1.9.x still catches.
-        failure = _also_catchable_as(
-            WebSocketError(
-                "WebSocket stream failed: the server sent a text message where "
-                "audio was expected"
-            ),
-            error,
-        )
+        return error  # a text frame where audio was expected: as before
     else:
         return _connection_lost(error)
     failure.__cause__ = error
@@ -195,13 +186,8 @@ def _special(obj: Any, name: str) -> Any:
 
 
 def _has_special(obj: Any, name: str) -> bool:
-    """Whether ``obj``'s type defines ``name``, as the ``for`` statements look it
-    up. Set to None (``__iter__ = None``) it is not defined: the statements
-    refuse such an object too."""
-    for cls in type(obj).__mro__:
-        if name in vars(cls):
-            return vars(cls)[name] is not None
-    return False
+    """Whether ``obj``'s type defines ``name``, as the ``for`` statements look it up."""
+    return any(name in vars(cls) for cls in type(obj).__mro__)
 
 
 def _is_one_item(text_stream: Any) -> bool:
@@ -352,6 +338,10 @@ class AsyncTTSSession:
         """An error the SDK built for this session: with its trace id."""
         return _session_error(error, self._handshake)
 
+    def _own_if_built(self, error: Exception) -> Exception:
+        """``_own`` for the SDK's errors; another (httpx-ws's) as it is."""
+        return self._own(error) if isinstance(error, FishAudioError) else error
+
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins.
 
@@ -500,7 +490,7 @@ class AsyncTTSSession:
             try:
                 message = await ws.receive_bytes()
             except Exception as e:  # noqa: BLE001 - recorded as the outcome
-                self.record(self._own(_receive_failure(e)))
+                self.record(self._own_if_built(_receive_failure(e)))
                 return
             # From here to the end of the loop nothing awaits: what was read
             # is recorded or queued before anything else can run.
@@ -609,6 +599,10 @@ class SyncTTSSession:
         """An error the SDK built for this session: with its trace id."""
         return _session_error(error, self._handshake)
 
+    def _own_if_built(self, error: Exception) -> Exception:
+        """``_own`` for the SDK's errors; another (httpx-ws's) as it is."""
+        return self._own(error) if isinstance(error, FishAudioError) else error
+
     @property
     def _ended(self) -> bool:
         return self._outcome is not _RUNNING_SESSION
@@ -632,7 +626,7 @@ class SyncTTSSession:
             except (queue.Empty, TimeoutError):  # httpx-ws <= 0.9 / 0.10
                 continue
             except Exception as e:  # noqa: BLE001 - recorded as the outcome
-                self.record(self._own(_receive_failure(e)))
+                self.record(self._own_if_built(_receive_failure(e)))
                 break
             try:
                 audio = _decode(message)
