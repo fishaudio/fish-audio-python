@@ -707,7 +707,9 @@ class SyncTTSSession:
     ) -> None:
         self._start = start
         self._text_stream = text_stream
-        self._lock = threading.Lock()
+        # Reentrant: close() from a signal handler on the reading thread can
+        # come while record() holds it.
+        self._lock = threading.RLock()
         self._auto_flush = _AutoFlush() if auto_flush else None
         # A flush the SDK sends after a pause is written from a timer thread
         # while the sender thread waits for text: writes take turns.
@@ -949,8 +951,12 @@ class TTSAudioStream(Generator[bytes, None, None]):
         return self._read(lambda: self._audio.send(value))
 
     def throw(self, *args: Any) -> bytes:  # type: ignore[override]
-        with self._lock:
+        if not self._lock.acquire(blocking=False):
+            raise ValueError("generator already executing")
+        try:
             return self._audio.throw(*args)
+        finally:
+            self._lock.release()
 
     def _close_audio(self) -> None:
         # ValueError: close() from inside a read on the same thread (a hook);
@@ -998,17 +1004,26 @@ class AsyncTTSAudioStream(AsyncGenerator[bytes, None]):
             self._closed = asyncio.Event()
         return self._closed
 
-    async def _read(self, step: Callable[[], Any]) -> bytes:
-        if self._stop.requested:
-            await self._close_audio()  # or wait for the close in progress
-            raise StopAsyncIteration
+    def _enter(self, method: str) -> asyncio.Event:
+        """Mark a call into the session's generator; aclose() waits for it."""
         if self._reading:
-            # Another task is reading: refuse, as for any async generator.
-            raise RuntimeError("anext(): asynchronous generator is already running")
+            # Another task is in it: refuse, as for any async generator.
+            raise RuntimeError(f"{method}(): asynchronous generator is already running")
         self._reading = True
         if self._read_done is None:
             self._read_done = asyncio.Event()
         self._read_done.clear()
+        return self._read_done
+
+    def _leave(self, done: asyncio.Event) -> None:
+        self._reading = False
+        done.set()
+
+    async def _read(self, step: Callable[[], Any]) -> bytes:
+        if self._stop.requested:
+            await self.aclose()  # waits for a read still ending, then closes
+            raise StopAsyncIteration
+        done = self._enter("anext")
         try:
             chunk = await step()
         except Exception:
@@ -1016,8 +1031,7 @@ class AsyncTTSAudioStream(AsyncGenerator[bytes, None]):
                 raise
             chunk = None  # stopped by the caller: whatever ended it is no error
         finally:
-            self._reading = False
-            self._read_done.set()
+            self._leave(done)
         if self._stop.requested:
             # aclose() came while this read waited: close here, hand out
             # nothing more.
@@ -1032,8 +1046,12 @@ class AsyncTTSAudioStream(AsyncGenerator[bytes, None]):
     def asend(self, value: None) -> Any:
         return self._read(lambda: self._audio.asend(value))
 
-    def athrow(self, *args: Any) -> Any:  # type: ignore[override]
-        return self._audio.athrow(*args)
+    async def athrow(self, *args: Any) -> Any:  # type: ignore[override]
+        done = self._enter("athrow")
+        try:
+            return await self._audio.athrow(*args)
+        finally:
+            self._leave(done)
 
     async def _close_audio(self) -> None:
         """Close the session's generator once; later callers wait for that close."""
@@ -1052,8 +1070,9 @@ class AsyncTTSAudioStream(AsyncGenerator[bytes, None]):
 
         Awaited from another task while a read is waiting, it ends that read
         without an error. It returns once the session has stopped and its
-        connection is closed, or after the same bounded wait (about 1.5 s) as
-        leaving the loop, when the server is not reading.
+        connection has closed, or, when the server is not reading, after the
+        same bounded wait (about 1.5 s) as leaving the loop: the close then
+        finishes in the background.
         """
         self._stop.request()
         # A waiting read wakes, ends without an error and closes; this call

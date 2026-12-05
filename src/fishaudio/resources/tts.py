@@ -690,34 +690,36 @@ class TTSClient:
                 auto_flush,
             )
             stop.attach(session)
-            if stop.requested:
-                return  # closed before connecting: no connection at all
-            executor = ThreadPoolExecutor(max_workers=max_workers)
+            try:  # from here on, a stream kept afterwards keeps nothing of it
+                if stop.requested:
+                    return  # closed during this first read: do not connect
+                executor = ThreadPoolExecutor(max_workers=max_workers)
 
-            try:
-                ws: WebSocketSession
-                with closing_after_outcome(
-                    _MappedConnect(
-                        connect_ws(
-                            "/v1/tts/live",
-                            client=self._client.client,
-                            headers=headers,
-                            **ws_kwargs,
+                try:
+                    ws: WebSocketSession
+                    with closing_after_outcome(
+                        _MappedConnect(
+                            connect_ws(
+                                "/v1/tts/live",
+                                client=self._client.client,
+                                headers=headers,
+                                **ws_kwargs,
+                            )
                         )
-                    )
-                ) as ws:
-                    session.connected(ws)
-                    executor.submit(session.send, ws)
-                    try:
-                        yield from session.receive(ws)
-                    finally:
-                        # The caller stopped, if nothing else ended it.
-                        session.record(None)
-                        # Stop httpx-ws's reader thread before the socket is closed so it
-                        # cannot read from a reused fd belonging to the next connection.
-                        drain_reader(ws)
+                    ) as ws:
+                        session.connected(ws)
+                        executor.submit(session.send, ws)
+                        try:
+                            yield from session.receive(ws)
+                        finally:
+                            # The caller stopped, if nothing else ended it.
+                            session.record(None)
+                            # Stop httpx-ws's reader thread before the socket is closed so it
+                            # cannot read from a reused fd belonging to the next connection.
+                            drain_reader(ws)
+                finally:
+                    executor.shutdown(wait=False)
             finally:
-                executor.shutdown(wait=False)
                 stop.detach()
 
         return TTSAudioStream(run)
@@ -1115,7 +1117,8 @@ class AsyncTTSClient:
             Async iterator of audio bytes. ``await aclose()`` it from another
             task to stop a loop that is waiting for audio: that loop ends
             without an error, and ``aclose()`` returns once the connection
-            is closed (a bounded wait, about 1.5 s).
+            has closed, or after a bounded wait (about 1.5 s) when the server
+            is not reading; the close then finishes in the background.
 
         Raises:
             APIError: The server refused the connection, as the class for its
@@ -1258,7 +1261,9 @@ class AsyncTTSClient:
                         return
                     yield audio_chunk
             finally:
-                await session.aclose()
-                stop.detach()
+                try:
+                    await session.aclose()
+                finally:  # even when that close is cancelled
+                    stop.detach()
 
         return AsyncTTSAudioStream(run)

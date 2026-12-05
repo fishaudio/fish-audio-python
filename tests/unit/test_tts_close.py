@@ -494,8 +494,13 @@ def test_close_while_the_first_read_prepares_opens_no_connection(monkeypatch):
     monkeypatch.setattr(tts_module.Prosody, "from_speed_override", close_meanwhile)
     server = RealtimeServer(_silent)
     with FishAudio(api_key="test", base_url=server.url) as client:
-        holder["stream"] = client.tts.stream_websocket(iter(["Hi."]), speed=1.2)
+        source = _Source()
+        alive = weakref.ref(source)
+        holder["stream"] = client.tts.stream_websocket(source, speed=1.2)
+        del source
         assert list(holder["stream"]) == []
+        gc.collect()
+        assert alive() is None  # the early end keeps nothing either
     time.sleep(0.2)
     assert server.connection is None
     server.close()
@@ -537,3 +542,101 @@ def test_audio_that_arrives_after_close_is_not_handed_out():
         reader.join(LOOP_END)
         assert out["error"] is None
         assert out["chunks"] == []
+
+
+# What a second outside review found
+
+
+def test_throw_while_another_thread_reads_is_refused_at_once():
+    server = RealtimeServer(_silent)
+    out = {}
+    with FishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(iter(["Hello there."]))
+        reader = _reader(stream, out)
+        time.sleep(0.5)
+        started = time.monotonic()
+        with pytest.raises(ValueError, match="already executing"):
+            stream.throw(KeyError("x"))
+        assert time.monotonic() - started < QUICK  # not stuck behind the reader
+        stream.close()
+        reader.join(LOOP_END)
+        assert out["error"] is None
+
+
+def test_close_on_the_reading_thread_while_the_outcome_is_being_recorded():
+    # A signal handler runs on the reading thread, possibly inside record().
+    from fishaudio.resources.realtime import SyncTTSSession
+
+    session = SyncTTSSession(b"", iter([]), True)
+    done = threading.Event()
+
+    def handler():
+        with session._lock:  # as if interrupted inside record()
+            session.stop()
+        done.set()
+
+    thread = threading.Thread(target=handler, daemon=True)
+    thread.start()
+    assert done.wait(1), "close() deadlocked on its own thread"
+
+
+class _HeldCleanup:
+    """An async text source whose cleanup waits until released."""
+
+    def __init__(self):
+        self.release = asyncio.Event()
+        self.cleaning = asyncio.Event()
+        self._sent = False
+
+    def __aiter__(self):
+        return self._items()
+
+    async def _items(self):
+        try:
+            yield "Hello there."
+            await asyncio.Event().wait()  # never more text
+        finally:
+            self.cleaning.set()
+            await self.release.wait()
+
+
+@pytest.mark.asyncio
+async def test_aclose_while_athrow_runs_waits_for_it():
+    server = RealtimeServer(_one_chunk_then_silent)
+    source = _HeldCleanup()
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(source)
+        assert await stream.__anext__() == b"a" * 64
+        throwing = asyncio.create_task(stream.athrow(KeyError("barge-in")))
+        await asyncio.wait_for(source.cleaning.wait(), 2)  # athrow is cleaning up
+        closing = asyncio.create_task(stream.aclose())
+        await asyncio.sleep(0.05)
+        source.release.set()
+        with pytest.raises(KeyError):
+            await asyncio.wait_for(throwing, 3)
+        await asyncio.wait_for(closing, 3)  # no "already running"
+        assert await _read_all(stream) == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_aclose_keeps_no_text_source():
+    server = RealtimeServer(_one_chunk_then_silent)
+    source = _HeldCleanup()
+    alive = weakref.ref(source)
+    async with AsyncFishAudio(api_key="test", base_url=server.url) as client:
+        stream = client.tts.stream_websocket(source)
+        assert await stream.__anext__() == b"a" * 64
+        closing = asyncio.create_task(stream.aclose())
+        await asyncio.wait_for(source.cleaning.wait(), 2)
+        release = source.release
+        del source
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        del closing  # its traceback holds the frames it ran in
+        release.set()
+        await asyncio.sleep(0.1)
+        gc.collect()
+        assert stream._stop._session is None
+        assert alive() is None  # while the stream is still held
+        assert stream is not None
