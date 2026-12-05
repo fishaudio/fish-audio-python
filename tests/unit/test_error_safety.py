@@ -924,3 +924,88 @@ def test_a_local_protocol_error_from_the_audio_source_reaches_the_caller(is_asyn
         _close(client)
         server.close()
     assert error is raised
+
+
+def _refuse_writes_after_config(monkeypatch: Any) -> None:
+    """Make wsproto refuse every async write after the session config, as it
+    does once the connection is closing."""
+    from httpx_ws import AsyncWebSocketSession
+    from wsproto.utilities import LocalProtocolError
+
+    send_bytes = AsyncWebSocketSession.send_bytes
+    sent: list[bytes] = []
+
+    async def refusing(self: Any, data: bytes) -> None:
+        if sent:
+            raise LocalProtocolError("cannot be sent in state REMOTE_CLOSING")
+        sent.append(data)
+        await send_bytes(self, data)
+
+    monkeypatch.setattr(AsyncWebSocketSession, "send_bytes", refusing)
+
+
+def _started_then_closed_later(conn: Connection) -> None:
+    conn.recv()  # config
+    conn.send(SESSION_STARTED)
+    time.sleep(0.3)  # after the refused writes
+    conn.close(1000)
+
+
+def test_async_asr_ends_normally_when_an_audio_write_meets_a_normal_close(
+    monkeypatch,
+):
+    """Async twin of a refused write mid-stream: the sender stops, and the
+    server's normal close decides the outcome."""
+    _refuse_writes_after_config(monkeypatch)
+    server = RealtimeServer(_started_then_closed_later)
+    client = _client(server.url, True)
+
+    async def audio() -> Any:
+        yield b"\x00" * 320
+        yield b"\x00" * 320
+
+    try:
+        error = _run_asr(client, audio())
+    finally:
+        _close(client)
+        server.close()
+    assert error is None, repr(error)
+
+
+def test_a_control_message_on_a_closing_async_asr_session_is_a_websocket_error(
+    monkeypatch,
+):
+    _refuse_writes_after_config(monkeypatch)
+    server = RealtimeServer(_started_then_closed_later)
+    client = _client(server.url, True)
+
+    async def audio() -> Any:
+        return
+        yield b""
+
+    async def go() -> Any:
+        control_error = error = None
+        events: list[str] = []
+        try:
+            async with client.asr.stream_websocket(audio()) as stream:
+                async for event in stream:
+                    events.append(event.type)
+                    if event.type == "session_started":
+                        try:
+                            await stream.finalize()
+                        except BaseException as e:  # noqa: BLE001
+                            control_error = e
+        except BaseException as e:  # noqa: BLE001
+            error = e
+        return events, error, control_error
+
+    try:
+        events, error, control_error = asyncio.run(asyncio.wait_for(go(), 10))
+    finally:
+        _close(client)
+        server.close()
+    assert isinstance(control_error, WebSocketError), repr(control_error)
+    assert str(control_error) == "Failed to send: WebSocket is closing"
+    assert control_error.trace_id == "trace-123"
+    assert error is None, repr(error)  # the normal close decides the outcome
+    assert events == ["session_started"]
