@@ -292,7 +292,7 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. The session ends with `session_done`; a connection that closes before it, even normally, raises `ASRRealtimeError` with `close_code`, after the events that did arrive. So a loop that you did not stop yourself (by leaving it, `close()` or a time limit) and that ends without an exception has the whole transcript.
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. The session ends with `session_done`; a session that ends before it raises, after the events that did arrive: a connection closed before `session_done`, even normally, raises `ASRRealtimeError` with `close_code`. So a loop that you did not stop yourself (by leaving it, `close()` or a time limit) and that ends without an exception has the whole transcript.
 
 ```python
 from fishaudio.exceptions import FishAudioError

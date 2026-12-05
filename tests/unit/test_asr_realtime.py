@@ -1596,3 +1596,22 @@ def test_sync_server_close_after_close_was_requested_is_no_error(monkeypatch):
         assert not reader.is_alive()
         assert errors == []
         server.stop()
+
+
+async def test_async_session_task_that_dies_is_never_a_quiet_end():
+    """An audio source raising a BaseException (not an Exception) ends the
+    session task without its end marker: the reader raises it."""
+
+    class Stop(BaseException):
+        pass
+
+    async def audio():
+        yield CHUNK
+        raise Stop
+
+    async with aserving(open_ended_script) as (server, client):
+        with pytest.raises(Stop):
+            async with client.asr.stream_websocket(audio()) as stream:
+                async for _ in stream:
+                    pass
+        await astop(server)
