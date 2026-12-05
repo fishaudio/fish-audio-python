@@ -78,7 +78,10 @@ def _transport_error(error: httpx.TransportError) -> APIConnectionError:
         mapped = APITimeoutError(f"Request timed out: {error}")
     else:
         mapped = APIConnectionError(f"Connection failed: {error}")
-    # Also an instance of error's class: `except httpx.ConnectError` still works.
+    # COMPAT(1.9): also an instance of error's class, so `except httpx.ConnectError`
+    # (or ReadError, ConnectTimeout, ...) written for <= 1.9.x still catches.
+    # On removal keep setting mapped.request = error.request: APIConnectionError
+    # is an httpx.TransportError and must carry its request.
     return _also_catchable_as(mapped, error)
 
 
@@ -88,7 +91,8 @@ class _MappedConnect:
     is mapped; anything raised inside the ``with`` block, such as an error of
     the caller's own text or audio source, passes through unchanged.
 
-    ``upgrade_error_base``: a refused handshake's error is also an
+    ``upgrade_error_base`` (COMPAT(1.9), remove with it): a refused
+    handshake's error is also an
     ``httpx_ws.WebSocketUpgradeError`` with ``.response``, as realtime text to
     speech raised before 1.10. Realtime speech to text raised the plain
     status class and passes False.
@@ -135,7 +139,9 @@ def _connect_error(
     if isinstance(error, WebSocketUpgradeError):
         mapped: BaseException = _handshake_error(error.response)
         if upgrade_error_base:
-            # Also a WebSocketUpgradeError with .response, as in 1.9 and before.
+            # COMPAT(1.9): also a WebSocketUpgradeError with .response, so
+            # `except WebSocketUpgradeError as e: e.response.status_code`
+            # written for <= 1.9.x around tts.stream_websocket still catches.
             mapped = _also_catchable_as(mapped, error)
     elif isinstance(error, httpx.TransportError) and not isinstance(
         error, APIConnectionError

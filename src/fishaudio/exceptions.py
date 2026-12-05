@@ -21,12 +21,18 @@ def _builds_as(error: BaseException, cls: type) -> bool:
 
 _E = TypeVar("_E", bound=BaseException)
 
+# COMPAT(1.9): everything from here to _also_catchable_as (except _without_secrets and
+# _response_without_request, which every pickle uses) exists only so code
+# written for fish-audio-sdk <= 1.9.x keeps catching the httpx and httpx-ws
+# classes it caught then. Deprecated; to be removed in the next major version.
+
 # (SDK class, original class) -> the class that is both; built on first use.
 _ALSO_CLASSES: dict[
     tuple[type[BaseException], type[BaseException]], type[BaseException]
 ] = {}
 
 
+# COMPAT(1.9): builds the dual classes; remove with _also_catchable_as.
 def _also_class(
     sdk_class: type[BaseException], original_class: type[BaseException]
 ) -> Optional[type[BaseException]]:
@@ -50,6 +56,7 @@ def _also_class(
     return _ALSO_CLASSES[key]
 
 
+# COMPAT(1.9): pickling of the dual classes; remove with _also_catchable_as.
 def _reduce_also(self: BaseException) -> Any:
     sdk_class, original_class = type(self).__bases__[:2]
     state = _without_secrets(vars(self))
@@ -118,8 +125,10 @@ def _attributes(error: BaseException) -> dict[str, Any]:
 
 
 def _also_catchable_as(error: _E, original: BaseException) -> _E:
-    """``error``, made also an instance of ``original``'s class, with its
-    attributes.
+    """COMPAT(1.9): ``error``, made also an instance of ``original``'s class, with
+    its attributes. Deprecated compatibility for fish-audio-sdk <= 1.9.x
+    callers; to be removed in the next major version, with every place that
+    carries the ``COMPAT(1.9)`` marker.
 
     The SDK raises its own classes where it used to let an httpx or httpx-ws
     error through (a refused handshake, a failed connection). Code written

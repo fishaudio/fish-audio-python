@@ -157,6 +157,7 @@ class TestReceiveFailure:
         error = _receive_failure(cause)
         assert isinstance(error, WebSocketError)
         assert not isinstance(error, WebSocketConnectionError)  # not lost
+        # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
         assert isinstance(error, WebSocketInvalidTypeReceived)  # as before 1.10
         assert error.event == "text"
         assert error.__cause__ is cause
@@ -224,6 +225,7 @@ def test_the_1_9_helpers_are_deprecated(name):
     [WebSocketDisconnect(1009, "Message too big"), OSError("reset"), RuntimeError()],
     ids=["disconnect", "os error", "other"],
 )
+# COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
 def test_only_a_network_error_is_also_a_network_error(cause):
     """1.9.0 raised WebSocketNetworkError raw, and the SDK's error is also
     one only for that cause: no other cause adds httpx-ws's class."""

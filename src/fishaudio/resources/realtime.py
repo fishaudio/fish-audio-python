@@ -131,8 +131,9 @@ def _receive_failure(error: Exception) -> WebSocketError:
         # which side refused a message too large for it.
         failure = WebSocketError(disconnect_message(error.code, error.reason))
     elif isinstance(error, WebSocketInvalidTypeReceived):
-        # A text frame where audio was expected. Before 1.10 httpx-ws's error
-        # reached the caller; it is the SDK's now, and still catchable as that.
+        # A text frame where audio was expected. COMPAT(1.9): also a
+        # WebSocketInvalidTypeReceived, so `except WebSocketInvalidTypeReceived`
+        # written for <= 1.9.x still catches.
         failure = _also_catchable_as(
             WebSocketError(
                 "WebSocket stream failed: the server sent a text message where "
@@ -269,13 +270,14 @@ def _connection_lost(error: BaseException) -> WebSocketConnectionError:
     """
     failure = WebSocketConnectionError("WebSocket connection lost")
     if isinstance(error, WebSocketNetworkError):
+        # COMPAT(1.9): `except WebSocketNetworkError` written for <= 1.9.x.
         failure = _also_catchable_as(failure, error)
     failure.__cause__ = error
     return failure
 
 
 def _rebuild_also_network_error(args: tuple[Any, ...]) -> WebSocketConnectionError:
-    """Unpickle an error pickled by 1.9.1, whose lost connection was a
+    """COMPAT(1.9): unpickle an error pickled by 1.9.1, whose lost connection was a
     ``WebSocketError`` and a ``WebSocketNetworkError`` rebuilt by this name.
     It loads as what 1.10 raises for that: a ``WebSocketConnectionError``
     that is also a ``WebSocketNetworkError``."""

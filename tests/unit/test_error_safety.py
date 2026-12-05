@@ -125,6 +125,7 @@ def test_a_pickled_tts_handshake_error_has_no_key(is_async):
     finally:
         _close(client)
         server.close()
+    # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
     assert isinstance(error, WebSocketUpgradeError)
     assert error.response.request.headers["authorization"] == f"Bearer {SECRET}"
     data = pickle.dumps(error)
@@ -240,6 +241,7 @@ def _failing_client(error_factory: Any) -> FishAudio:
     ],
     ids=["TimeoutException", "TransportError"],
 )
+# COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
 def test_a_plain_httpx_error_keeps_its_request(factory):
     """A custom transport can raise httpx's base classes themselves; the
     SDK's error is then already an instance of them, and must still carry
@@ -264,6 +266,7 @@ class _RequiredNewError(httpx.ConnectError):
         return super().__new__(cls, message)
 
 
+# COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
 def test_a_slotted_transport_error_keeps_its_attribute():
     client = _failing_client(lambda r: _SlottedError("failed", "west", r))
     with client, pytest.raises(_SlottedError) as caught:
@@ -273,6 +276,7 @@ def test_a_slotted_transport_error_keeps_its_attribute():
     assert caught.value.request.url.host == "api.example"
 
 
+# COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
 def test_an_error_class_that_cannot_be_rebuilt_still_maps():
     """A class whose __new__ needs arguments cannot be combined: the caller
     gets the SDK's APIConnectionError (an httpx.TransportError with the
@@ -321,6 +325,7 @@ PICKLED_BY_1_9_1 = (
 )
 
 
+# COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
 def test_an_error_pickled_by_1_9_1_loads():
     error = pickle.loads(PICKLED_BY_1_9_1)
     assert isinstance(error, WebSocketError)
@@ -361,6 +366,7 @@ def test_a_text_frame_is_a_websocket_error_not_a_connection_error(path):
     assert not isinstance(error, WebSocketConnectionError)
     assert isinstance(error.__cause__, WebSocketInvalidTypeReceived)
     assert error.trace_id == "trace-123"
+    # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
     if not is_asr:  # 1.9.1 let it through raw on TTS: still catchable as that
         assert isinstance(error, WebSocketInvalidTypeReceived)
 

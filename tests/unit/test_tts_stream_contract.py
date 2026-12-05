@@ -293,6 +293,7 @@ class Boom(Exception):
         return False
 
 
+# COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
 def assert_caught_as_on_1_9(error: BaseException) -> None:
     """1.9.0 raised httpx-ws's WebSocketNetworkError for a lost connection.
     The SDK's error is also one, so a handler written for 1.9.0 still runs."""

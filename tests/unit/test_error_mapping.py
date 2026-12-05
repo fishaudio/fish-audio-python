@@ -158,6 +158,7 @@ class TestStatus:
             assert type(caught.value) is error_class
             assert "response" not in vars(caught.value)
             return
+        # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
         # Code written for 1.9, which let httpx-ws's error through, still works.
         assert isinstance(caught.value, WebSocketUpgradeError)
         assert caught.value.response.status_code == status
@@ -193,6 +194,7 @@ class TestConnection:
         with pytest.raises(APIConnectionError) as caught:
             consume(open_stream(client, path))
         _close(client)
+        # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
         assert isinstance(caught.value, httpx.ConnectError)
         assert isinstance(caught.value.__cause__, httpx.ConnectError)
 
@@ -228,6 +230,7 @@ class TestConnection:
         client = FishAudio(api_key="k", base_url=_closed_port_url())
         try:
             client.account.get_credits()
+        # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
         except httpx.ConnectError as e:
             assert e.request.method == "GET"
         else:
@@ -248,6 +251,7 @@ class TestConnection:
             server.close()
         copy = pickle.loads(pickle.dumps(caught.value))
         assert isinstance(copy, PaymentRequiredError)
+        # COMPAT(1.9): tests the deprecated 1.9-style catches; remove with them.
         assert isinstance(copy, WebSocketUpgradeError)
         assert copy.status == 402
         assert copy.trace_id == "trace-123"
