@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.11.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.10.0...fish-audio-sdk-v1.11.0) (2026-12-05)
+
+
+### Features
+
+* **asr:** transcribe-stream-2 with text_format, primary_speaker and language_hints ([#201](https://github.com/fishaudio/fish-audio-python/issues/201)) ([188708e](https://github.com/fishaudio/fish-audio-python/commit/188708e473ca4252ef856cdabd5f614f814ba4ae))
+* **tts:** flush realtime text when the source pauses after a sentence ([#222](https://github.com/fishaudio/fish-audio-python/issues/222)) ([86afc10](https://github.com/fishaudio/fish-audio-python/commit/86afc10e4399a2504aba8fed66828444e6f0a1a0))
+
+
+### Bug Fixes
+
+* **asr:** a realtime session that closes before session_done raises; sync close() works from any thread ([#221](https://github.com/fishaudio/fish-audio-python/issues/221)) ([935a3cb](https://github.com/fishaudio/fish-audio-python/commit/935a3cba8becfed72a7f6f64a80dfec97a7029a6))
+* **asr:** async aclose() returns promptly when the server stops reading or the event buffer is full ([#225](https://github.com/fishaudio/fish-audio-python/issues/225)) ([20fc92e](https://github.com/fishaudio/fish-audio-python/commit/20fc92ea29bf4bbb083a8e37b9529085fd393999))
+* **tts:** close a realtime stream from another thread or task ([#224](https://github.com/fishaudio/fish-audio-python/issues/224)) ([2457324](https://github.com/fishaudio/fish-audio-python/commit/2457324fd801274afb6969fe053c133f32c1b531))
+
+
+### Documentation
+
+* **readme:** handle realtime transcription errors, and stream speech with AsyncFishAudio ([#219](https://github.com/fishaudio/fish-audio-python/issues/219)) ([e100f9d](https://github.com/fishaudio/fish-audio-python/commit/e100f9d5b3467689d6a6c1bb17707df6d83a041d))
+
 ## [1.10.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.9.1...fish-audio-sdk-v1.10.0) (2026-12-05)
 
 
