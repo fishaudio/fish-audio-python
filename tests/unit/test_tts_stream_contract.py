@@ -32,6 +32,7 @@ from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError
 from fishaudio import AsyncFishAudio, FishAudio
 from fishaudio.core import WebSocketOptions
 from fishaudio.exceptions import WebSocketConnectionError, WebSocketError
+from fishaudio.resources import realtime
 
 from .realtime_server import CAN_SEE_UNREAD_BYTES, Connection, RealtimeServer
 
@@ -184,10 +185,15 @@ class AsyncSource:
         self.items = items
         self.then = then  # awaited after the items (wait, or raise)
         self.pulled = 0
+        self.iterators = 0  # calls of __aiter__: the SDK asked for its iterator
         self.cancelled = False
         self.closed = False
 
-    async def __aiter__(self) -> Any:
+    def __aiter__(self) -> Any:
+        self.iterators += 1
+        return self._items()
+
+    async def _items(self) -> Any:
         try:
             for item in self.items:
                 self.pulled += 1
@@ -256,9 +262,14 @@ class SyncSource:
         self.then = then
         self.delay = delay  # between items, like a model producing text
         self.pulled = 0
+        self.iterators = 0  # calls of __iter__: the SDK asked for its iterator
         self.closed = threading.Event()
 
     def __iter__(self) -> Any:
+        self.iterators += 1
+        return self._items()
+
+    def _items(self) -> Any:
         try:
             for item in self.items:
                 self.pulled += 1
@@ -1476,6 +1487,7 @@ class TestNetworkDrops:
         await asyncio.to_thread(server.stop)
         assert_caught_as_on_1_9(error)  # the cause is httpx-ws's own
         assert writes  # the start message was the write that failed
+        assert source.iterators == 0  # never asked for its iterator
         assert source.pulled == 0
         assert watch.unhandled == []
 
@@ -1505,6 +1517,7 @@ class TestNetworkDrops:
         server.stop()
         assert_caught_as_on_1_9(error)  # the cause is httpx-ws's own
         assert writes  # the start message was the write that failed
+        assert source.iterators == 0  # never asked for its iterator
         assert source.pulled == 0
 
     def test_sync_a_write_that_fails_is_not_hidden_by_a_later_finish(self):
@@ -1620,14 +1633,16 @@ class TestWriteFailsAfterServerError:
     async def test_async_a_write_in_flight_when_the_error_is_read(self):
         """Forced: the server stops reading, so a large write is blocked in the
         socket, then reports its error and drops the connection. The error is
-        read while the write is in flight; the SDK ends that write (it cancels
-        it) and the caller gets the server's error."""
+        read while the write is in flight; the SDK cancels that write (the
+        socket stays open until it has, so a failing socket cannot end it
+        instead) and the caller gets the server's error."""
+        write_cancelled = threading.Event()
 
         def stall_error_drop(conn: Connection) -> None:
             conn.recv()
             time.sleep(0.3)  # the client's writes fill the buffers meanwhile
             conn.send({"event": "error", "error": "Reference not found"})
-            time.sleep(0.3)
+            write_cancelled.wait(HANG / 2)  # bounded, so a missing cancel fails
             conn.drop()
 
         writes: list[str] = []
@@ -1639,6 +1654,7 @@ class TestWriteFailsAfterServerError:
                 await send_bytes(self, data)
             except asyncio.CancelledError:
                 writes.append("cancelled")
+                write_cancelled.set()
                 raise
             except Exception:
                 writes.append("failed")
@@ -1659,7 +1675,7 @@ class TestWriteFailsAfterServerError:
         await asyncio.to_thread(server.stop)
         assert isinstance(error, WebSocketError)
         assert "Reference not found" in str(error)
-        assert writes[-1] in ("cancelled", "failed")  # a write was in flight
+        assert writes[-1] == "cancelled"  # the write in flight was cancelled
 
     def test_sync_a_write_that_fails_after_the_error_is_read(
         self, caplog: pytest.LogCaptureFixture
@@ -1769,11 +1785,27 @@ class TestStalledServer:
             while True:
                 yield "x" * 1_000_000
 
+        error_read_at: list[float] = []
+        decode = realtime._decode
+
+        def timed(message: bytes) -> Any:
+            # When the SDK reads the server's error: the shutdown starts here.
+            try:
+                return decode(message)
+            except WebSocketError:
+                error_read_at.append(time.monotonic())
+                raise
+
         server = RealtimeServer(stall)
-        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
-            error, elapsed = await deadline(
-                collect(client.tts.stream_websocket(flood()), [])
-            )
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(realtime, "_decode", timed)
+            async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+                error, _ = await deadline(  # the overall hang guard
+                    collect(client.tts.stream_websocket(flood()), [])
+                )
+                returned_at = time.monotonic()
         await asyncio.to_thread(server.stop)
         assert isinstance(error, WebSocketError)
-        assert elapsed < WAIT_LIMIT + SLACK
+        assert str(error) == "WebSocket stream failed: Reference not found"
+        assert len(error_read_at) == 1
+        assert returned_at - error_read_at[0] < WAIT_LIMIT + SLACK

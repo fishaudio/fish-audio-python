@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
+import inspect
+import threading
 import time
 from typing import Any
 
 import pytest
+from httpx_ws import AsyncWebSocketSession, WebSocketSession
 
 from fishaudio import AsyncFishAudio, FishAudio, WebSocketOptions
 from fishaudio.core.websocket_options import (
@@ -345,53 +348,113 @@ def test_an_earlier_asr_server_error_wins_over_a_1009_close(path: str) -> None:
     assert getattr(error.__cause__, "code", None) == 1009
 
 
-def _audio_then_too_big(conn: Connection) -> None:
-    conn.recv()  # start
-    conn.recv()  # the first text
-    conn.send({"event": "audio", "audio": b"\x01"})
-    conn.send({"event": "audio", "audio": b"\x01" * 200_000})
-    conn.wait_gone()
+class _TooBigThenClosed:
+    """Sends ``chunks``, then a message over the limit; ``closed`` is set once
+    the client's close frame (httpx-ws closing over that message) has
+    arrived, so a write the client starts after that is refused by wsproto."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self.chunks = chunks
+        self.closed = threading.Event()
+
+    def __call__(self, conn: Connection) -> None:
+        conn.recv()  # start
+        conn.recv()  # the first text
+        for chunk in self.chunks:
+            conn.send({"event": "audio", "audio": chunk})
+        conn.send({"event": "audio", "audio": b"\x01" * 200_000})
+        try:
+            conn.wait_gone()
+        finally:
+            self.closed.set()
+
+
+def _record_writes(session: type, into: list[str]) -> Any:
+    """Wrap ``session.send_bytes`` to record how each write ended."""
+    send_bytes = session.send_bytes
+
+    if inspect.iscoroutinefunction(send_bytes):
+
+        async def tracking(self: Any, data: bytes) -> None:
+            try:
+                await send_bytes(self, data)
+            except BaseException as e:
+                into.append(type(e).__name__)
+                raise
+            into.append("ok")
+
+        return tracking
+
+    def tracking_sync(self: Any, data: bytes) -> None:
+        try:
+            send_bytes(self, data)
+        except BaseException as e:
+            into.append(type(e).__name__)
+            raise
+        into.append("ok")
+
+    return tracking_sync
 
 
 @enforcing
 def test_sync_slow_caller_still_learns_the_limit() -> None:
     """httpx-ws closes the connection over the large message while the caller
-    is busy with the chunk before it, and the source's next write is refused
-    because the connection is closing. The caller gets why it closed, not
-    "connection lost"."""
+    is busy with the chunk before it, and the source's next write, made only
+    after that close, is refused because the connection is closing. The
+    caller gets the chunk, then why it closed, not "connection lost"."""
+    script = _TooBigThenClosed([b"\x01"])
 
     def text() -> object:
         yield "Hello"
-        time.sleep(0.3)
+        assert script.closed.wait(5), "the client never closed"
         yield "more text"
 
-    server = RealtimeServer(_audio_then_too_big)
+    server = RealtimeServer(script)
     options = WebSocketOptions(max_message_size_bytes=100_000)
+    chunks: list[bytes] = []
+    writes: list[str] = []
     try:
         with (
+            pytest.MonkeyPatch.context() as mp,
             FishAudio(api_key="test-key", base_url=server.url) as client,
             pytest.raises(WebSocketError) as info,
         ):
-            for _ in client.tts.stream_websocket(text(), ws_options=options):
+            mp.setattr(
+                WebSocketSession,
+                "send_bytes",
+                _record_writes(WebSocketSession, writes),
+            )
+            for chunk in client.tts.stream_websocket(text(), ws_options=options):
+                chunks.append(chunk)
                 time.sleep(0.6)  # a slow caller, e.g. playing the audio
     finally:
         server.close()
+    assert chunks == [b"\x01"]
     assert "max_message_size_bytes" in str(info.value)
     assert getattr(info.value.__cause__, "code", None) == 1009
+    assert writes[-1] == "LocalProtocolError"  # the refused write
 
 
 @enforcing
 def test_async_slow_caller_still_learns_the_limit() -> None:
+    """As above, async. The SDK reads one message ahead of the caller, so a
+    second chunk fills that place: the close is not read yet when the
+    source's next write is refused."""
+    script = _TooBigThenClosed([b"\x01", b"\x02"])
+    chunks: list[bytes] = []
+    writes: list[str] = []
+
     async def text() -> object:
         yield "Hello"
-        await asyncio.sleep(0.3)
+        assert await asyncio.to_thread(script.closed.wait, 5), "never closed"
         yield "more text"
 
     async def run() -> BaseException:
         client = AsyncFishAudio(api_key="test-key", base_url=server.url)
         options = WebSocketOptions(max_message_size_bytes=100_000)
         try:
-            async for _ in client.tts.stream_websocket(text(), ws_options=options):
+            async for chunk in client.tts.stream_websocket(text(), ws_options=options):
+                chunks.append(chunk)
                 await asyncio.sleep(0.6)
         except WebSocketError as e:
             return e
@@ -399,10 +462,18 @@ def test_async_slow_caller_still_learns_the_limit() -> None:
             await client.close()
         raise AssertionError("no error")
 
-    server = RealtimeServer(_audio_then_too_big)
+    server = RealtimeServer(script)
     try:
-        error = asyncio.run(run())
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(
+                AsyncWebSocketSession,
+                "send_bytes",
+                _record_writes(AsyncWebSocketSession, writes),
+            )
+            error = asyncio.run(run())
     finally:
         server.close()
+    assert chunks == [b"\x01", b"\x02"]
     assert "max_message_size_bytes" in str(error)
     assert getattr(error.__cause__, "code", None) == 1009
+    assert writes[-1] == "LocalProtocolError"  # the refused write
