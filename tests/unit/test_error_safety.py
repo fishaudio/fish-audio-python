@@ -888,3 +888,39 @@ def test_after_a_refused_audio_done_an_abnormal_close_gives_its_error():
     _, error, _ = _hold_until_close_is_in(script, False)
     assert isinstance(error, ASRRealtimeError), repr(error)
     assert error.close_code == 1011
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_local_protocol_error_from_the_audio_source_reaches_the_caller(is_async):
+    """Only the SDK's own refused write is forgiven: a source relaying audio
+    from another wsproto socket raises its own LocalProtocolError, and the
+    caller gets that same exception."""
+    from wsproto.utilities import LocalProtocolError
+
+    raised = LocalProtocolError("from the caller's other socket")
+
+    def script(conn: Connection) -> None:
+        conn.recv()  # config
+        conn.send(SESSION_STARTED)
+        conn.quiet_for(5)
+
+    if is_async:
+
+        async def source() -> Any:
+            yield b"\x00" * 320
+            raise raised
+
+    else:
+
+        def source() -> Any:
+            yield b"\x00" * 320
+            raise raised
+
+    server = RealtimeServer(script)
+    client = _client(server.url, is_async)
+    try:
+        error = _run_asr(client, source())
+    finally:
+        _close(client)
+        server.close()
+    assert error is raised

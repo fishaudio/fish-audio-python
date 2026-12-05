@@ -279,6 +279,25 @@ class _Link:
                 ) from e
 
 
+def _write(link: _Link, message: bytes) -> bool:
+    """Send; False when the connection is already closing. The refused write
+    only stops the sender: the close decides the outcome, as on TTS."""
+    try:
+        link.send(message)
+    except LocalProtocolError:
+        return False
+    return True
+
+
+async def _awrite(link: _AsyncLink, message: bytes) -> bool:
+    """``_write`` for the async client."""
+    try:
+        await link.send(message)
+    except LocalProtocolError:
+        return False
+    return True
+
+
 def _send_audio(
     link: _Link,
     audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
@@ -288,11 +307,9 @@ def _send_audio(
         for item in audio_stream:
             if link.closed:  # the session is over: stop at the next chunk
                 return
-            if item:
-                link.send(encode_message(item))
-        link.send(_AUDIO_DONE)
-    except LocalProtocolError:
-        return  # already closing: the close decides the outcome, as on TTS
+            if item and not _write(link, encode_message(item)):
+                return
+        _write(link, _AUDIO_DONE)
     except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
         if not link.closed:  # otherwise the consumer left: nobody to tell
             failure.append(e)
@@ -519,11 +536,9 @@ async def _asend_audio(
 ) -> None:
     try:
         async for item in audio_stream:
-            if item:
-                await link.send(encode_message(item))
-        await link.send(_AUDIO_DONE)
-    except LocalProtocolError:
-        return  # already closing: the close decides the outcome, as on TTS
+            if item and not await _awrite(link, encode_message(item)):
+                return
+        await _awrite(link, _AUDIO_DONE)
     finally:
         # A cancelled task leaves an async generator suspended at its yield;
         # close it now rather than whenever the event loop finalizes it.
