@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.9.1...fish-audio-sdk-v1.10.0) (2026-12-05)
+
+
+### Features
+
+* **errors:** one error family for every call, with trace id and error code ([#217](https://github.com/fishaudio/fish-audio-python/issues/217)) ([0f6bd0c](https://github.com/fishaudio/fish-audio-python/commit/0f6bd0ccad5846584eeead745bf0ea34915a1b7a))
+
 ## [1.9.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.9.0...fish-audio-sdk-v1.9.1) (2026-12-04)
 
 
