@@ -555,8 +555,8 @@ class TTSClient:
             auto_flush: When the text sent so far ends a sentence and text_stream
                 then gives nothing for 300 ms, send one FlushEvent, so the
                 server speaks that sentence during the pause instead of
-                holding it until more text or the end of the stream. Never
-                mid-sentence, and not after a number followed by a period.
+                holding it until more text or the end of the stream. Not
+                after a number followed by a period ("3.").
                 Set False to decide every flush yourself with FlushEvent.
 
         Returns:
@@ -1090,8 +1090,8 @@ class AsyncTTSClient:
             auto_flush: When the text sent so far ends a sentence and text_stream
                 then gives nothing for 300 ms, send one FlushEvent, so the
                 server speaks that sentence during the pause instead of
-                holding it until more text or the end of the stream. Never
-                mid-sentence, and not after a number followed by a period.
+                holding it until more text or the end of the stream. Not
+                after a number followed by a period ("3.").
                 Set False to decide every flush yourself with FlushEvent.
 
         Returns:

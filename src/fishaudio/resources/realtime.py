@@ -74,15 +74,17 @@ _FLUSH_MESSAGE = ormsgpack.packb(FlushEvent().model_dump())
 # after a sentence (a voice agent that says "One moment." and calls a tool)
 # would be silent for the whole pause. When the text sent since the last flush
 # ends a sentence and the text source then gives nothing for this long, the
-# SDK sends one flush. Never mid-sentence, and never after a number followed
-# by a period ("3." may be the start of "3.5"). The rule is the same in the
+# SDK sends one flush. Not after a period that follows a digit ("3." may be
+# the start of "3.5"); an abbreviation such as "Dr." before a pause does count
+# as the end of a sentence. The rule is the same in the
 # three SDKs: docs/dev/realtime/tts-text-buffering.md.
 AUTO_FLUSH_DEFAULT = True
 _AUTO_FLUSH_SECONDS = 0.3
 _SENTENCE_END = re.compile(
-    r"(?:[!?\u2026\u3002\uff01\uff1f\uff0e]|(?<![0-9])\.)"
-    r"[\"'\u201d\u2019)\]}\u300d\u300f\u300b]*\s*\Z"
+    r"(?:[!?\u2026\u3002\uff01\uff1f\uff0e]|(?<!\d)\.)"
+    r"[\"'\u201d\u2019)\]}\u300d\u300f\u300b]*\Z"
 )
+_SPACE = " \t\r\n"
 _FINISHED = object()  # what _decode returns for the server's finish
 _RUNNING_SESSION = object()  # a sync session's outcome until it has one
 _Built = TypeVar("_Built", bound=FishAudioError)
@@ -153,7 +155,8 @@ class _AutoFlush:
             self._tail = ""
             return False
         text = item.text if isinstance(item, TextEvent) else item
-        self._tail = (self._tail + text)[-32:]
+        # Trailing spaces and line breaks are not kept: "3.   " still ends in "3."
+        self._tail = (self._tail + text).rstrip(_SPACE)[-32:]
         return _SENTENCE_END.search(self._tail) is not None
 
     def flushed(self) -> None:
@@ -373,6 +376,7 @@ class AsyncTTSSession:
         # while the sender waits for text: writes take turns.
         self._write_lock = asyncio.Lock()
         self._flush_timer: Optional[asyncio.TimerHandle] = None
+        self._flush_task: Optional[asyncio.Future[None]] = None
         self._pause = 0  # counts the items pulled; a flush is for one pause only
         # At most one chunk waits here, as before. The receiver waits for room
         # *before* it reads, so a chunk it has read is never held anywhere else
@@ -520,6 +524,8 @@ class AsyncTTSSession:
             return
         self._tasks_stopped = True
         self._cancel_flush()
+        if self._flush_task is not None:
+            self._flush_task.cancel()  # a flush waiting for its write
         if self._receiver is not None:
             self._receiver.cancel()
         if self._sender is not None and not self._sender_closing:
@@ -634,7 +640,8 @@ class AsyncTTSSession:
 
     def _flush_after_pause(self, ws: AsyncWebSocketSession, pause: int) -> None:
         self._flush_timer = None
-        _keep(asyncio.ensure_future(self._flush(ws, pause)))
+        self._flush_task = asyncio.ensure_future(self._flush(ws, pause))
+        _keep(self._flush_task)
 
     async def _flush(self, ws: AsyncWebSocketSession, pause: int) -> None:
         async with self._write_lock:
@@ -687,6 +694,9 @@ class SyncTTSSession:
         # A flush the SDK sends after a pause is written from a timer thread
         # while the sender thread waits for text: writes take turns.
         self._write_lock = threading.Lock()
+        # Guards the two fields below. The sender takes only this one, so it
+        # never waits for a blocked flush write to note a new item or a failure.
+        self._flush_lock = threading.Lock()
         self._flush_timer: Optional[threading.Timer] = None
         self._pause = 0  # counts the items pulled; a flush is for one pause only
         # One value, so the reader can never see the end without its error.
@@ -800,7 +810,7 @@ class SyncTTSSession:
 
     def _cancel_flush(self) -> None:
         """A new item, the end of the text or of the stream: no flush for the last pause."""
-        with self._write_lock:
+        with self._flush_lock:
             self._pause += 1
             timer, self._flush_timer = self._flush_timer, None
         if timer is not None:
@@ -809,9 +819,10 @@ class SyncTTSSession:
     def _flush_after_pause(self, ws: WebSocketSession, pause: int) -> None:
         """The timer thread."""
         with self._write_lock:
-            if pause != self._pause or self._ended or self._auto_flush is None:
-                return
-            self._auto_flush.flushed()  # once per pause
+            with self._flush_lock:
+                if pause != self._pause or self._ended or self._auto_flush is None:
+                    return
+                self._auto_flush.flushed()  # once per pause
             self._write_now(ws, _FLUSH_MESSAGE)
 
     def _write(self, ws: WebSocketSession, data: bytes) -> bool:

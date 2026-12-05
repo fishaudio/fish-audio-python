@@ -21,7 +21,7 @@ The text stream accepts an explicit flush. It is sent as the `flush` event at it
 ## Automatic flush
 
 - When the text sent since the last flush ends a sentence and the text stream then gives nothing new for **300 ms**, the SDK sends one `flush`. At most one per pause.
-- A sentence ends with `! ? … 。 ！ ？ ．`, or with a `.` that does not directly follow an ASCII digit, optionally followed by closing quotes or brackets (`" ' ” ’ ) ] } 」 』 》`) and whitespace. Only the last 32 characters sent since the last flush are looked at.
+- A sentence ends with `! ? … 。 ！ ？ ．`, or with a `.` that does not directly follow a digit (any script: `\p{Nd}`), optionally followed by closing quotes or brackets (`" ' ” ’ ) ] } 」 』 》`). Trailing spaces, tabs and line breaks are removed first; no other whitespace is. Only the last 32 characters (Python: code points, TypeScript: UTF-16 units, Go: bytes cut at a rune start) after that are looked at.
 - Any new item cancels a pending automatic flush; an explicit flush also resets what is looked at. Whitespace-only chunks count as text. The end of the text stream (`stop` follows) and the end of the session cancel it.
 - The flush keeps its place in the order of events: it never goes after text that arrived later.
 - Not configurable beyond on and off: the 300 ms, the sentence ends and the 32 characters are fixed. A caller who wants another policy turns it off and sends explicit flushes.
@@ -33,4 +33,4 @@ The text stream accepts an explicit flush. It is sent as the `flush` event at it
 | TypeScript | `autoFlush` in the fourth argument of `textToSpeech.convertRealtime` | `AUTO_FLUSH_DEFAULT` in `src/client/websocket/TextToSpeechWebSocketClient.ts` |
 | Go | `WebSocketOptions.AutoFlush` (`*bool`, nil = default) | `autoFlushDefault` in `tts.go` |
 
-Known limit: an abbreviation such as "Dr." followed by a pause of 300 ms or more is flushed, which leaves a short break before the next word (the words stay right).
+Known limits: an abbreviation such as "Dr." followed by a pause of 300 ms or more is flushed, which leaves a short break before the next word (the words stay right). A sentence that ends in a number ("Your gate is 2.") gets no automatic flush; send an explicit one.

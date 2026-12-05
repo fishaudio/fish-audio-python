@@ -37,12 +37,19 @@ CASES = {
         [
             "Your flight leaves at nine",
             "<pause>",
-            " forty. The fee is 3.",
+            " forty. The fee is 3.  ",
             "<pause>",
-            "5 dollars",
+            "5 dollars, step ٣.",
+            "<pause>",
+            "5",
         ],
         True,
-        ["Your flight leaves at nine", " forty. The fee is 3.", "5 dollars"],
+        [
+            "Your flight leaves at nine",
+            " forty. The fee is 3.  ",
+            "5 dollars, step ٣.",
+            "5",
+        ],
     ),
     "turned off": (
         ["One moment.", "<pause>", "Found it."],
