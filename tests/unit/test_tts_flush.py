@@ -37,7 +37,7 @@ CASES = {
         [
             "Your flight leaves at nine",
             "<pause>",
-            " forty. The fee is 3.  ",
+            " forty. The fee is 3." + " " * 31,
             "<pause>",
             "5 dollars, step ٣.",
             "<pause>",
@@ -46,10 +46,20 @@ CASES = {
         True,
         [
             "Your flight leaves at nine",
-            " forty. The fee is 3.  ",
+            " forty. The fee is 3." + " " * 31,
             "5 dollars, step ٣.",
             "5",
         ],
+    ),
+    "same text, split before a quote": (
+        ["Ready? ", '"', "<pause>", 'Yes."'],
+        True,
+        ["Ready? ", '"', 'Yes."'],
+    ),
+    "not after a fullwidth number": (
+        ["\uff13\uff0e", "<pause>", "\uff15"],
+        True,
+        ["\uff13\uff0e", "\uff15"],
     ),
     "turned off": (
         ["One moment.", "<pause>", "Found it."],

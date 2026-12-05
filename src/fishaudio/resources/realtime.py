@@ -81,7 +81,7 @@ _FLUSH_MESSAGE = ormsgpack.packb(FlushEvent().model_dump())
 AUTO_FLUSH_DEFAULT = True
 _AUTO_FLUSH_SECONDS = 0.3
 _SENTENCE_END = re.compile(
-    r"(?:[!?\u2026\u3002\uff01\uff1f\uff0e]|(?<!\d)\.)"
+    r"(?:[!?\u2026\u3002\uff01\uff1f]|(?<!\d)[.\uff0e])"
     r"[\"'\u201d\u2019)\]}\u300d\u300f\u300b]*\Z"
 )
 _SPACE = " \t\r\n"
@@ -155,9 +155,14 @@ class _AutoFlush:
             self._tail = ""
             return False
         text = item.text if isinstance(item, TextEvent) else item
-        # Trailing spaces and line breaks are not kept: "3.   " still ends in "3."
-        self._tail = (self._tail + text).rstrip(_SPACE)[-32:]
-        return _SENTENCE_END.search(self._tail) is not None
+        # Trailing spaces and line breaks are left out of the check ("3.   "
+        # still ends in "3."), but one is kept so that text arriving later sees
+        # the same separator however the source split it.
+        text = self._tail + text
+        stripped = text.rstrip(_SPACE)
+        end = stripped[-32:]
+        self._tail = end + " " if len(stripped) < len(text) else end
+        return _SENTENCE_END.search(end) is not None
 
     def flushed(self) -> None:
         self._tail = ""
@@ -654,6 +659,10 @@ class AsyncTTSSession:
 
     async def _write(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
         async with self._write_lock:
+            # Checked again once it is this write's turn: the stream may have
+            # ended while an automatic flush held the lock.
+            if self._outcome.done():
+                return False
             return await self._write_now(ws, data)
 
     async def _write_now(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
@@ -827,6 +836,10 @@ class SyncTTSSession:
 
     def _write(self, ws: WebSocketSession, data: bytes) -> bool:
         with self._write_lock:
+            # Checked again once it is this write's turn: the stream may have
+            # ended while an automatic flush held the lock.
+            if self._ended:
+                return False
             return self._write_now(ws, data)
 
     def _write_now(self, ws: WebSocketSession, data: bytes) -> bool:

@@ -386,7 +386,7 @@ To stop early, for example when the user starts talking over the audio, leave th
 
 The server collects text until it has about 50 characters, and it keeps the last sentence it received until more text, a flush or the end of the text arrives. When your text source pauses, for example while an LLM runs a tool after "One moment.", that sentence would wait in silence.
 
-By default (`auto_flush=True`), the SDK sends one flush when the source gives nothing for 300 ms after text that ends a sentence, so the server speaks it during the pause. It flushes only at the end of a sentence, never after a number such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. Pass `auto_flush=False` to decide every flush yourself.
+By default (`auto_flush=True`), the SDK sends one flush when the source gives nothing for 300 ms after text that ends a sentence, so the server speaks it during the pause. It flushes only at the end of a sentence, never after a digit and a period such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. Pass `auto_flush=False` to decide every flush yourself.
 
 When a line before a pause does not end with punctuation, yield `FlushEvent()` yourself, at the place where the server should speak what it has:
 
