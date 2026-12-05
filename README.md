@@ -323,21 +323,25 @@ The client's `timeout` covers HTTP requests and the WebSocket handshake, not a s
 import asyncio
 import threading
 
-# AsyncFishAudio
-async with asyncio.timeout(60):
-    async with async_client.asr.stream_websocket(async_audio_chunks()) as stream:
-        async for event in stream:
-            ...
 
-# FishAudio
-with client.asr.stream_websocket(audio_chunks()) as stream:
-    timer = threading.Timer(60, stream.close)
-    timer.start()
-    try:
-        for event in stream:
-            ...
-    finally:
-        timer.cancel()
+# AsyncFishAudio; audio is an async iterator of bytes
+async def transcribe(async_client, audio):
+    async with asyncio.timeout(60):
+        async with async_client.asr.stream_websocket(audio) as stream:
+            async for event in stream:
+                ...
+
+
+# FishAudio; audio is an iterator of bytes
+def transcribe_sync(client, audio):
+    with client.asr.stream_websocket(audio) as stream:
+        timer = threading.Timer(60, stream.close)
+        timer.start()
+        try:
+            for event in stream:
+                ...
+        finally:
+            timer.cancel()
 ```
 
 With `AsyncFishAudio`, pass an async iterator and use `async with` and `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.

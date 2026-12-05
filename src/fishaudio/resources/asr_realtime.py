@@ -364,8 +364,6 @@ def _run_session_sync(
     sender: Optional[threading.Thread] = None
     done: Optional[ASRSessionDoneEvent] = None
     drain_until: Optional[float] = None
-    if link.stop_requested:  # closed before the first read
-        return
     with connect() as ws:
         link.handshake = protocol.handshake = _handshake_response(ws)
         try:
@@ -844,10 +842,13 @@ class AsyncASRRealtimeStream:
             item = await self._next_item()
         finally:
             self._reading = False
+        if self._closed_by_caller:
+            # aclose() while waiting: the caller's stop wins over whatever the
+            # session did meanwhile, as in the sync stream.
+            self._finished = True
+            raise StopAsyncIteration
         if item is None:
             self._finished = True
-            if self._closed_by_caller:  # aclose() while waiting
-                raise StopAsyncIteration
             # The session task ended without saying how (cancelled, or a
             # BaseException): never a quiet end, which would mean success.
             task = self._task

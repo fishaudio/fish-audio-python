@@ -1502,6 +1502,26 @@ class TestCloseBeforeSessionDone:
         assert events == ["session_started", "speech_start", "draft"]
         assert raised.value.close_code == 1000
 
+    async def test_async_aclose_while_the_close_is_being_handed_out(self):
+        """aclose() from another task lands after the session ended with the
+        close's error, but before the waiting read resumes: no error."""
+        async with aserving(closed_mid_turn_script) as (_, client):
+            stream = client.asr.stream_websocket(aendless_audio())
+            while (await stream.__anext__()).type != "draft":
+                pass
+            next_item = stream._next_item
+
+            async def closed_meanwhile():
+                item = await next_item()
+                await stream.aclose()
+                return item
+
+            with (
+                patch.object(stream, "_next_item", closed_meanwhile),
+                pytest.raises(StopAsyncIteration),
+            ):
+                await stream.__anext__()
+
 
 def test_sync_close_from_another_thread_ends_the_loop():
     """A caller's deadline: close() from a timer thread while the loop is
@@ -1633,6 +1653,19 @@ async def test_async_session_that_did_not_finish_is_never_a_quiet_end(source, ex
     assert isinstance(error, expected) or any(
         isinstance(e, expected) for e in getattr(error, "exceptions", ())
     ), repr(error)
+
+
+async def test_async_session_task_cancelled_by_someone_else_is_never_a_quiet_end():
+    """The session task cancelled by anything but aclose() (here directly; in
+    use, a hook cancelled during the handshake): the reader raises."""
+    async with aserving(open_ended_script) as (server, client):
+        async with client.asr.stream_websocket(aendless_audio()) as stream:
+            await stream.__anext__()  # session_started
+            stream._task.cancel()
+            with pytest.raises(WebSocketError, match="before session_done"):
+                while True:  # events already queued come first
+                    await stream.__anext__()
+        await astop(server)
 
 
 class _PausingLock:
