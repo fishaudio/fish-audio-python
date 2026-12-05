@@ -818,7 +818,8 @@ def test_sync_asr_audio_done_meeting_a_normal_close_gives_the_close_outcome(
             source_may_end.set()
             assert refused.wait(10)  # audio_done is refused
             try:
-                events += [event.type for event in stream]
+                for event in stream:  # kept even when the loop raises
+                    events.append(event.type)
             except BaseException as e:  # noqa: BLE001
                 error = e
     finally:
@@ -879,7 +880,8 @@ def _hold_until_close_is_in(script: Any, control: bool, monkeypatch: Any) -> Any
                     control_error = e
             source_may_end.set()
             assert refused.wait(10)  # audio_done is refused
-            events += [event.type for event in stream]
+            for event in stream:  # kept even when the loop raises
+                events.append(event.type)
     except BaseException as e:  # noqa: BLE001
         error = e
     finally:
