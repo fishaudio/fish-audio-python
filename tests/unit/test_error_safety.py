@@ -228,6 +228,25 @@ def test_a_plain_httpx_error_keeps_its_request(factory):
     assert caught.value.request.url.host == "api.example"
 
 
+@pytest.mark.parametrize(
+    ("factory", "message"),
+    [
+        (lambda r: httpx.ReadTimeout("", request=r), "Request timed out: ReadTimeout"),
+        (lambda r: httpx.ReadError("", request=r), "Connection failed: ReadError"),
+        (
+            lambda r: httpx.ConnectError("refused", request=r),
+            "Connection failed: refused",
+        ),
+    ],
+    ids=["empty-timeout", "empty-connection", "with-text"],
+)
+def test_an_httpx_error_without_text_still_says_what_failed(factory, message):
+    client = _failing_client(factory)
+    with client, pytest.raises(APIConnectionError) as caught:
+        client.account.get_credits()
+    assert str(caught.value) == message
+
+
 class _SlottedError(httpx.ConnectError):
     __slots__ = ("shard",)
 

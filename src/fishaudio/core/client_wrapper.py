@@ -69,15 +69,21 @@ def _handshake_error(response: httpx.Response) -> APIError:
     )
 
 
+def _describe(error: BaseException) -> str:
+    """The error's text, or its class name when it has none (httpx raises
+    some timeouts and resets with an empty message)."""
+    return str(error) or type(error).__name__
+
+
 def _transport_error(error: httpx.TransportError) -> APIConnectionError:
     """The error for a connection that failed or broke (not a response):
     ``APITimeoutError`` for a timeout, ``APIConnectionError`` otherwise. The
     caller raises it ``from error``."""
     mapped: APIConnectionError
     if isinstance(error, httpx.TimeoutException):
-        mapped = APITimeoutError(f"Request timed out: {error}")
+        mapped = APITimeoutError(f"Request timed out: {_describe(error)}")
     else:
-        mapped = APIConnectionError(f"Connection failed: {error}")
+        mapped = APIConnectionError(f"Connection failed: {_describe(error)}")
     # COMPAT(1.9): also an instance of error's class, so `except httpx.ConnectError`
     # (or ReadError, ConnectTimeout, ...) written for <= 1.9.x still catches.
     # On removal keep setting mapped.request = error.request: APIConnectionError
