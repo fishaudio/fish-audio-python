@@ -267,6 +267,101 @@ class TestEncoding:
         assert merged.results == ASRResults(drafts=True, diarize=False)
         assert base.results.diarize is True
 
+    def test_text_format_is_sent_only_when_set(self):
+        def results_sent(**kw):
+            merged = _realtime_config(
+                ASRRealtimeConfig(results=ASRResults(drafts=True)),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                **kw,
+            )
+            return ormsgpack.unpackb(encode_config(merged))["results"]
+
+        # transcribe-stream-1 refuses the field, even null, so None must omit it.
+        assert results_sent() == {"drafts": True}
+        assert results_sent(text_format=None) == {"drafts": True}
+        assert results_sent(text_format="spoken") == {
+            "drafts": True,
+            "text_format": "spoken",
+        }
+
+    def test_text_format_argument_is_validated_like_the_model_field(self):
+        with pytest.raises(ValueError):
+            _realtime_config(
+                ASRRealtimeConfig(),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                text_format="Written",  # type: ignore[arg-type]
+            )
+
+    def test_stream_2_fields_are_sent_only_when_set_and_arguments_win(self):
+        def sent(config=None, **kw):
+            merged = _realtime_config(
+                config or ASRRealtimeConfig(),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                **kw,
+            )
+            return ormsgpack.unpackb(encode_config(merged))
+
+        # transcribe-stream-1 refuses results.primary_speaker even when false,
+        # so None must leave the keys off the wire, not send null.
+        for message in (sent(), sent(primary_speaker=None, language_hints=None)):
+            assert "results" not in message
+            assert "language_hints" not in message
+        assert sent(primary_speaker=False)["results"] == {"primary_speaker": False}
+        # language_hints is a top-level config field, not under results; the
+        # codes are passed through for the server to judge.
+        message = sent(language_hints=["zz", "en"])
+        assert "results" not in message
+        assert message["language_hints"] == ["zz", "en"]
+
+        nested = ASRRealtimeConfig(
+            results=ASRResults(text_format="written", primary_speaker=True),
+            language_hints=["fr"],
+        )
+        before = nested.model_copy(deep=True)
+        # None keeps what config says.
+        message = sent(nested)
+        assert message["results"] == {"text_format": "written", "primary_speaker": True}
+        assert message["language_hints"] == ["fr"]
+        # A direct argument wins, and the caller's config is left as it was.
+        message = sent(
+            nested, text_format="spoken", primary_speaker=False, language_hints=["en"]
+        )
+        assert message["results"] == {"text_format": "spoken", "primary_speaker": False}
+        assert message["language_hints"] == ["en"]
+        assert nested == before
+
+    @pytest.mark.parametrize(
+        "kw", [{"language_hints": "en"}, {"primary_speaker": "maybe"}]
+    )
+    def test_stream_2_field_arguments_are_validated_like_the_model_fields(self, kw):
+        # A bare string would otherwise reach the server, which refuses it.
+        with pytest.raises(ValueError):
+            _realtime_config(
+                ASRRealtimeConfig(),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                **kw,
+            )
+
     def test_audio_is_packed_as_msgpack_bin(self):
         packed = encode_message(b"\x01\x02\x03")
         assert ormsgpack.unpackb(packed) == {"type": "audio", "data": b"\x01\x02\x03"}
@@ -516,6 +611,42 @@ class TestSyncSession:
         ]
         assert isinstance(events[1], ASRErrorEvent)
         assert events[1].error_type == "invalid_request"
+
+    def test_a_stream_2_field_refused_by_the_model_raises_its_error(self):
+        # What transcribe-stream-1 answers to results.primary_speaker (live,
+        # 2026-12-05); an unsupported language_hints code gets the same shape.
+        refusal = {
+            **error_message("invalid_config", recoverable=False),
+            "message": "results.primary_speaker is not supported by this model",
+        }
+
+        def script(conn):
+            conn.recv()
+            conn.send(refusal)
+            conn.close(4400, "invalid_config")
+
+        with (
+            serving(script) as (server, client),
+            pytest.raises(ASRRealtimeError) as exc_info,
+        ):
+            list(
+                client.asr.stream_websocket(
+                    iter([CHUNK]),
+                    model="transcribe-stream-1",
+                    text_format="spoken",
+                    primary_speaker=True,
+                    language_hints=["en"],
+                )
+            )
+        conn = server.stop()
+
+        config = conn.received[0]
+        assert config["results"] == {"text_format": "spoken", "primary_speaker": True}
+        assert config["language_hints"] == ["en"]
+        assert exc_info.value.error_type == "invalid_config"
+        assert "results.primary_speaker is not supported by this model" in str(
+            exc_info.value
+        )
 
     def test_fatal_error_event_raises(self):
         def script(conn):
@@ -1009,6 +1140,28 @@ class TestAsyncSession:
             "error",
             "session_done",
         ]
+
+    async def test_stream_2_arguments_reach_the_config_message(self):
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("audio_done")
+            conn.send(SESSION_DONE)
+            conn.close(1000, "done")
+
+        async with aserving(script) as (server, client):
+            async for _ in client.asr.stream_websocket(
+                aiter_chunks(CHUNK),
+                model="transcribe-stream-2",
+                text_format="spoken",
+                primary_speaker=True,
+                language_hints=["en"],
+            ):
+                pass
+            conn = await astop(server)
+        config = conn.received[0]
+        assert config["results"] == {"text_format": "spoken", "primary_speaker": True}
+        assert config["language_hints"] == ["en"]
 
     async def test_fatal_error_event_raises(self):
         def script(conn):

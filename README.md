@@ -267,7 +267,7 @@ The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (spea
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/speech-to-text)
 
-**Realtime (Preview):** stream live audio to `transcribe-stream-1` and get the transcript turn by turn. Send 16-bit mono PCM in 20–40 ms chunks as you capture it:
+**Realtime:** stream live audio and get the transcript turn by turn, with `transcribe-stream-1` (Preview, the default) or `transcribe-stream-2`. Send 16-bit mono PCM in 20–40 ms chunks as you capture it:
 
 ```python
 import wave
@@ -289,6 +289,30 @@ for event in client.asr.stream_websocket(
     if event.type == "draft":  # live text of the open turn, not final
         print("...", event.text)
     elif event.type == "committed":  # final transcript of the turn
+        print(event.text)
+```
+
+To use `transcribe-stream-2`, pass `model="transcribe-stream-2"`. It also takes `text_format`, the style for numbers, amounts and times: `"written"` (the default, "$25 at 3:30 PM") or `"spoken"` ("twenty-five dollars at three thirty PM"). `transcribe-stream-1` refuses `text_format`.
+
+Two more options are `transcribe-stream-2` only:
+
+- `primary_speaker=True` transcribes the person speaking to your agent and leaves out other voices in the background. `transcribe-stream-1` refuses it.
+- `language_hints=["en"]` names the language you expect, so accented speech is transcribed in the right language. The server currently takes one language code; more than one, or a code it does not support, ends the session with an `invalid_config` error. `transcribe-stream-1` ignores it without an error.
+
+A field you do not pass is not sent. `session_started` shows the settings in effect.
+
+```python
+for event in client.asr.stream_websocket(
+    audio_chunks(),
+    model="transcribe-stream-2",
+    text_format="spoken",
+    primary_speaker=True,
+    language_hints=["en"],
+):
+    if event.type == "session_started":
+        print(event.config["model"])  # the model serving this session
+        print(event.config["language_hints"])  # ['en']
+    elif event.type == "committed":
         print(event.text)
 ```
 
