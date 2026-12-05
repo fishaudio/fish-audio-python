@@ -32,6 +32,7 @@ from httpx_ws import (
     WebSocketSession,
 )
 from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type_hints
+from wsproto.utilities import LocalProtocolError
 
 from fishaudio.core._ws_utils import drain_reader, interrupt_writes
 from fishaudio.core.client_wrapper import _handshake_response, _session_error
@@ -226,6 +227,7 @@ def _configure_event(
 
 
 _NOT_OPEN = "Realtime session is not open"
+_CLOSING = "Failed to send: WebSocket is closing"
 
 
 # Synchronous
@@ -289,6 +291,8 @@ def _send_audio(
             if item:
                 link.send(encode_message(item))
         link.send(_AUDIO_DONE)
+    except LocalProtocolError:
+        return  # already closing: the close decides the outcome, as on TTS
     except BaseException as e:  # noqa: BLE001 - re-raised to the consumer
         if not link.closed:  # otherwise the consumer left: nobody to tell
             failure.append(e)
@@ -443,7 +447,10 @@ class ASRRealtimeStream:
         Raises:
             WebSocketError: If the session is not open (not started yet, or closed)
         """
-        self._link.send(encode_message(message))
+        try:
+            self._link.send(encode_message(message))
+        except LocalProtocolError as e:  # the connection is already closing
+            raise _session_error(WebSocketError(_CLOSING), self._link.handshake) from e
 
     def finalize(self) -> None:
         """Commit the current turn now (push-to-talk: the button was released)."""
@@ -515,6 +522,8 @@ async def _asend_audio(
             if item:
                 await link.send(encode_message(item))
         await link.send(_AUDIO_DONE)
+    except LocalProtocolError:
+        return  # already closing: the close decides the outcome, as on TTS
     finally:
         # A cancelled task leaves an async generator suspended at its yield;
         # close it now rather than whenever the event loop finalizes it.
@@ -817,7 +826,10 @@ class AsyncASRRealtimeStream:
         Raises:
             WebSocketError: If the session is not open (not started yet, or closed)
         """
-        await self._link.send(encode_message(message))
+        try:
+            await self._link.send(encode_message(message))
+        except LocalProtocolError as e:  # the connection is already closing
+            raise _session_error(WebSocketError(_CLOSING), self._link.handshake) from e
 
     async def finalize(self) -> None:
         """Commit the current turn now (push-to-talk: the button was released)."""

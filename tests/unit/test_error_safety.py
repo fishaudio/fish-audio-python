@@ -735,3 +735,137 @@ def test_an_undecodable_tts_message_raises_the_decoders_error(is_async):
         server.close()
     assert isinstance(error, ormsgpack.MsgpackDecodeError), repr(error)
     assert not isinstance(error, FishAudioError)
+
+
+# A write refused because the server is already closing only stops the sender
+
+
+def _started_then_closed(conn: Connection) -> None:
+    conn.recv()  # config
+    conn.send(SESSION_STARTED)
+    conn.close(1000)  # before the client's audio_done
+
+
+def test_sync_asr_ends_normally_when_audio_done_meets_a_normal_close():
+    """The caller holds session_started while httpx-ws's reader thread takes
+    in the server's close; only then does the audio source end, so audio_done
+    is written to a closing connection and wsproto refuses it. As on realtime
+    TTS, the close decides the outcome: a normal end."""
+    import threading
+
+    server = RealtimeServer(_started_then_closed)
+    client = _client(server.url, False)
+    source_may_end = threading.Event()
+
+    def audio() -> Any:
+        source_may_end.wait(5)
+        return
+        yield b""  # a generator
+
+    try:
+        with client.asr.stream_websocket(audio()) as stream:
+            events = [next(stream).type]
+            time.sleep(0.3)  # the close is in; the main loop has not seen it
+            source_may_end.set()
+            time.sleep(0.3)  # audio_done is refused meanwhile
+            events += [event.type for event in stream]
+    finally:
+        _close(client)
+        server.close()
+    assert events == ["session_started"]
+
+
+def test_async_asr_ends_normally_when_audio_done_meets_a_normal_close(monkeypatch):
+    """Async twin. The session loop does not wait for the caller, so the
+    ordering is forced: wsproto refuses audio_done as it does on a closing
+    connection, then the server's normal close arrives."""
+    from httpx_ws import AsyncWebSocketSession
+    from wsproto.utilities import LocalProtocolError
+
+    send_bytes = AsyncWebSocketSession.send_bytes
+
+    async def refusing(self: Any, data: bytes) -> None:
+        if b"audio_done" in data:
+            raise LocalProtocolError("cannot be sent in state REMOTE_CLOSING")
+        await send_bytes(self, data)
+
+    monkeypatch.setattr(AsyncWebSocketSession, "send_bytes", refusing)
+
+    def script(conn: Connection) -> None:
+        conn.recv()  # config
+        conn.send(SESSION_STARTED)
+        time.sleep(0.3)  # after the refused write
+        conn.close(1000)
+
+    server = RealtimeServer(script)
+    client = _client(server.url, True)
+
+    async def audio() -> Any:
+        return
+        yield b""
+
+    try:
+        error = _run_asr(client, audio())
+    finally:
+        _close(client)
+        server.close()
+    assert error is None, repr(error)
+
+
+def _hold_until_close_is_in(script: Any, control: bool) -> Any:
+    """Run sync ASR against ``script``; the caller holds session_started
+    while the close comes in, then the audio source ends (or, with
+    ``control``, the caller calls finalize()). Returns (events, error,
+    control_error)."""
+    import threading
+
+    server = RealtimeServer(script)
+    client = _client(server.url, False)
+    source_may_end = threading.Event()
+    events: list[str] = []
+    error = control_error = None
+
+    def audio() -> Any:
+        source_may_end.wait(5)
+        return
+        yield b""
+
+    try:
+        with client.asr.stream_websocket(audio()) as stream:
+            events.append(next(stream).type)
+            time.sleep(0.3)
+            if control:
+                try:
+                    stream.finalize()
+                except BaseException as e:  # noqa: BLE001
+                    control_error = e
+            source_may_end.set()
+            time.sleep(0.3)
+            events += [event.type for event in stream]
+    except BaseException as e:  # noqa: BLE001
+        error = e
+    finally:
+        _close(client)
+        server.close()
+    return events, error, control_error
+
+
+def test_a_control_message_on_a_closing_sync_asr_session_is_a_websocket_error():
+    events, error, control_error = _hold_until_close_is_in(_started_then_closed, True)
+    assert isinstance(control_error, WebSocketError), repr(control_error)
+    assert control_error.trace_id == "trace-123"
+    assert error is None  # the normal close still decides the outcome
+    assert events == ["session_started"]
+
+
+def test_after_a_refused_audio_done_an_abnormal_close_gives_its_error():
+    from fishaudio import ASRRealtimeError
+
+    def script(conn: Connection) -> None:
+        conn.recv()  # config
+        conn.send(SESSION_STARTED)
+        conn.close(1011, "internal error")
+
+    _, error, _ = _hold_until_close_is_in(script, False)
+    assert isinstance(error, ASRRealtimeError), repr(error)
+    assert error.close_code == 1011
