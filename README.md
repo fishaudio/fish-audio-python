@@ -302,7 +302,9 @@ from fishaudio.exceptions import ASRRealtimeError
 transcript = []
 finished = False
 try:
-    with client.asr.stream_websocket(audio_chunks(), sample_rate=16000, diarize=False) as stream:
+    with client.asr.stream_websocket(
+        audio_chunks(), sample_rate=16000, diarize=False
+    ) as stream:
         for event in stream:
             if event.type == "committed":
                 transcript.append(event.text)
