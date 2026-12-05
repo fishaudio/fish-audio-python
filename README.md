@@ -187,6 +187,25 @@ for chunk in client.tts.stream(text="Long content..."):
 audio = client.tts.stream(text="Hello!").collect()
 ```
 
+With `AsyncFishAudio`, await the call: it returns once the response starts, and the chunks arrive as you iterate.
+
+```python
+import asyncio
+
+from fishaudio import AsyncFishAudio
+
+
+async def main():
+    async with AsyncFishAudio() as client:
+        async with await client.tts.stream(text="Long content...") as stream:
+            with open("output.mp3", "wb") as f:
+                async for chunk in stream:
+                    f.write(chunk)
+
+
+asyncio.run(main())
+```
+
 **Word-level timestamps:**
 
 ```python
@@ -273,7 +292,35 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-With `AsyncFishAudio`, pass an async iterator and use `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. Trust the transcript only after `session_done`: a stream that ends without it may be missing turns.
+
+```python
+from fishaudio.exceptions import FishAudioError
+
+transcript = []
+finished = False
+try:
+    with client.asr.stream_websocket(
+        audio_chunks(), sample_rate=16000, diarize=False
+    ) as stream:
+        for event in stream:
+            if event.type == "committed":
+                transcript.append(event.text)
+            elif event.type == "error":  # recoverable: the session goes on
+                print(f"Warning: {event.error_type}: {event.message}")
+            elif event.type == "session_done":
+                finished = True
+except FishAudioError as e:  # the session ended with an error
+    print(f"Failed: {e} (trace id {e.trace_id})")
+    raise
+
+if finished:
+    print(" ".join(transcript))
+else:
+    print("The session ended without session_done: the transcript may be incomplete")
+```
+
+With `AsyncFishAudio`, pass an async iterator and use `async with` and `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
 
 [Learn more](https://docs.fish.audio/features/speech-to-text/realtime)
 
