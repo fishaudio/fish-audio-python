@@ -292,7 +292,7 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. The session ends with `session_done`; a connection that closes before it, even normally, raises `ASRRealtimeError` with `close_code`, after the events that did arrive. So a loop that ends without an exception has the whole transcript.
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. The session ends with `session_done`; a connection that closes before it, even normally, raises `ASRRealtimeError` with `close_code`, after the events that did arrive. So a loop that you did not stop yourself (by leaving it, `close()` or a time limit) and that ends without an exception has the whole transcript.
 
 ```python
 from fishaudio.exceptions import FishAudioError
@@ -305,7 +305,9 @@ try:
         for event in stream:
             if event.type == "committed":
                 # degraded: the final pass failed and the text is the turn's last draft
-                transcript.append(event.text + (" [?]" if event.degraded else ""))
+                transcript.append(
+                    event.text + (" (last draft)" if event.degraded else "")
+                )
             elif event.type == "error":  # recoverable: the session goes on
                 print(f"Warning: {event.error_type}: {event.message}")
 except FishAudioError as e:  # the session ended with an error
@@ -315,7 +317,7 @@ except FishAudioError as e:  # the session ended with an error
 print(" ".join(transcript))
 ```
 
-The client's `timeout` covers HTTP requests and the WebSocket handshake, not a session in progress. To put a time limit on a session, use `asyncio.timeout` (Python 3.11+) with `AsyncFishAudio`, which raises `TimeoutError`, or with `FishAudio` call `stream.close()` from a timer thread, which ends the loop without an error:
+The client's `timeout` covers HTTP requests and the WebSocket handshake, not a session in progress. To put a time limit on a session, use `asyncio.timeout` (Python 3.11+) with `AsyncFishAudio`, which raises `TimeoutError`, or with `FishAudio` call `stream.close()` from a timer thread, which ends the loop without an error. Either way you keep only what arrived before the limit:
 
 ```python
 import asyncio

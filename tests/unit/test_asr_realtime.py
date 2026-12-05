@@ -1533,3 +1533,66 @@ def test_sync_close_from_another_thread_ends_the_loop():
         conn = server.stop()
     assert conn.close_code == 1000
     assert wait_for_no_sender_threads()
+
+
+def test_sync_reader_meeting_a_close_in_progress_ends_without_an_error(monkeypatch):
+    """close() from a timer while the reader is between events runs the
+    session's cleanup; a read that comes during it waits and then ends."""
+    drain = asr_realtime.drain_reader
+    cleaning = threading.Event()
+
+    def slow_drain(ws):
+        cleaning.set()
+        time.sleep(0.3)
+        drain(ws)
+
+    monkeypatch.setattr(asr_realtime, "drain_reader", slow_drain)
+    with serving(open_ended_script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        assert next(stream).type == "session_started"
+        closer = threading.Thread(target=stream.close)
+        closer.start()
+        assert cleaning.wait(5)  # close() is running the cleanup now
+        assert list(stream) == []  # waits for it, then ends: no ValueError
+        closer.join(5)
+        server.stop()
+
+
+def test_sync_server_close_after_close_was_requested_is_no_error(monkeypatch):
+    """The caller's stop wins over what the server does afterwards."""
+    monkeypatch.setattr(asr_realtime, "_POLL_SECONDS", 5)  # stay in receive
+    server_may_close = threading.Event()
+
+    def script(conn):
+        open_ended_script(conn)
+        server_may_close.wait(5)
+        conn.close(1000)
+
+    with serving(script) as (server, client):
+        stream = client.asr.stream_websocket(endless_audio())
+        errors = []
+        committed = threading.Event()
+
+        def consume():
+            try:
+                for event in stream:
+                    if event.type == "committed":
+                        committed.set()
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        reader = threading.Thread(target=consume)
+        reader.start()
+        assert committed.wait(5)
+        closer = threading.Thread(target=stream.close)
+        closer.start()
+        deadline = time.monotonic() + 5
+        while not stream._link.stop_requested:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        server_may_close.set()  # the close arrives after the stop request
+        closer.join(5)
+        reader.join(5)
+        assert not reader.is_alive()
+        assert errors == []
+        server.stop()
