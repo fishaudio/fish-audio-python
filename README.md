@@ -187,6 +187,25 @@ for chunk in client.tts.stream(text="Long content..."):
 audio = client.tts.stream(text="Hello!").collect()
 ```
 
+With `AsyncFishAudio`, await the call: it returns once the response starts, and the chunks arrive as you iterate.
+
+```python
+import asyncio
+
+from fishaudio import AsyncFishAudio
+
+
+async def main():
+    async with AsyncFishAudio() as client:
+        async with await client.tts.stream(text="Long content...") as stream:
+            with open("output.mp3", "wb") as f:
+                async for chunk in stream:
+                    f.write(chunk)
+
+
+asyncio.run(main())
+```
+
 **Word-level timestamps:**
 
 ```python
@@ -274,6 +293,30 @@ for event in client.asr.stream_websocket(
 ```
 
 With `AsyncFishAudio`, pass an async iterator and use `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
+
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises `ASRRealtimeError`. Trust the transcript only after `session_done`: a stream that ends without it, for example because you left the loop, may be missing turns.
+
+```python
+from fishaudio.exceptions import ASRRealtimeError
+
+transcript = []
+finished = False
+try:
+    with client.asr.stream_websocket(audio_chunks(), sample_rate=16000, diarize=False) as stream:
+        for event in stream:
+            if event.type == "committed":
+                transcript.append(event.text)
+            elif event.type == "error":  # recoverable: the session goes on
+                print(f"Warning: {event.error_type}: {event.message}")
+            elif event.type == "session_done":
+                finished = True
+except ASRRealtimeError as e:  # the session ended with an error
+    print(f"Failed: {e.error_type} (trace id {e.trace_id})")
+    raise
+
+if finished:
+    print(" ".join(transcript))
+```
 
 [Learn more](https://docs.fish.audio/features/speech-to-text/realtime)
 
