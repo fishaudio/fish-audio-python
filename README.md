@@ -470,12 +470,25 @@ except FishAudioError as e:
 | Left as they were: a response body httpx cannot decode (for example broken gzip) | `httpx.DecodingError` |
 | Left as they were: a WebSocket message the SDK cannot decode | the decoder's own error, not a `FishAudioError`: for example `ormsgpack.MsgpackDecodeError`, or pydantic's `ValidationError` for a transcription event that does not match its model |
 
-Code written for earlier versions keeps working. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
+Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
 
 - A connection that fails, breaks or times out is also the httpx class raised before, for example `httpx.ConnectError`, `httpx.ConnectTimeout` or `httpx.ReadError`, with `e.request`.
 - A refused `tts.stream_websocket` handshake is also an `httpx_ws.WebSocketUpgradeError`, with `e.response`. A refused `asr.stream_websocket` handshake raises the status class alone, as before.
-- A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause.
+- A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause, and a text message where audio was expected is also an `httpx_ws.WebSocketInvalidTypeReceived`.
 - A `WebSocketConnectionError` is an `httpx.TransportError`, so `except httpx.TransportError` (or `httpx.HTTPError`) around a WebSocket stream now catches a lost connection too. Its `e.request` is the handshake request.
+
+Catching those httpx and httpx-ws classes is deprecated and will stop working in a later release. Catch the SDK's classes instead:
+
+| Deprecated | Use instead |
+|---|---|
+| `except httpx_ws.WebSocketUpgradeError as e:` `e.response.status_code` | `except APIError as e:` `e.status` (or the class for the status, such as `AuthenticationError`) |
+| `e.response.headers["x-fish-trace-id"]` on a refused handshake | `e.trace_id`, or `e.headers` |
+| `except httpx.ConnectError` / `httpx.ReadError` / `httpx.RemoteProtocolError` | `except APIConnectionError` |
+| `except httpx.ConnectTimeout` / `httpx.ReadTimeout` | `except APITimeoutError` |
+| `except httpx_ws.WebSocketNetworkError` around `tts.stream_websocket` | `except WebSocketConnectionError` |
+| `except httpx_ws.WebSocketInvalidTypeReceived` around `tts.stream_websocket` | `except WebSocketError` |
+
+`APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
 
 The original exception is the error's `__cause__`. A pickled error leaves out the request, which holds your API key: after unpickling, `e.response.status_code` and `e.response.headers` work and `e.request` raises.
 
