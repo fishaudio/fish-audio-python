@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import pickle
 import socket
+import time
 from typing import Any
 
 import httpx
@@ -28,6 +29,7 @@ from fishaudio import (
     TextEvent,
     WebSocketConnectionError,
     WebSocketError,
+    WebSocketOptions,
 )
 
 from .realtime_server import SESSION_STARTED, Connection, RealtimeServer
@@ -525,3 +527,91 @@ def test_the_async_signature_accepts_a_single_event():
         accepted = typing.get_args(hints["text_stream"])
         assert TextEvent in accepted, cls
         assert FlushEvent in accepted, cls
+
+
+# 4. A keepalive ping the server does not answer is a lost connection
+
+
+def _silent_tts(conn: Connection) -> None:
+    conn.recv()  # start; then read nothing, so no ping is answered
+    time.sleep(3)
+
+
+def _silent_asr(conn: Connection) -> None:
+    conn.recv()  # config
+    conn.send(SESSION_STARTED)
+    time.sleep(3)
+
+
+@pytest.mark.parametrize("path", ["tts", "async tts", "asr", "async asr"])
+def test_an_unanswered_keepalive_is_a_lost_connection(path):
+    is_async = path.startswith("async")
+    is_asr = path.endswith("asr")
+    server = RealtimeServer(_silent_asr if is_asr else _silent_tts)
+    cls = AsyncFishAudio if is_async else FishAudio
+    client = cls(api_key=SECRET, base_url=server.url)
+    options = WebSocketOptions(
+        keepalive_ping_interval_seconds=0.1, keepalive_ping_timeout_seconds=0.1
+    )
+    item: Any = b"\x00\x00" if is_asr else "Hello"
+
+    async def slow_async() -> Any:
+        yield item
+        await asyncio.sleep(5)
+
+    def slow_sync() -> Any:
+        yield item
+        time.sleep(5)
+
+    source = slow_async() if is_async else slow_sync()
+    try:
+        if is_asr:
+            if is_async:
+
+                async def go() -> Any:
+                    try:
+                        async with client.asr.stream_websocket(
+                            source, ws_options=options
+                        ) as stream:
+                            async for _ in stream:
+                                pass
+                    except BaseException as e:  # noqa: BLE001
+                        return e
+                    return None
+
+                error = asyncio.run(asyncio.wait_for(go(), 10))
+            else:
+                try:
+                    with client.asr.stream_websocket(source, ws_options=options) as s:
+                        for _ in s:
+                            pass
+                    error = None
+                except BaseException as e:  # noqa: BLE001
+                    error = e
+        elif is_async:
+
+            async def go() -> Any:
+                stream = client.tts.stream_websocket(source, ws_options=options)
+                try:
+                    async for _ in stream:
+                        pass
+                except BaseException as e:  # noqa: BLE001
+                    return e
+                finally:
+                    await stream.aclose()
+                return None
+
+            error = asyncio.run(asyncio.wait_for(go(), 10))
+        else:
+            try:
+                for _ in client.tts.stream_websocket(source, ws_options=options):
+                    pass
+                error = None
+            except BaseException as e:  # noqa: BLE001
+                error = e
+    finally:
+        _close(client)
+        server.close()
+    assert isinstance(error, WebSocketConnectionError), repr(error)
+    assert not isinstance(error, httpx.TimeoutException)
+    assert error.trace_id == "trace-123"
