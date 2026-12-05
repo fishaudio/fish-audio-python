@@ -23,6 +23,7 @@ from fishaudio import (
     FishAudio,
     WebSocketError,
 )
+from fishaudio.core._ws_utils import _socket
 from fishaudio.core.client_wrapper import USER_AGENT
 from fishaudio.resources import asr_realtime
 from fishaudio.resources.asr import _realtime_config
@@ -1501,6 +1502,64 @@ class TestAsyncSession:
                 await asyncio.wait_for(stream.aclose(), 2)
             finally:
                 release.set()
+            await astop(server)
+
+    async def test_aclose_during_cleanup_is_bounded_by_a_stuck_write(self):
+        """aclose() that lands while the session cleans up its audio source,
+        with a control message stuck in a write to a peer that stopped
+        reading: it still returns promptly and the connection is dropped."""
+        announce, release = threading.Event(), threading.Event()
+        cleanup_started = asyncio.Event()
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv()  # first chunk
+            assert announce.wait(5)
+            conn.send(SESSION_DONE)
+            release.wait(10)  # stops reading
+
+        async def audio():
+            try:
+                yield CHUNK
+                await asyncio.sleep(10)
+            finally:
+                cleanup_started.set()
+                await asyncio.sleep(0.2)  # a source that takes a moment to close
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            sockets = []
+            connect = stream._connect
+
+            @contextlib.asynccontextmanager
+            async def connect_and_keep_the_socket():
+                async with connect() as ws:
+                    sockets.append(_socket(ws))
+                    yield ws
+
+            stream._connect = connect_and_keep_the_socket
+            closer = control = None
+            try:
+                assert (await stream.__anext__()).type == "session_started"
+                control = asyncio.create_task(stream.configure(terms=["x" * 4_000_000]))
+                await asyncio.sleep(0.2)
+                assert not control.done()  # stuck: the peer is not reading
+                announce.set()
+                assert (await stream.__anext__()).type == "session_done"
+                await cleanup_started.wait()
+                closer = asyncio.ensure_future(stream.aclose())
+                done, _ = await asyncio.wait({closer}, timeout=2)
+                assert done, "aclose() waited for the peer to read again"
+                assert closer.result() is None
+                assert stream._task is not None and stream._task.done()
+                assert sockets[0].fileno() == -1  # dropped while the peer is stalled
+            finally:
+                release.set()
+                # Both return once the peer reads again, if they were stuck.
+                await asyncio.gather(
+                    *filter(None, [closer, control]), return_exceptions=True
+                )
             await astop(server)
 
 

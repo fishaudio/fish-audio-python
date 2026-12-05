@@ -43,7 +43,11 @@ from fishaudio.exceptions import (
     WebSocketConnectionError,
     WebSocketError,
 )
-from fishaudio.resources.realtime import _connection_lost
+from fishaudio.resources.realtime import (
+    AsyncTTSAudioStream,
+    TTSAudioStream,
+    _connection_lost,
+)
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
@@ -330,7 +334,11 @@ def _send_audio(
     finally:
         # Closed here, by the thread that runs it: a generator cannot be closed
         # from another thread while it is executing.
-        if inspect.isgenerator(audio_stream):
+        # A native generator, or a TTS audio stream (the SDK's own); another
+        # iterable stays the caller's.
+        if inspect.isgenerator(audio_stream) or isinstance(
+            audio_stream, TTSAudioStream
+        ):
             try:
                 audio_stream.close()
             except Exception:
@@ -617,7 +625,9 @@ async def _asend_audio(
     finally:
         # A cancelled task leaves an async generator suspended at its yield;
         # close it now rather than whenever the event loop finalizes it.
-        if inspect.isasyncgen(audio_stream):
+        if inspect.isasyncgen(audio_stream) or isinstance(
+            audio_stream, AsyncTTSAudioStream
+        ):  # a native async generator, or a TTS audio stream (the SDK's own)
             try:
                 await audio_stream.aclose()
             except Exception:
@@ -729,11 +739,18 @@ async def _run_session(
                 error = e
             finally:
                 link.close()
+                # aclose() can cancel this task during the cleanup below. The
+                # bounded close must still run: without it, leaving the block
+                # closes the connection with no time limit.
+                cancelled: Optional[asyncio.CancelledError] = None
                 if sender is not None:
                     sender.cancel()
                     # Bounded: an audio stream whose cleanup never finishes must
                     # not keep the connection open and the consumer waiting.
-                    await asyncio.wait({sender}, timeout=_SENDER_CLEANUP_SECONDS)
+                    try:
+                        await asyncio.wait({sender}, timeout=_SENDER_CLEANUP_SECONDS)
+                    except asyncio.CancelledError as e:
+                        cancelled = e
                     sender.add_done_callback(_retrieve_exception)
                 # The close frame is a write like any other: it does not finish
                 # while the server is not reading, or while a control message
@@ -741,8 +758,12 @@ async def _run_session(
                 # leaving the block then closes the transport without the frame.
                 try:
                     await asyncio.wait_for(ws.close(), _CLOSE_WRITE_SECONDS)
+                except asyncio.CancelledError as e:
+                    cancelled = cancelled or e
                 except Exception:  # includes the timeout
                     logger.debug("Close frame was not sent", exc_info=True)
+                if cancelled is not None:
+                    raise cancelled  # the original: AnyIO tells its own cancels by it
     except Exception as e:  # noqa: BLE001 - re-raised to the consumer
         if error is None and link.handshake is not None:
             # Left the open connection: httpx-ws's own background task failed
@@ -922,7 +943,17 @@ class AsyncASRRealtimeStream:
         self._drop_getter()
         if self._task is not None:
             self._task.cancel()
-            await asyncio.wait({self._task})
+            while not self._task.done():
+                # The caller has stopped reading: drop what is queued, so that
+                # a session that has already taken its cancel never waits for
+                # room in the queue for its end marker.
+                self._drop_queued()
+                await asyncio.wait({self._task}, timeout=_POLL_SECONDS)
+
+    def _drop_queued(self) -> None:
+        events = self._events
+        while events is not None and not events.empty():
+            events.get_nowait()
 
     def __del__(self) -> None:
         if getattr(self, "_getter", None) is not None:
