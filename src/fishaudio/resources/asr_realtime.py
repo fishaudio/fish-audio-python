@@ -9,6 +9,7 @@ import logging
 import queue
 import threading
 import time
+import warnings
 from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
     AsyncIterable,
     Generator,
@@ -76,6 +77,7 @@ from fishaudio.types.asr_realtime import (
     ASRUserTurnTakenEvent,
     ASRVadEvent,
 )
+from fishaudio.types.shared import _stacklevel_outside_package
 
 logger = logging.getLogger(__name__)
 
@@ -345,14 +347,43 @@ def _send_audio(
                 logger.debug("Closing the audio stream failed", exc_info=True)
 
 
+# An earlier name of transcribe-stream-1 that the API still takes.
+_STREAM_1_LEGACY_NAME = "transcribe-1-pro-realtime"
+
+
+def _warn_if_other_model(asked: Optional[str], started: ASRSessionStartedEvent) -> None:
+    """Emit a UserWarning when another model than ``asked`` serves the session.
+
+    The API does not refuse a model name it does not know: it serves the
+    session with transcribe-stream-1 and bills it as such, so a misspelled
+    name would otherwise go unnoticed. The legacy name of transcribe-stream-1
+    is served by it on purpose. ``asked`` is None when the stream was built
+    without a model; nothing is compared then.
+    """
+    served = (started.config or {}).get("model")
+    if asked is None or not isinstance(served, str) or served == asked:
+        return
+    if asked == _STREAM_1_LEGACY_NAME and served == "transcribe-stream-1":
+        return
+    warnings.warn(
+        f"The realtime speech-to-text session was asked for model {asked!r} "
+        f"and is served by {served!r}: the API serves a model name it does "
+        "not know with transcribe-stream-1. Check the spelling of the model "
+        "argument.",
+        UserWarning,
+        stacklevel=_stacklevel_outside_package(),
+    )
+
+
 def _iter_session(
     link: _Link,
     connect: Callable[[], AbstractContextManager[WebSocketSession]],
     config: bytes,
     audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
+    model: Optional[str] = None,
 ) -> Generator[ASRRealtimeEvent, None, None]:
     try:
-        yield from _run_session_sync(link, connect, config, audio_stream)
+        yield from _run_session_sync(link, connect, config, audio_stream, model)
     except Exception:
         if link.stop_requested:
             # The caller stopped the session (close(), possibly from another
@@ -366,6 +397,7 @@ def _run_session_sync(
     connect: Callable[[], AbstractContextManager[WebSocketSession]],
     config: bytes,
     audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
+    model: Optional[str] = None,
 ) -> Generator[ASRRealtimeEvent, None, None]:
     protocol = _Protocol()
     failure: list[BaseException] = []
@@ -418,6 +450,7 @@ def _run_session_sync(
                 if link.stop_requested:
                     return
                 if isinstance(event, ASRSessionStartedEvent) and sender is None:
+                    _warn_if_other_model(model, event)
                     link.open(ws)
                     sender = threading.Thread(
                         target=_send_audio,
@@ -474,6 +507,8 @@ class ASRRealtimeStream:
         connect: Callable[[], AbstractContextManager[WebSocketSession]],
         config: ASRRealtimeConfig,
         audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
+        *,
+        model: Optional[str] = None,
     ):
         # The generator must not reference this object: it is closed, and the
         # connection with it, as soon as the stream is garbage collected.
@@ -482,7 +517,7 @@ class ASRRealtimeStream:
         # another thread never runs the generator at the same time.
         self._lock = threading.RLock()
         self._events = _iter_session(
-            self._link, connect, encode_config(config), audio_stream
+            self._link, connect, encode_config(config), audio_stream, model
         )
 
     @property
@@ -807,8 +842,12 @@ class AsyncASRRealtimeStream:
         connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
         config: ASRRealtimeConfig,
         audio_stream: AsyncIterable[Union[bytes, ASRRealtimeControl]],
+        *,
+        model: Optional[str] = None,
     ):
         self._link = _AsyncLink()
+        self._model = model
+        self._model_checked = False
         self._connect = connect
         self._config = encode_config(config)
         self._audio_stream = audio_stream
@@ -892,6 +931,17 @@ class AsyncASRRealtimeStream:
             if item.error is not None:
                 raise item.error
             raise StopAsyncIteration
+        if isinstance(item, ASRSessionStartedEvent) and not self._model_checked:
+            # Here, not in the session task, so the warning points at the
+            # caller's loop.
+            self._model_checked = True
+            try:
+                _warn_if_other_model(self._model, item)
+            except BaseException:
+                # Warnings turned into errors: the read fails, so the session
+                # must not go on sending audio behind it.
+                await self.aclose()
+                raise
         return item
 
     async def _next_item(self) -> Union[ASRRealtimeEvent, _End, None]:

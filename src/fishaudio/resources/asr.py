@@ -310,7 +310,7 @@ class ASRClient:
         primary_speaker: Optional[bool] = None,
         language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
-        model: str = "transcribe-stream-1",
+        model: str = "transcribe-stream-2",
         ws_options: Optional[WebSocketOptions] = None,
     ) -> ASRRealtimeStream:
         """
@@ -364,10 +364,12 @@ class ASRClient:
                 the value in config; the field is sent only when it ends up set
                 (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
-            model: Realtime speech-to-text model: "transcribe-stream-2"
-                (recommended) or "transcribe-stream-1" (the default). Any other value gets a
-                transcribe-stream-1 session; the started event's
-                ``config["model"]`` names the model that serves the session
+            model: Realtime speech-to-text model: "transcribe-stream-2" (the
+                default) or "transcribe-stream-1". Any other value gets a
+                transcribe-stream-1 session, without an error from the API;
+                the started event's ``config["model"]`` names the model that
+                serves the session, and the SDK emits a UserWarning when the
+                API did not know the name and another model serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 See WebSocketOptions class for available parameters.
 
@@ -444,6 +446,7 @@ class ASRClient:
                 language_hints=language_hints,
             ),
             audio_stream,
+            model=model,
         )
 
 
@@ -595,7 +598,7 @@ class AsyncASRClient:
         primary_speaker: Optional[bool] = None,
         language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
-        model: str = "transcribe-stream-1",
+        model: str = "transcribe-stream-2",
         ws_options: Optional[WebSocketOptions] = None,
     ) -> AsyncASRRealtimeStream:
         """
@@ -649,10 +652,12 @@ class AsyncASRClient:
                 the value in config; the field is sent only when it ends up set
                 (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
-            model: Realtime speech-to-text model: "transcribe-stream-2"
-                (recommended) or "transcribe-stream-1" (the default). Any other value gets a
-                transcribe-stream-1 session; the started event's
-                ``config["model"]`` names the model that serves the session
+            model: Realtime speech-to-text model: "transcribe-stream-2" (the
+                default) or "transcribe-stream-1". Any other value gets a
+                transcribe-stream-1 session, without an error from the API;
+                the started event's ``config["model"]`` names the model that
+                serves the session, and the SDK emits a UserWarning when the
+                API did not know the name and another model serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 See WebSocketOptions class for available parameters.
 
@@ -729,4 +734,5 @@ class AsyncASRClient:
                 language_hints=language_hints,
             ),
             audio_stream,
+            model=model,
         )

@@ -7,8 +7,10 @@ ordering of messages and how the connection is closed.
 
 import asyncio
 import contextlib
+import inspect
 import threading
 import time
+import warnings
 from unittest.mock import patch
 
 import ormsgpack
@@ -494,7 +496,7 @@ class TestSyncSession:
 
         assert conn.path == "/v1/asr/realtime"
         assert conn.headers["authorization"] == "Bearer test-key"
-        assert conn.headers["model"] == "transcribe-stream-1"
+        assert conn.headers["model"] == "transcribe-stream-2"
         assert conn.headers["user-agent"] == USER_AGENT
         assert conn.received == [
             {
@@ -1046,7 +1048,7 @@ class TestAsyncSession:
         assert events[3].text == "What's the weather like?"
         assert conn.path == "/v1/asr/realtime"
         assert conn.headers["authorization"] == "Bearer test-key"
-        assert conn.headers["model"] == "transcribe-stream-1"
+        assert conn.headers["model"] == "transcribe-stream-2"
         assert conn.received == [
             {
                 "type": "config",
@@ -1937,3 +1939,144 @@ def test_sync_close_from_inside_a_read_on_the_same_thread_does_not_raise():
             assert list(stream) == []
         assert server.stop().close_code == 1000
     assert wait_for_no_sender_threads()
+
+
+# The default model, and the warning when another model serves the session.
+# The fake server answers as the API does: transcribe-stream-2 when the model
+# header names it exactly, transcribe-stream-1 for anything else.
+MODEL_WARNING = "is served by 'transcribe-stream-1'"
+
+
+def _model_warnings(caught):
+    return [w for w in caught if "served by" in str(w.message)]
+
+
+class TestDefaultModelAndOtherModelWarning:
+    def test_the_default_model_is_stream_2(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with serving(transcribe_script) as (server, client):
+                events = list(client.asr.stream_websocket(iter([CHUNK])))
+            conn = server.stop()
+
+        assert conn.headers["model"] == "transcribe-stream-2"
+        assert events[0].config["model"] == "transcribe-stream-2"
+        assert _model_warnings(caught) == []
+
+    def test_no_warning_for_the_legacy_name_of_stream_1(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with serving(transcribe_script) as (server, client):
+                events = list(
+                    client.asr.stream_websocket(
+                        iter([CHUNK]), model="transcribe-1-pro-realtime"
+                    )
+                )
+            server.stop()
+
+        assert events[0].config["model"] == "transcribe-stream-1"
+        assert _model_warnings(caught) == []
+
+    @pytest.mark.parametrize("model", ["transcribe-stream-1", "transcribe-stream-2"])
+    def test_no_warning_when_served_by_the_model_asked_for(self, model):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with serving(transcribe_script) as (server, client):
+                events = list(client.asr.stream_websocket(iter([CHUNK]), model=model))
+            server.stop()
+
+        assert events[0].config["model"] == model
+        assert _model_warnings(caught) == []
+
+    def test_a_misspelled_model_warns_once_at_the_callers_line(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with serving(transcribe_script) as (server, client):
+                stream = client.asr.stream_websocket(
+                    iter([CHUNK]), model="transcribe-steam-2"
+                )
+                line = inspect.currentframe().f_lineno + 1
+                events = list(stream)
+            conn = server.stop()
+
+        assert conn.headers["model"] == "transcribe-steam-2"
+        assert events[-1].type == "session_done"
+        (warning,) = _model_warnings(caught)
+        assert warning.category is UserWarning
+        assert "'transcribe-steam-2'" in str(warning.message)
+        assert MODEL_WARNING in str(warning.message)
+        assert (warning.filename, warning.lineno) == (__file__, line)
+
+    async def test_the_default_model_is_stream_2_async(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            async with aserving(transcribe_script) as (server, client):
+                events = [
+                    event
+                    async for event in client.asr.stream_websocket(aiter_chunks(CHUNK))
+                ]
+                conn = await astop(server)
+
+        assert conn.headers["model"] == "transcribe-stream-2"
+        assert events[0].config["model"] == "transcribe-stream-2"
+        assert _model_warnings(caught) == []
+
+    async def test_a_misspelled_model_warns_once_at_the_callers_line_async(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            async with aserving(transcribe_script) as (server, client):
+                stream = client.asr.stream_websocket(
+                    aiter_chunks(CHUNK), model="transcribe-steam-2"
+                )
+                line = inspect.currentframe().f_lineno + 1
+                events = [event async for event in stream]
+                await astop(server)
+
+        assert events[-1].type == "session_done"
+        (warning,) = _model_warnings(caught)
+        assert warning.category is UserWarning
+        assert MODEL_WARNING in str(warning.message)
+        assert (warning.filename, warning.lineno) == (__file__, line)
+
+    def test_the_warning_as_an_error_ends_the_session_and_closes_it(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with serving(transcribe_script) as (server, client):
+                stream = client.asr.stream_websocket(
+                    iter([CHUNK]), model="transcribe-steam-2"
+                )
+                with pytest.raises(UserWarning, match="transcribe-steam-2"):
+                    list(stream)
+            server.stop()
+        assert wait_for_no_sender_threads()
+
+    async def test_the_warning_as_an_error_stops_the_async_session(self):
+        """The read fails, and no audio is sent behind it."""
+        more_audio = asyncio.Event()
+
+        async def audio():
+            yield CHUNK
+            await more_audio.wait()
+            yield CHUNK
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.wait_gone()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            async with aserving(script) as (server, client):
+                stream = client.asr.stream_websocket(
+                    audio(), model="transcribe-steam-2"
+                )
+                with pytest.raises(UserWarning, match="transcribe-steam-2"):
+                    await stream.__anext__()
+                # The caller keeps the stream; the session must be over anyway.
+                more_audio.set()
+                with pytest.raises(StopAsyncIteration):
+                    await stream.__anext__()
+                conn = await astop(server)
+
+        # At most the chunk sent before the read failed; never the later one.
+        assert len([m for m in conn.received if m["type"] == "audio"]) <= 1
