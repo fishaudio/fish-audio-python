@@ -364,8 +364,8 @@ class ASRClient:
                 the value in config; the field is sent only when it ends up set
                 (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
-            model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
-                the default) or "transcribe-stream-2". Any other value gets a
+            model: Realtime speech-to-text model: "transcribe-stream-2"
+                (recommended) or "transcribe-stream-1" (the default). Any other value gets a
                 transcribe-stream-1 session; the started event's
                 ``config["model"]`` names the model that serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
@@ -649,8 +649,8 @@ class AsyncASRClient:
                 the value in config; the field is sent only when it ends up set
                 (overrides config.language_hints if provided)
             config: Session configuration (audio, turn detection, results, context)
-            model: Realtime speech-to-text model: "transcribe-stream-1" (Preview,
-                the default) or "transcribe-stream-2". Any other value gets a
+            model: Realtime speech-to-text model: "transcribe-stream-2"
+                (recommended) or "transcribe-stream-1" (the default). Any other value gets a
                 transcribe-stream-1 session; the started event's
                 ``config["model"]`` names the model that serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
