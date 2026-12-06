@@ -368,8 +368,8 @@ class ASRClient:
                 default) or "transcribe-stream-1". Any other value gets a
                 transcribe-stream-1 session, without an error from the API;
                 the started event's ``config["model"]`` names the model that
-                serves the session, and the SDK emits a UserWarning when it
-                is not the model asked for
+                serves the session, and the SDK emits a UserWarning when the
+                API did not know the name and another model serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 See WebSocketOptions class for available parameters.
 
@@ -656,8 +656,8 @@ class AsyncASRClient:
                 default) or "transcribe-stream-1". Any other value gets a
                 transcribe-stream-1 session, without an error from the API;
                 the started event's ``config["model"]`` names the model that
-                serves the session, and the SDK emits a UserWarning when it
-                is not the model asked for
+                serves the session, and the SDK emits a UserWarning when the
+                API did not know the name and another model serves the session
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 See WebSocketOptions class for available parameters.
 

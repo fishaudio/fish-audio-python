@@ -7,6 +7,7 @@ ordering of messages and how the connection is closed.
 
 import asyncio
 import contextlib
+import inspect
 import threading
 import time
 import warnings
@@ -1994,15 +1995,17 @@ class TestDefaultModelAndOtherModelWarning:
                 stream = client.asr.stream_websocket(
                     iter([CHUNK]), model="transcribe-steam-2"
                 )
+                line = inspect.currentframe().f_lineno + 1
                 events = list(stream)
-            server.stop()
+            conn = server.stop()
 
+        assert conn.headers["model"] == "transcribe-steam-2"
         assert events[-1].type == "session_done"
         (warning,) = _model_warnings(caught)
         assert warning.category is UserWarning
         assert "'transcribe-steam-2'" in str(warning.message)
         assert MODEL_WARNING in str(warning.message)
-        assert warning.filename == __file__
+        assert (warning.filename, warning.lineno) == (__file__, line)
 
     async def test_the_default_model_is_stream_2_async(self):
         with warnings.catch_warnings(record=True) as caught:
@@ -2022,19 +2025,18 @@ class TestDefaultModelAndOtherModelWarning:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             async with aserving(transcribe_script) as (server, client):
-                events = [
-                    event
-                    async for event in client.asr.stream_websocket(
-                        aiter_chunks(CHUNK), model="transcribe-steam-2"
-                    )
-                ]
+                stream = client.asr.stream_websocket(
+                    aiter_chunks(CHUNK), model="transcribe-steam-2"
+                )
+                line = inspect.currentframe().f_lineno + 1
+                events = [event async for event in stream]
                 await astop(server)
 
         assert events[-1].type == "session_done"
         (warning,) = _model_warnings(caught)
         assert warning.category is UserWarning
         assert MODEL_WARNING in str(warning.message)
-        assert warning.filename == __file__
+        assert (warning.filename, warning.lineno) == (__file__, line)
 
     def test_the_warning_as_an_error_ends_the_session_and_closes_it(self):
         with warnings.catch_warnings():
@@ -2047,3 +2049,34 @@ class TestDefaultModelAndOtherModelWarning:
                     list(stream)
             server.stop()
         assert wait_for_no_sender_threads()
+
+    async def test_the_warning_as_an_error_stops_the_async_session(self):
+        """The read fails, and no audio is sent behind it."""
+        more_audio = asyncio.Event()
+
+        async def audio():
+            yield CHUNK
+            await more_audio.wait()
+            yield CHUNK
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.wait_gone()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            async with aserving(script) as (server, client):
+                stream = client.asr.stream_websocket(
+                    audio(), model="transcribe-steam-2"
+                )
+                with pytest.raises(UserWarning, match="transcribe-steam-2"):
+                    await stream.__anext__()
+                # The caller keeps the stream; the session must be over anyway.
+                more_audio.set()
+                with pytest.raises(StopAsyncIteration):
+                    await stream.__anext__()
+                conn = await astop(server)
+
+        # At most the chunk sent before the read failed; never the later one.
+        assert len([m for m in conn.received if m["type"] == "audio"]) <= 1

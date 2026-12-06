@@ -935,7 +935,13 @@ class AsyncASRRealtimeStream:
             # Here, not in the session task, so the warning points at the
             # caller's loop.
             self._model_checked = True
-            _warn_if_other_model(self._model, item)
+            try:
+                _warn_if_other_model(self._model, item)
+            except BaseException:
+                # Warnings turned into errors: the read fails, so the session
+                # must not go on sending audio behind it.
+                await self.aclose()
+                raise
         return item
 
     async def _next_item(self) -> Union[ASRRealtimeEvent, _End, None]:
