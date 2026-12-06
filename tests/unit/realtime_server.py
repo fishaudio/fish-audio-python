@@ -196,6 +196,12 @@ class Connection:
         raise TimeoutError("the client's writes did not stall")
 
     def send(self, message: dict[str, Any]) -> None:
+        if message is SESSION_STARTED:
+            # As the API does: transcribe-stream-2 when the header names it
+            # exactly, transcribe-stream-1 for any other value or none.
+            asked = self.headers.get("model")
+            served = asked if asked == "transcribe-stream-2" else "transcribe-stream-1"
+            message = {**message, "config": {**message["config"], "model": served}}
         self._write(BytesMessage(data=ormsgpack.packb(message)))
 
     def send_raw(self, data: bytes) -> None:
