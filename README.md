@@ -267,7 +267,7 @@ The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (spea
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/speech-to-text)
 
-**Realtime:** stream live audio and get the transcript turn by turn, with `transcribe-stream-1` (Preview, the default) or `transcribe-stream-2`. Send 16-bit mono PCM in 20–40 ms chunks as you capture it:
+**Realtime:** stream live audio and get the transcript turn by turn, with `transcribe-stream-2` (recommended) or `transcribe-stream-1` (the default). Send 16-bit mono PCM in 20–40 ms chunks as you capture it:
 
 ```python
 import wave
