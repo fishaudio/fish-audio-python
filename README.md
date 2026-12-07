@@ -301,6 +301,7 @@ Two more options are `transcribe-stream-2` only:
 
 A field you do not pass is not sent. `session_started` shows the settings in effect, and its `config["model"]` is the model serving the session: the API serves a model name it does not know with `transcribe-stream-1`, without an error. When that happens, the SDK emits a `UserWarning` that names both.
 
+<!-- example: continues -->
 ```python
 for event in client.asr.stream_websocket(
     audio_chunks(),
@@ -440,7 +441,15 @@ By default (`auto_flush=True`), the SDK sends one flush when the source gives no
 When a line before a pause does not end with punctuation, yield `FlushEvent()` yourself, at the place where the server should speak what it has:
 
 ```python
+import time
+from types import SimpleNamespace
+
 from fishaudio.types import FlushEvent
+
+
+def look_up_flight():  # stands in for your tool call, which takes a while
+    time.sleep(2)
+    return SimpleNamespace(time="9:40")
 
 
 def reply():
