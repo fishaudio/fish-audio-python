@@ -13,6 +13,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 from pathlib import Path
 from typing import Callable
@@ -39,6 +40,29 @@ icon: "{icon}"
 
 """
     return frontmatter + content
+
+
+def html_comments_to_mdx(content: str) -> str:
+    """
+    Rewrite HTML comments as MDX comments.
+
+    MDX does not accept ``<!-- ... -->``: a page that contains one does not
+    build. The README carries such comments (the markers of the docs
+    repository's examples check), so they are rewritten as ``{/* ... */}``,
+    which MDX accepts and that check reads the same way.
+
+    Args:
+        content: Markdown content
+
+    Returns:
+        Content with every HTML comment rewritten as an MDX comment
+    """
+    return re.sub(
+        r"<!--(.*?)-->",
+        lambda m: "{/*" + m.group(1).replace("*/", "* /") + "*/}",
+        content,
+        flags=re.DOTALL,
+    )
 
 
 def copy_file_with_extension_change(
@@ -143,7 +167,7 @@ def copy_docs(sdk_root: Path, docs_root: Path) -> None:
         index_file,
         python_sdk_dir,
         lambda content: add_frontmatter(
-            content,
+            html_comments_to_mdx(content),
             title="Overview",
             description="Fish Audio Python SDK for text-to-speech and voice cloning",
             icon="python",
