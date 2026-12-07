@@ -1,6 +1,6 @@
 # Realtime TTS: text buffering and flush
 
-The server holds the last sentence it received until more text, a `flush` event or `stop` arrives. When an LLM says "One moment." and then runs a tool, that sentence is not spoken until the pause ends. A `flush` after a complete sentence is safe. Inside a sentence it adds pauses and can change the words: "3." then "5" is read "three, five".
+The server holds the last sentence it received until more text, a `flush` event or `stop` arrives. When an LLM says "One moment." and then runs a tool, that sentence is not spoken until the pause ends, unless a `flush` is sent. A `flush` after a complete sentence is safe. Inside a sentence it adds pauses and can change the words: "3." then "5" is read "three, five".
 
 ## Rule
 
@@ -34,7 +34,9 @@ After a long run of closing quotes or brackets (about 30; in Go about 10 CJK one
 | Explicit flush in its place | not covered; `test_realtime.py`: `test_events_pass_through` covers only the encoding | "sends a FlushEvent from the text stream at its place between the texts" | `TestStreamWebSocket_FlushIsSentInOrderAndNeverAsText` |
 | Once after a sentence | case "after a sentence" | "flushes once when the text stream pauses after the end of a sentence" | `TestStreamWebSocket_AutoFlushAfterSentenceAndPause` |
 | Not mid-sentence or after a number | cases "not mid-sentence, not after a number", "not after a fullwidth number" | "does not flush when the text stream pauses mid-sentence or after a number" | `TestStreamWebSocket_NoAutoFlushMidSentenceOrAfterNumber` |
-| Same result however split | case "same text, split before a quote" | the same test | `TestStreamWebSocket_SameTextSameFlushHoweverSplit` |
+| A split before a quote changes nothing | case "same text, split before a quote" | the same test | `TestStreamWebSocket_SameTextSameFlushHoweverSplit` |
 | Turned off | case "turned off" | "does not flush on its own with autoFlush: false" | `TestStreamWebSocket_AutoFlushOff` |
 
 The tests pause for longer than 300 ms. None of them checks the exact delay.
+
+The split tests send only the split text. Go's `TestAppendTail` also checks the same text unsplit, and that no more than the 32 characters (in Go, bytes) are kept. No Python or TypeScript test checks that limit.

@@ -2,9 +2,9 @@
 
 ## Rule
 
-The examples in an SDK's `README.md` run as a reader would copy them, except those marked as skipped. The Examples workflow of [`fishaudio/docs`](https://github.com/fishaudio/docs) runs the README of each SDK's `main` once a day against the real API. An example passes when it exits without an error and the API answered none of its requests with an error status, other than one its marker names. A failed example is tried once more.
+The examples in an SDK's `README.md` run as a reader would copy them, except those marked as skipped. The Examples workflow of [`fishaudio/docs`](https://github.com/fishaudio/docs) runs the README of each SDK's `main` once a day against the real API. An example passes when it exits without an error and the API answered none of its requests with an error status, except the status that its marker names. A failed example is tried once more.
 
-A block may use the client made earlier in the README; the runner provides it. Placeholders such as `your_api_key` and audio file names get working values.
+A block may use the client made earlier in the README. The runner gives it a new client with default settings, not the earlier one. When the settings of the earlier client matter, mark the block `continues`. Placeholders such as `your_api_key` and audio file names get working values.
 
 When a block cannot run as it is, put a marker above its fence:
 

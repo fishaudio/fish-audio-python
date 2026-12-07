@@ -14,7 +14,7 @@ Merging to `main` and releasing are separate steps. A merged change reaches user
 | | Version and `CHANGELOG.md` | Upgrade notes | Published by |
 | --- | --- | --- | --- |
 | Python, Go | written by release-please from the commit titles on `main` (`feat:`, `fix:`, `docs:`); do not edit them in a pull request | in the GitHub Release | merging the release pull request |
-| TypeScript | written by hand: a pull request adds its entry under `## [Unreleased]`, and the release pull request sets the version | in `CHANGELOG.md` and the GitHub Release | publishing a GitHub Release (see `CONTRIBUTING.md`) |
+| TypeScript | written by hand: the release pull request sets the version and writes its section. A pull request may put its entry under `## [Unreleased]` before that | in `CHANGELOG.md` and the GitHub Release | publishing a GitHub Release (see `CONTRIBUTING.md`) |
 
 ## Verification
 
