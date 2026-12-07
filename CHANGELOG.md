@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.12.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.11.0...fish-audio-sdk-v1.12.0) (2026-12-06)
+
+
+### Features
+
+* **asr:** transcribe-stream-2 is the default realtime model, and a warning when another model serves the session ([#228](https://github.com/fishaudio/fish-audio-python/issues/228)) ([4722635](https://github.com/fishaudio/fish-audio-python/commit/47226353c891e886efff1dd768ef043755183dd0))
+
+
+### Documentation
+
+* **asr:** transcribe-stream-2 is the recommended realtime model ([#226](https://github.com/fishaudio/fish-audio-python/issues/226)) ([18d366b](https://github.com/fishaudio/fish-audio-python/commit/18d366b139471850ae93026cfa16135941482c08))
+
 ## [1.11.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.10.0...fish-audio-sdk-v1.11.0) (2026-12-05)
 
 
