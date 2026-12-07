@@ -15,8 +15,12 @@ class RequestOptions:
             has no retry setting, so this value is stored but ignored. To retry,
             catch the error and call again, or pass the client an
             ``httpx_client`` whose transport retries, for example
-            ``httpx.Client(transport=httpx.HTTPTransport(retries=3))`` (httpx
-            retries only failed connection attempts, not error responses).
+            ``FishAudio(httpx_client=httpx.Client(base_url="https://api.fish.audio",
+            timeout=240.0, transport=httpx.HTTPTransport(retries=3)))``; with
+            ``AsyncFishAudio`` use ``httpx.AsyncClient`` and
+            ``httpx.AsyncHTTPTransport``. A client you pass in is used as it is,
+            so give it the base URL and timeout. httpx retries only failed
+            connection attempts, not error responses.
         additional_headers: Additional headers to include in the request
         additional_query_params: Additional query parameters to include
     """
