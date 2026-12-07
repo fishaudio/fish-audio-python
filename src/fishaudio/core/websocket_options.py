@@ -43,17 +43,20 @@ class WebSocketOptions:
     """
     Options for configuring WebSocket connections.
 
-    All options except ``additional_headers`` are passed directly to httpx_ws's
-    connect_ws/aconnect_ws functions. For complete documentation, see
-    https://frankie567.github.io/httpx-ws/reference/httpx_ws/
+    All options except ``additional_headers`` are passed to httpx_ws's
+    connect_ws/aconnect_ws functions when they are set. An option left as None
+    is not passed, so httpx-ws's own default is used (for
+    ``max_message_size_bytes`` the SDK's default, see below). For complete
+    documentation, see https://frankie567.github.io/httpx-ws/reference/httpx_ws/
 
     Attributes:
         keepalive_ping_timeout_seconds: Maximum delay the client will wait for an answer
-            to its Ping event. If the delay is exceeded, WebSocketNetworkError will be
-            raised and the connection closed. Default: 20 seconds.
+            to its Ping event. If the delay is exceeded, the connection is closed and
+            the SDK raises ``WebSocketConnectionError``. Default: 20 seconds.
         keepalive_ping_interval_seconds: Interval at which the client will automatically
-            send a Ping event to keep the connection alive. Set to None to disable this
-            mechanism. Default: 20 seconds.
+            send a Ping event to keep the connection alive. Default: 20 seconds.
+            None means the default, so pings cannot be turned off with this
+            option; to make them rare, pass a large interval.
         max_message_size_bytes: The largest message, in bytes, accepted from the
             server. A larger one closes the connection with a WebSocketError
             that says so (with httpx-ws 0.10 and later; older httpx-ws accepts
