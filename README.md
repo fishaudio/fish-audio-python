@@ -318,6 +318,7 @@ for event in client.asr.stream_websocket(
 
 A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. An exception raised by your audio source reaches you as it is, even if the server then closes normally (1000). The session ends with `session_done`; a session that ends before it raises, after the events that did arrive: a connection closed before `session_done`, even normally, raises `ASRRealtimeError` with `close_code`. So a loop that you did not stop yourself (by leaving it, `close()` or a time limit) and that ends without an exception has the whole transcript.
 
+<!-- example: continues -->
 ```python
 from fishaudio.exceptions import FishAudioError
 
@@ -500,6 +501,7 @@ To continue your trace in the Fish Audio API, send a W3C `traceparent` header on
 
 **With OpenTelemetry**, configure a tracer provider and enable [`opentelemetry-instrumentation-httpx`](https://pypi.org/project/opentelemetry-instrumentation-httpx/). HTTP calls and the WebSocket handshakes of `tts.stream_websocket()` and `asr.stream_websocket()` then carry the current trace: the same trace id, under a client span that the instrumentation creates. A WebSocket stream connects when you first iterate it, so iterate it inside your span.
 
+<!-- example: skip needs the OpenTelemetry packages -->
 ```python
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
