@@ -222,6 +222,6 @@ def _parse(raw: bytes) -> Any:
         return json.loads(_text(raw))
     except ValueError as e:
         raise WebhookPayloadError(
-            "The signature is right, but the body is not JSON. For a webhook tool, "
-            "check its body template and content type."
+            "The signature is right, but the body is not JSON. For a webhook-tool "
+            "request, use verify() and check the tool's body template and content type."
         ) from e
