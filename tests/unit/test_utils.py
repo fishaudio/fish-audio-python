@@ -273,7 +273,10 @@ def fake_mpv():
     real_popen = subprocess.Popen
 
     def install(code: str):
-        def popen(_args, **kwargs):
+        def popen(args, **kwargs):
+            # The options that stop a user config from keeping mpv open.
+            assert "--keep-open=no" in args
+            assert "--idle=no" in args
             kwargs["stdout"] = subprocess.PIPE
             process = real_popen([sys.executable, "-c", code], **kwargs)
             started.append(process)
@@ -362,17 +365,21 @@ class TestStreamStopsPlayer:
 
     @posix_only
     def test_ctrl_c_while_waiting_for_the_end_stops_the_player(self, _which, fake_mpv):
+        timers = []
+
         def chunks():
             fake_mpv.wait_ready()
             yield b"x" * 100
+            # Runs when stream() asks for the next chunk, just before it
+            # closes stdin and waits for the player.
+            timers.append(_ctrl_c_after(0.3))
 
         start = time.monotonic()
         with fake_mpv(_KEEPS_PLAYING), pytest.raises(KeyboardInterrupt):
-            timer = _ctrl_c_after(0.3)
             try:
                 stream(chunks())
             finally:
-                timer.join()
+                timers[0].join()
 
         assert time.monotonic() - start < _PROMPT
         assert fake_mpv.started[0].returncode == -signal.SIGTERM
@@ -383,18 +390,21 @@ class TestStreamStopsPlayer:
     ):
         """Ctrl-C while a write is blocked because the player reads nothing."""
 
+        timers = []
+
         def chunks():
             fake_mpv.wait_ready()
+            # Armed once the player is up; the first writes fill the pipe.
+            timers.append(_ctrl_c_after(0.3))
             while True:
                 yield b"x" * 1_000_000
 
         start = time.monotonic()
         with fake_mpv(_NEVER_READS), pytest.raises(KeyboardInterrupt):
-            timer = _ctrl_c_after(0.3)
             try:
                 stream(chunks())
             finally:
-                timer.join()
+                timers[0].join()
 
         assert time.monotonic() - start < _PROMPT
         assert fake_mpv.started[0].returncode == -signal.SIGTERM
@@ -410,19 +420,22 @@ class TestStreamStopsPlayer:
         the buffer on close would block until the helper exits.
         """
 
+        timers = []
+
         def chunks():
             fake_mpv.wait_ready()
+            # Armed once the player is up; the first writes fill the pipe.
+            timers.append(_ctrl_c_after(0.3))
             while True:
                 # Small chunks stay in stdin's buffer when the write is cut off.
                 yield b"x" * 512
 
         start = time.monotonic()
         with fake_mpv(_STARTS_A_HELPER), pytest.raises(KeyboardInterrupt):
-            timer = _ctrl_c_after(0.3)
             try:
                 stream(chunks())
             finally:
-                timer.join()
+                timers[0].join()
 
         # Flushing into the held pipe would have blocked until the helper left.
         assert time.monotonic() - start < 2.0
@@ -430,9 +443,11 @@ class TestStreamStopsPlayer:
 
     @posix_only
     def test_second_ctrl_c_during_cleanup_keeps_the_original_error(
-        self, _which, fake_mpv
+        self, _which, fake_mpv, monkeypatch
     ):
         """A second Ctrl-C only skips the grace period; it does not replace the error."""
+        # A long grace period, so ending well before it shows the Ctrl-C cut it.
+        monkeypatch.setattr(stream_module, "_STOP_GRACE_SECONDS", 10.0)
         timers = []
         raised_at = []
 
@@ -449,8 +464,7 @@ class TestStreamStopsPlayer:
             finally:
                 timers[0].join()
 
-        # Well inside the 1 s grace period: the Ctrl-C cut it short.
-        assert time.monotonic() - raised_at[0] < 0.9
+        assert time.monotonic() - raised_at[0] < _PROMPT
         assert str(exc_info.value) == "source failed"
         assert fake_mpv.started[0].returncode == -signal.SIGKILL
 

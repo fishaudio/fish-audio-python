@@ -115,12 +115,14 @@ def _stop_player(process: subprocess.Popen[bytes]) -> None:
 
     # The player ignored SIGTERM or the wait was interrupted. SIGKILL cannot
     # be ignored, so this wait is short; it reaps the process (no zombie).
-    # Retry a few times in case another interruption lands here too.
+    # Retry a few times in case another interruption lands here too. Each wait
+    # is bounded, so cleanup cannot hang even if an interruption has left
+    # Popen's internal wait lock held.
     for _ in range(5):
         with contextlib.suppress(BaseException):
             if process.poll() is None:
                 process.kill()
-                process.wait()
+                process.wait(timeout=_STOP_GRACE_SECONDS)
         if process.returncode is not None:
             break
 
