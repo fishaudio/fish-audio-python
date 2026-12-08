@@ -185,7 +185,7 @@ class TestTTSTypes:
         # Existing defaults
         assert config.format == "mp3"
         assert config.mp3_bitrate == 128
-        assert config.opus_bitrate == 32
+        assert config.opus_bitrate == -1000
         assert config.normalize is True
         assert config.chunk_length == 200
         assert config.latency == "balanced"
@@ -271,7 +271,8 @@ class TestVoiceVisibility:
 
 
 def test_tts_request_sends_opus_bitrate_in_bps():
-    assert TTSRequest(text="hi", format="opus").model_dump()["opus_bitrate"] == 32000
+    assert TTSRequest(text="hi", format="opus").model_dump()["opus_bitrate"] == -1000
+    assert TTSRequest(text="hi", opus_bitrate=32).model_dump()["opus_bitrate"] == 32000
     assert TTSRequest(text="hi", opus_bitrate=64).model_dump()["opus_bitrate"] == 64000
     assert (
         TTSRequest(text="hi", opus_bitrate=-1000).model_dump()["opus_bitrate"] == -1000
