@@ -78,7 +78,10 @@ class BatchWait:
                 request_options=request_options,
             )
             if batch.completed:
-                return self.get(agent_id, batch_id, request_options=request_options)
+                # This read can be older than the one before.
+                batch = self.get(agent_id, batch_id, request_options=request_options)
+                if batch.completed:
+                    return batch
             time.sleep(poll.pause(batch))
 
 
@@ -119,7 +122,10 @@ class AsyncBatchWait:
                 request_options=request_options,
             )
             if batch.completed:
-                return await self.get(
+                # This read can be older than the one before.
+                batch = await self.get(
                     agent_id, batch_id, request_options=request_options
                 )
+                if batch.completed:
+                    return batch
             await anyio.sleep(poll.pause(batch))

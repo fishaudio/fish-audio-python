@@ -395,6 +395,14 @@ class TestWaitingForABatch:
         assert done.runs[0].status == "failed"
         assert waits == [3]
 
+    async def test_a_last_read_that_is_older_is_not_returned(self):
+        answers = [batch(True), batch(False, runs=[]), batch(True), batch(True)]
+        api = API(*answers, *answers)
+        done = api.client().agents.tests.batches.wait("a", "b")
+        assert (done.completed, len(api.requests)) == (True, 4)
+        done = await api.async_client().agents.tests.batches.wait("a", "b")
+        assert (done.completed, len(api.requests)) == (True, 8)
+
     def test_it_gives_up_after_the_timeout(self, monkeypatch):
         now = [0.0]
         monkeypatch.setattr("fishaudio.core.batches.time.monotonic", lambda: now[0])

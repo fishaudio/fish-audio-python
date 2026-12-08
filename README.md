@@ -627,7 +627,7 @@ for call in islice(calls, 3):
 
 **Good to know**
 
-- Nested settings are plain dicts. What you leave out is not sent; `None` is sent as null.
+- Nested settings are plain dicts. What you leave out is not sent; `None` is sent as null. To pass on "not given" from a function of your own, use `fishaudio.OMIT` as the default.
 - Responses are objects. `to_dict()` gives the JSON as the API sent it. The types are in `fishaudio.types.agents`.
 - Reads are sent again when the connection fails and on 408, 429 and 5xx, twice by default (`RequestOptions(max_retries=...)`). They are not after a timeout, or when the API asks for a wait of more than 60 seconds (`e.retry_after`). Writes are sent once, so that nothing is created twice. The exception is `client.agents.calls.create()`, which dials a phone number: its attempts share an idempotency key, so the phone rings once.
 - `client.request("GET", "/v1/agent/...")` calls an endpoint this version has no method for.
