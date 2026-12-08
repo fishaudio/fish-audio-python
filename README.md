@@ -508,14 +508,14 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | Let it call your server or another service | `tools`, `integrations` |
 | Test it | `tests`, `tests.batches`, `tests.runs`, `tests.folders`, `tests.settings`, `tests.tools` |
 | Let a user talk to it in the browser | `sessions.create` |
-| Read conversations and recordings, listen in, hang up | `sessions.list`, `get`, `get_recording`, `listen`, `end` |
+| Read conversations and recordings, listen in, hang up | `sessions.list`, `sessions.get`, `sessions.get_recording`, `sessions.listen`, `sessions.end` |
 | Call a phone number, or be called | `calls.create`, `phone_numbers`, `whatsapp_accounts` |
 
 What the docs call a conversation is a `session` here. `sessions.create` returns the token that the browser SDK takes.
 
 #### The life of an agent
 
-Changes to its `config` go to a draft. `publish` puts the draft live, and only a published agent takes conversations. This script tests the draft, publishes it, changes it, goes back, and deletes everything. Test runs are billed.
+Changes to its `config` go to a draft. `publish` puts the draft live, and only a published agent takes conversations. This script tests the draft, publishes it, changes it, goes back, and deletes everything. If it stops halfway, what it made stays. Test runs are billed.
 
 <!-- example: skip creates an agent and other resources, which stay when it stops halfway -->
 ```python
@@ -594,7 +594,10 @@ number = next(v.version_number for v in agents.versions.list(agent_id) if v.is_l
 live = agents.versions.get(agent_id, number)
 print(f"Version {number} is live:", live.config.prompt.system_prompt)
 
-# Clean up, in this order: a tool cannot be deleted while an agent uses it.
+print("Agent id:", agent_id)
+
+# Leave this out to keep the agent: the examples below need its id.
+# Clean up in this order: a tool cannot be deleted while an agent uses it.
 agents.tests.delete(test.test_id)
 agents.delete(agent_id)
 agents.tools.delete(tool.tool_id)
@@ -663,9 +666,12 @@ A recording has a `status`. Only a `complete` one has audio, in separate tracks 
 ```python
 import httpx
 
+session_id = "sess_..."  # from the list above
 recording = client.agents.sessions.get_recording(session_id)
 if recording.status == "complete":
     for number, track in enumerate(recording.tracks):
+        if not track.url:
+            continue  # this track has no audio
         audio = httpx.get(track.url).raise_for_status()  # the link expires
         with open(f"{session_id}-{number}-{track.role}.ogg", "wb") as f:
             f.write(audio.content)
@@ -689,33 +695,29 @@ client = FishAudio()
 try:
     call = client.agents.calls.create(
         agent_id=os.environ["FISH_AGENT_ID"],
-        phone_number_id=os.environ[
-            "FISH_PHONE_NUMBER_ID"
-        ],  # from agents.phone_numbers.list()
+        # from client.agents.phone_numbers.list()
+        phone_number_id=os.environ["FISH_PHONE_NUMBER_ID"],
         to_number="+14155550123",
         idempotency_key="order-4711-reminder",  # the same each time this job runs
     )
     print(call.session_id)  # sessions.get() has the outcome in dial_status
 except ConflictError as e:
     if e.reason == "idempotency_key_conflict":
-        print(
-            "The first request is still being handled. Run the job again later, with the same key."
-        )
-    elif e.reason == "agent_not_published":
-        print("Publish the agent first. Trying again does not help.")
-    else:
-        raise
+        raise SystemExit("Still being handled. Run the job again later, same key.")
+    if e.reason == "agent_not_published":
+        raise SystemExit("Publish the agent first. Trying again does not help.")
+    raise
 ```
 
 **Pass your own `idempotency_key` when your job may run again.** Without one, the SDK makes a key per call, which covers only its own resends. For 24 hours, the same key with the same body returns the call already placed; with a changed body it is refused (422, `reason` `idempotency_key_reuse`). [All reasons](https://docs.fish.audio/agents/telephony/outbound-calls#errors).
 
 #### Good to know
 
-- **The SDK never sends a write twice**, except `calls.create`, with its key. The API itself does not recognise a repeated create: after an `APITimeoutError` or `APIConnectionError`, look whether it exists (`agents.list()`) before you create it again.
+- **The SDK never resends a write**, except `calls.create`, with its key. The API itself does not recognise a repeated create: after an `APITimeoutError` or `APIConnectionError`, look whether it exists (the `list` beside the `create`, such as `agents.tools.list()`) before you create it again.
 - **Reads are sent again** after a failed connection, 408, 429 or 5xx (`RequestOptions(max_retries=...)`, 2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`e.retry_after`).
-- **`timeout` bounds each wait**, to connect, to send and for the next bytes of the response, not the whole call: 240 s by default, longer for `tools.test`. Set it on the client, or for one call with `RequestOptions(timeout=...)`.
+- **`timeout` bounds each wait**, to connect, to send and for the next bytes of the response, not the whole call: 240 s by default, longer for `tools.test`. Set it on the client, or for one call with `RequestOptions(timeout=...)`. The `timeout` of `tests.batches.wait` is another one: when it stops asking. The batch goes on.
 - **What you leave out is not sent. `None` is null in a JSON body**, and left out of a query or an upload. To pass on "not given" from a function of your own, use `fishaudio.OMIT` as the default. It works for arguments, not inside a dict of settings.
-- **Types** are in `fishaudio.types.agents`. Settings are plain dicts; responses are objects, and `to_dict()` is the JSON as the API sent it. Where the API has a list of values, the type also takes any other string, so that new values work; a wrong one is answered with a 422 that names the field (`e.errors`).
+- **Types** are in `fishaudio.types.agents`. Settings are plain dicts; responses are objects, and `to_dict()` is the JSON as the API sent it. Where the API has a list of values, the type also takes any other string, so that new values work; a wrong one in a body is answered with a 422 that names the field (`e.errors`).
 - **An endpoint or field your version does not have yet**: `client.request("GET", "/v1/new/endpoint")`, and `additional_query_params` and `additional_body_params` in `RequestOptions`.
 
 [Learn more](https://docs.fish.audio/agents/overview)
