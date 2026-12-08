@@ -343,7 +343,7 @@ except FishAudioError as e:  # the session ended with an error
 print(" ".join(transcript))
 ```
 
-The client's `timeout` covers HTTP requests and the WebSocket handshake, not a session in progress. To put a time limit on a session, use `asyncio.timeout` (Python 3.11+) with `AsyncFishAudio`, which raises `TimeoutError`, or with `FishAudio` call `stream.close()` from a timer thread, which ends the loop without an error. Either way you keep only what arrived before the limit:
+The client's `timeout` covers HTTP requests and the WebSocket handshake, not a session in progress. It limits each wait of a request (to connect, to send, for the next bytes of the response), not the whole call. To put a time limit on a session, use `asyncio.timeout` (Python 3.11+) with `AsyncFishAudio`, which raises `TimeoutError`, or with `FishAudio` call `stream.close()` from a timer thread, which ends the loop without an error. Either way you keep only what arrived before the limit:
 
 ```python
 import asyncio
@@ -531,7 +531,7 @@ stream = client.tts.stream_websocket(
 )
 ```
 
-Or give the client an `httpx_client` with a request event hook, which runs for HTTP calls and WebSocket handshakes alike (with `AsyncFishAudio`, use an `httpx.AsyncClient` and an async hook). A client you pass in keeps its own settings, so set its `timeout`: httpx's default is 5 seconds.
+Or give the client an `httpx_client` with a request event hook, which runs for HTTP calls and WebSocket handshakes alike (with `AsyncFishAudio`, use an `httpx.AsyncClient` and an async hook). A client you pass in keeps its own settings, so set its `timeout`: httpx's default is 5 seconds. It needs no `base_url`.
 
 ```python
 import httpx
@@ -542,7 +542,6 @@ def add_traceparent(request):
 
 
 http_client = httpx.Client(
-    base_url="https://api.fish.audio",
     timeout=240.0,
     event_hooks={"request": [add_traceparent]},
 )

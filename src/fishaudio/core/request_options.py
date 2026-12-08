@@ -11,7 +11,8 @@ class RequestOptions:
 
     Attributes:
         timeout: Override the client's default timeout (in seconds). It limits
-            each attempt, not all of them together
+            each wait of an attempt (to connect, to send, for the next bytes of
+            the response), not the whole call
         max_retries: How many times to send the request again after a failed
             connection, a 408, a 429 or a 5xx. Only calls that are safe to
             repeat use it: the reads of ``client.agents``, its outbound call
@@ -19,11 +20,11 @@ class RequestOptions:
             default to 2. Every other call is sent once, whatever this says;
             to retry one, catch the error and call again, or pass the client
             an ``httpx_client`` whose transport retries, for example
-            ``FishAudio(httpx_client=httpx.Client(base_url="https://api.fish.audio",
-            timeout=240.0, transport=httpx.HTTPTransport(retries=3)))``; with
+            ``FishAudio(httpx_client=httpx.Client(timeout=240.0,
+            transport=httpx.HTTPTransport(retries=3)))``; with
             ``AsyncFishAudio`` use ``httpx.AsyncClient`` and
-            ``httpx.AsyncHTTPTransport``. A client you pass in is used as it is,
-            so give it the base URL and timeout. httpx retries only failed
+            ``httpx.AsyncHTTPTransport``. A client you pass in keeps its own
+            timeout, which is 5 seconds if you set none. httpx retries only failed
             connection attempts, not error responses.
         additional_headers: Additional headers to include in the request
         additional_query_params: Additional query parameters to include

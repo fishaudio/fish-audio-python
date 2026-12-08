@@ -430,7 +430,12 @@ class ASRClient:
 
         return ASRRealtimeStream(
             lambda: _MappedConnect(
-                connect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs),
+                connect_ws(
+                    self._client.url(REALTIME_PATH),
+                    client=client,
+                    headers=headers,
+                    **ws_kwargs,
+                ),
                 upgrade_error_base=False,
             ),
             _realtime_config(
@@ -718,7 +723,12 @@ class AsyncASRClient:
 
         return AsyncASRRealtimeStream(
             lambda: _MappedConnect(
-                aconnect_ws(REALTIME_PATH, client=client, headers=headers, **ws_kwargs),
+                aconnect_ws(
+                    self._client.url(REALTIME_PATH),
+                    client=client,
+                    headers=headers,
+                    **ws_kwargs,
+                ),
                 upgrade_error_base=False,
             ),
             _realtime_config(

@@ -11,6 +11,7 @@ from fishaudio.core import (
     ClientWrapper,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import (
@@ -234,13 +235,14 @@ class AgentsSessionsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "POST",
             "/v1/agent/sessions/{session_id}/end",
             path_params={"session_id": session_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
 
 class AsyncAgentsSessionsClient:
@@ -455,10 +457,11 @@ class AsyncAgentsSessionsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "POST",
             "/v1/agent/sessions/{session_id}/end",
             path_params={"session_id": session_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)

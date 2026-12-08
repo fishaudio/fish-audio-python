@@ -3,7 +3,7 @@
 
 from typing import Optional
 
-from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
+from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions, no_content
 
 from .calls import AgentsCallsClient, AsyncAgentsCallsClient
 from .config import AgentsConfigClient, AsyncAgentsConfigClient
@@ -34,13 +34,14 @@ class AgentsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/agents/{agent_id}",
             path_params={"agent_id": agent_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
 
 class AsyncAgentsClient:
@@ -66,10 +67,11 @@ class AsyncAgentsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/agents/{agent_id}",
             path_params={"agent_id": agent_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
