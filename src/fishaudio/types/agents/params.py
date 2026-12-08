@@ -10,65 +10,68 @@ from typing_extensions import Required, TypedDict
 class AgentAnalysisSummaryPatchParam(TypedDict, total=False):
     enabled: bool
     prompt: Optional[str]
-    language: Literal[
-        "en",
-        "ja",
-        "zh",
-        "ko",
-        "es",
-        "fr",
-        "de",
-        "pt",
-        "it",
-        "nl",
-        "ar",
-        "hi",
-        "id",
-        "tr",
-        "ru",
-        "bg",
-        "sr",
-        "hr",
-        "cs",
-        "sk",
-        "pl",
-        "uk",
-        "ro",
-        "hu",
-        "el",
-        "sv",
-        "da",
-        "no",
-        "fi",
-        "et",
-        "lv",
-        "lt",
-        "ca",
-        "he",
-        "fa",
-        "ur",
-        "kk",
-        "ka",
-        "hy",
-        "bn",
-        "ta",
-        "te",
-        "kn",
-        "mr",
-        "gu",
-        "pa",
-        "ne",
-        "th",
-        "vi",
-        "ms",
-        "tl",
-        "af",
+    language: Union[
+        Literal[
+            "en",
+            "ja",
+            "zh",
+            "ko",
+            "es",
+            "fr",
+            "de",
+            "pt",
+            "it",
+            "nl",
+            "ar",
+            "hi",
+            "id",
+            "tr",
+            "ru",
+            "bg",
+            "sr",
+            "hr",
+            "cs",
+            "sk",
+            "pl",
+            "uk",
+            "ro",
+            "hu",
+            "el",
+            "sv",
+            "da",
+            "no",
+            "fi",
+            "et",
+            "lv",
+            "lt",
+            "ca",
+            "he",
+            "fa",
+            "ur",
+            "kk",
+            "ka",
+            "hy",
+            "bn",
+            "ta",
+            "te",
+            "kn",
+            "mr",
+            "gu",
+            "pa",
+            "ne",
+            "th",
+            "vi",
+            "ms",
+            "tl",
+            "af",
+        ],
+        str,
     ]
 
 
 class AgentAnalysisDataFieldInputParam(TypedDict, total=False):
     name: Required[str]
-    type: Literal["boolean", "text", "number", "enum"]
+    type: Union[Literal["boolean", "text", "number", "enum"], str]
     description: str
     enum_options: Optional[Sequence[str]]
 
@@ -86,13 +89,16 @@ class AgentAnalysisPatchParam(TypedDict, total=False):
 
 class AgentAsrPatchParam(TypedDict, total=False):
     model: Optional[
-        Literal[
-            "deepgram:nova-3",
-            "elevenlabs:scribe_v2_realtime",
-            "elevenlabs:scribe_v2_medical",
-            "fish_audio:transcribe-stream-1",
-            "fish_audio:transcribe-stream-2",
-            "fish_audio:transcribe-stream-1-dev",
+        Union[
+            Literal[
+                "deepgram:nova-3",
+                "elevenlabs:scribe_v2_realtime",
+                "elevenlabs:scribe_v2_medical",
+                "fish_audio:transcribe-stream-1",
+                "fish_audio:transcribe-stream-2",
+                "fish_audio:transcribe-stream-1-dev",
+            ],
+            str,
         ]
     ]
     multilingual: Optional[bool]
@@ -338,7 +344,7 @@ class AgentReengagePatchParam(TypedDict, total=False):
     changed: follow-ups after 5 and 10 seconds, then a hangup 10 seconds later. Replaces
     the whole list. Cannot be sent together with `schedule`.
     """
-    exhausted_action: Optional[Literal["wait", "hangup"]]
+    exhausted_action: Optional[Union[Literal["wait", "hangup"], str]]
     """
     What happens when the last follow-up goes unanswered. `wait` (what a new agent
     starts with): the agent stays quiet until hangup_after_seconds ends the call.
@@ -381,12 +387,12 @@ class AgentTransferPressKeysPatchParam(TypedDict, total=False):
 
 
 class AgentTransferOnFailurePatchParam(TypedDict, total=False):
-    action: Literal["return_to_agent", "end_call"]
+    action: Union[Literal["return_to_agent", "end_call"], str]
     message: str
 
 
 class AgentTransferDestinationPatchParam(TypedDict, total=False):
-    type: Literal["phone", "sip"]
+    type: Union[Literal["phone", "sip"], str]
     label: str
     phone_number: Optional[str]
     """
@@ -422,8 +428,8 @@ class AgentTransferDestinationPatchParam(TypedDict, total=False):
     whether to pass them on.
     """
     description: str
-    mode: Literal["cold", "warm"]
-    warm_connect: Literal["confirm", "briefing", "direct"]
+    mode: Union[Literal["cold", "warm"], str]
+    warm_connect: Union[Literal["confirm", "briefing", "direct"], str]
     warm_briefing_instructions: str
     warm_briefing_speed: Optional[float]
     warm_ring_timeout_seconds: int
@@ -467,7 +473,7 @@ class AgentTransferDestinationPatchParam(TypedDict, total=False):
     switch a destination to the agent's settings.
     """
     on_failure: AgentTransferOnFailurePatchParam
-    announcement_mode: Literal["generated", "fixed", "off"]
+    announcement_mode: Union[Literal["generated", "fixed", "off"], str]
     announcement_message: str
     auth_username: Optional[str]
     """
@@ -494,21 +500,21 @@ class AgentTransferDestinationPatchParam(TypedDict, total=False):
 
 
 class AgentOutboundVoicemailPatchParam(TypedDict, total=False):
-    action: Literal["hangup", "leave_message", "leave_prompt_message"]
+    action: Union[Literal["hangup", "leave_message", "leave_prompt_message"], str]
     message: str
 
 
 class AgentVoicemailDetectionPatchParam(TypedDict, total=False):
     enabled: Optional[bool]
     """Whether the agent detects voicemail on outbound phone calls. Default false."""
-    action: Optional[Literal["hang_up", "leave_message"]]
+    action: Optional[Union[Literal["hang_up", "leave_message"], str]]
     """
     What the agent does when the call reaches voicemail. `hang_up` (default) ends the
     call without leaving a message. `leave_message` waits for the greeting to finish,
     leaves a message and then ends the call. `message_mode` sets how the message is
     made.
     """
-    message_mode: Optional[Literal["generated", "fixed"]]
+    message_mode: Optional[Union[Literal["generated", "fixed"], str]]
     """
     How the voicemail message is made. It only matters when `action` is `leave_message`.
     With `generated` the agent's model writes a short message when the voicemail is
@@ -559,7 +565,7 @@ class AgentKeypadMenuPatchParam(TypedDict, total=False):
 
 class AgentKeypadInputPatchParam(TypedDict, total=False):
     enabled: bool
-    terminator: Literal["#", "*", "none"]
+    terminator: Union[Literal["#", "*", "none"], str]
     inter_digit_timeout_seconds: int
 
 
@@ -576,7 +582,7 @@ class AgentEchoGuardPatchParam(TypedDict, total=False):
 
 
 class AgentTurnDetectorPatchParam(TypedDict, total=False):
-    model: Optional[Literal["fish", "legacy"]]
+    model: Optional[Union[Literal["fish", "legacy"], str]]
     """
     The model that judges the end of the caller's turn. `fish` is Fish Audio's turn
     detection model. It waits for the end of the caller's thought, so a caller who
@@ -592,10 +598,12 @@ class AgentTurnDetectorPatchParam(TypedDict, total=False):
 class AgentConversationPatchParam(TypedDict, total=False):
     max_duration_seconds: Optional[int]
     response_wait_ms: Optional[int]
-    eagerness: Optional[Literal["relaxed", "balanced", "eager"]]
+    eagerness: Optional[Union[Literal["relaxed", "balanced", "eager"], str]]
     response_max_wait_ms: Optional[int]
     interruptible: Optional[bool]
-    interruption_sensitivity: Optional[Literal["low", "balanced", "high", "immediate"]]
+    interruption_sensitivity: Optional[
+        Union[Literal["low", "balanced", "high", "immediate"], str]
+    ]
     """
     How much caller speech counts as an interruption while the agent speaks. With `low`
     the agent stops only for a firm, worded interjection and talks through background
@@ -621,7 +629,7 @@ class AgentConversationPatchParam(TypedDict, total=False):
     stored value, fields you leave out are kept.
     """
     hangup_after_seconds: Optional[int]
-    hangup_farewell_mode: Optional[Literal["generated", "fixed", "off"]]
+    hangup_farewell_mode: Optional[Union[Literal["generated", "fixed", "off"], str]]
     """
     What the agent says before a silence hangup. `off` (default) hangs up without a
     word, `generated` says a short goodbye, `fixed` says hangup_farewell_message. A
@@ -806,42 +814,45 @@ class AgentLLMParallelParam(TypedDict, total=False):
 
 class AgentLLMFallbackModelParam(TypedDict, total=False):
     model: Optional[
-        Literal[
-            "google/gemini-3.5-flash-lite",
-            "google/gemini-3.6-flash",
-            "google/gemini-3.8-flash",
-            "google/gemini-3.6-flash-priority",
-            "google/gemini-3.8-flash-priority",
-            "google/gemini-3.5-flash-lite-priority",
-            "google/gemini-4-hydrogen",
-            "google/gemini-4-neon",
-            "google/gemini-4-hydrogen-priority",
-            "google/gemini-4-neon-priority",
-            "google/gemini-2.5-flash",
-            "google/gemma-4-26b-a4b-it",
-            "anthropic/claude-haiku-4.5",
-            "anthropic/claude-sonnet-4.6",
-            "anthropic/claude-sonnet-5.5",
-            "anthropic/claude-opus-5.5",
-            "anthropic/claude-fable-5.1",
-            "anthropic/claude-fable-5.2",
-            "openai/gpt-5.6-luna",
-            "openai/gpt-6-luna",
-            "openai/gpt-5",
-            "openai/gpt-6.1-sol",
-            "openai/gpt-6.1-terra",
-            "openai/gpt-6-astra",
-            "openai/gpt-6.2-sol",
-            "openai/gpt-4o",
-            "openai/gpt-4.1",
-            "openai/gpt-5.6-luna-fast",
-            "openai/gpt-6-luna-fast",
-            "openai/gpt-6.1-terra-fast",
-            "openai/gpt-6.1-sol-fast",
-            "openai/gpt-6-astra-fast",
-            "openai/gpt-6.2-sol-fast",
-            "openai/gpt-4o-fast",
-            "openai/gpt-4.1-fast",
+        Union[
+            Literal[
+                "google/gemini-3.5-flash-lite",
+                "google/gemini-3.6-flash",
+                "google/gemini-3.8-flash",
+                "google/gemini-3.6-flash-priority",
+                "google/gemini-3.8-flash-priority",
+                "google/gemini-3.5-flash-lite-priority",
+                "google/gemini-4-hydrogen",
+                "google/gemini-4-neon",
+                "google/gemini-4-hydrogen-priority",
+                "google/gemini-4-neon-priority",
+                "google/gemini-2.5-flash",
+                "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-4.5",
+                "anthropic/claude-sonnet-4.6",
+                "anthropic/claude-sonnet-5.5",
+                "anthropic/claude-opus-5.5",
+                "anthropic/claude-fable-5.1",
+                "anthropic/claude-fable-5.2",
+                "openai/gpt-5.6-luna",
+                "openai/gpt-6-luna",
+                "openai/gpt-5",
+                "openai/gpt-6.1-sol",
+                "openai/gpt-6.1-terra",
+                "openai/gpt-6-astra",
+                "openai/gpt-6.2-sol",
+                "openai/gpt-4o",
+                "openai/gpt-4.1",
+                "openai/gpt-5.6-luna-fast",
+                "openai/gpt-6-luna-fast",
+                "openai/gpt-6.1-terra-fast",
+                "openai/gpt-6.1-sol-fast",
+                "openai/gpt-6-astra-fast",
+                "openai/gpt-6.2-sol-fast",
+                "openai/gpt-4o-fast",
+                "openai/gpt-4.1-fast",
+            ],
+            str,
         ]
     ]
     custom: Optional[AgentLLMCustomConfigParam]
@@ -890,7 +901,7 @@ class AgentLLMTimeoutsParam(TypedDict, total=False):
 
 
 class AgentLLMFallbackParam(TypedDict, total=False):
-    mode: Required[Literal["platform", "manual", "off"]]
+    mode: Required[Union[Literal["platform", "manual", "off"], str]]
     models: Optional[Sequence[AgentLLMFallbackModelParam]]
     """Fallback models in order, 1 to 3. Only with mode `manual`."""
     primary: Optional[AgentLLMTimeoutsParam]
@@ -899,42 +910,45 @@ class AgentLLMFallbackParam(TypedDict, total=False):
 
 class AgentLLMPatchParam(TypedDict, total=False):
     model: Optional[
-        Literal[
-            "google/gemini-3.5-flash-lite",
-            "google/gemini-3.6-flash",
-            "google/gemini-3.8-flash",
-            "google/gemini-3.6-flash-priority",
-            "google/gemini-3.8-flash-priority",
-            "google/gemini-3.5-flash-lite-priority",
-            "google/gemini-4-hydrogen",
-            "google/gemini-4-neon",
-            "google/gemini-4-hydrogen-priority",
-            "google/gemini-4-neon-priority",
-            "google/gemini-2.5-flash",
-            "google/gemma-4-26b-a4b-it",
-            "anthropic/claude-haiku-4.5",
-            "anthropic/claude-sonnet-4.6",
-            "anthropic/claude-sonnet-5.5",
-            "anthropic/claude-opus-5.5",
-            "anthropic/claude-fable-5.1",
-            "anthropic/claude-fable-5.2",
-            "openai/gpt-5.6-luna",
-            "openai/gpt-6-luna",
-            "openai/gpt-5",
-            "openai/gpt-6.1-sol",
-            "openai/gpt-6.1-terra",
-            "openai/gpt-6-astra",
-            "openai/gpt-6.2-sol",
-            "openai/gpt-4o",
-            "openai/gpt-4.1",
-            "openai/gpt-5.6-luna-fast",
-            "openai/gpt-6-luna-fast",
-            "openai/gpt-6.1-terra-fast",
-            "openai/gpt-6.1-sol-fast",
-            "openai/gpt-6-astra-fast",
-            "openai/gpt-6.2-sol-fast",
-            "openai/gpt-4o-fast",
-            "openai/gpt-4.1-fast",
+        Union[
+            Literal[
+                "google/gemini-3.5-flash-lite",
+                "google/gemini-3.6-flash",
+                "google/gemini-3.8-flash",
+                "google/gemini-3.6-flash-priority",
+                "google/gemini-3.8-flash-priority",
+                "google/gemini-3.5-flash-lite-priority",
+                "google/gemini-4-hydrogen",
+                "google/gemini-4-neon",
+                "google/gemini-4-hydrogen-priority",
+                "google/gemini-4-neon-priority",
+                "google/gemini-2.5-flash",
+                "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-4.5",
+                "anthropic/claude-sonnet-4.6",
+                "anthropic/claude-sonnet-5.5",
+                "anthropic/claude-opus-5.5",
+                "anthropic/claude-fable-5.1",
+                "anthropic/claude-fable-5.2",
+                "openai/gpt-5.6-luna",
+                "openai/gpt-6-luna",
+                "openai/gpt-5",
+                "openai/gpt-6.1-sol",
+                "openai/gpt-6.1-terra",
+                "openai/gpt-6-astra",
+                "openai/gpt-6.2-sol",
+                "openai/gpt-4o",
+                "openai/gpt-4.1",
+                "openai/gpt-5.6-luna-fast",
+                "openai/gpt-6-luna-fast",
+                "openai/gpt-6.1-terra-fast",
+                "openai/gpt-6.1-sol-fast",
+                "openai/gpt-6-astra-fast",
+                "openai/gpt-6.2-sol-fast",
+                "openai/gpt-4o-fast",
+                "openai/gpt-4.1-fast",
+            ],
+            str,
         ]
     ]
     custom: Optional[AgentLLMCustomConfigParam]
@@ -1110,13 +1124,16 @@ class AgentSessionAsrOverridesParam(TypedDict, total=False):
     """Per-session subset of the agent config's asr section, same field names."""
 
     model: Optional[
-        Literal[
-            "deepgram:nova-3",
-            "elevenlabs:scribe_v2_realtime",
-            "elevenlabs:scribe_v2_medical",
-            "fish_audio:transcribe-stream-1",
-            "fish_audio:transcribe-stream-2",
-            "fish_audio:transcribe-stream-1-dev",
+        Union[
+            Literal[
+                "deepgram:nova-3",
+                "elevenlabs:scribe_v2_realtime",
+                "elevenlabs:scribe_v2_medical",
+                "fish_audio:transcribe-stream-1",
+                "fish_audio:transcribe-stream-2",
+                "fish_audio:transcribe-stream-1-dev",
+            ],
+            str,
         ]
     ]
     """
@@ -1149,42 +1166,45 @@ class AgentLLMFallbackModelPayloadParam(TypedDict, total=False):
     """
 
     model: Optional[
-        Literal[
-            "google/gemini-3.5-flash-lite",
-            "google/gemini-3.6-flash",
-            "google/gemini-3.8-flash",
-            "google/gemini-3.6-flash-priority",
-            "google/gemini-3.8-flash-priority",
-            "google/gemini-3.5-flash-lite-priority",
-            "google/gemini-4-hydrogen",
-            "google/gemini-4-neon",
-            "google/gemini-4-hydrogen-priority",
-            "google/gemini-4-neon-priority",
-            "google/gemini-2.5-flash",
-            "google/gemma-4-26b-a4b-it",
-            "anthropic/claude-haiku-4.5",
-            "anthropic/claude-sonnet-4.6",
-            "anthropic/claude-sonnet-5.5",
-            "anthropic/claude-opus-5.5",
-            "anthropic/claude-fable-5.1",
-            "anthropic/claude-fable-5.2",
-            "openai/gpt-5.6-luna",
-            "openai/gpt-6-luna",
-            "openai/gpt-5",
-            "openai/gpt-6.1-sol",
-            "openai/gpt-6.1-terra",
-            "openai/gpt-6-astra",
-            "openai/gpt-6.2-sol",
-            "openai/gpt-4o",
-            "openai/gpt-4.1",
-            "openai/gpt-5.6-luna-fast",
-            "openai/gpt-6-luna-fast",
-            "openai/gpt-6.1-terra-fast",
-            "openai/gpt-6.1-sol-fast",
-            "openai/gpt-6-astra-fast",
-            "openai/gpt-6.2-sol-fast",
-            "openai/gpt-4o-fast",
-            "openai/gpt-4.1-fast",
+        Union[
+            Literal[
+                "google/gemini-3.5-flash-lite",
+                "google/gemini-3.6-flash",
+                "google/gemini-3.8-flash",
+                "google/gemini-3.6-flash-priority",
+                "google/gemini-3.8-flash-priority",
+                "google/gemini-3.5-flash-lite-priority",
+                "google/gemini-4-hydrogen",
+                "google/gemini-4-neon",
+                "google/gemini-4-hydrogen-priority",
+                "google/gemini-4-neon-priority",
+                "google/gemini-2.5-flash",
+                "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-4.5",
+                "anthropic/claude-sonnet-4.6",
+                "anthropic/claude-sonnet-5.5",
+                "anthropic/claude-opus-5.5",
+                "anthropic/claude-fable-5.1",
+                "anthropic/claude-fable-5.2",
+                "openai/gpt-5.6-luna",
+                "openai/gpt-6-luna",
+                "openai/gpt-5",
+                "openai/gpt-6.1-sol",
+                "openai/gpt-6.1-terra",
+                "openai/gpt-6-astra",
+                "openai/gpt-6.2-sol",
+                "openai/gpt-4o",
+                "openai/gpt-4.1",
+                "openai/gpt-5.6-luna-fast",
+                "openai/gpt-6-luna-fast",
+                "openai/gpt-6.1-terra-fast",
+                "openai/gpt-6.1-sol-fast",
+                "openai/gpt-6-astra-fast",
+                "openai/gpt-6.2-sol-fast",
+                "openai/gpt-4o-fast",
+                "openai/gpt-4.1-fast",
+            ],
+            str,
         ]
     ]
     custom: Optional[AgentLLMCustomParam]
@@ -1214,7 +1234,7 @@ class AgentLLMFallbackModelPayloadParam(TypedDict, total=False):
 class AgentLLMFallbackPayloadParam(TypedDict, total=False):
     """Replaces the whole fallback: `mode` and `models` travel together."""
 
-    mode: Required[Literal["platform", "manual", "off"]]
+    mode: Required[Union[Literal["platform", "manual", "off"], str]]
     models: Optional[Sequence[AgentLLMFallbackModelPayloadParam]]
     """Fallback models in order, 1 to 3. Only with mode `manual`."""
     primary: Optional[AgentLLMTimeoutsParam]
@@ -1241,7 +1261,7 @@ class AgentSessionOverridesParam(TypedDict, total=False):
 
     first_message: Optional[str]
     first_message_prompt: Optional[str]
-    first_message_start: Optional[Literal["agent_first", "wait_for_caller"]]
+    first_message_start: Optional[Union[Literal["agent_first", "wait_for_caller"], str]]
     """
     When the opener plays in this session instead of the agent's
     `prompt.first_message_start`: `agent_first` or `wait_for_caller`. Rides the same
@@ -1275,59 +1295,62 @@ class AgentSessionOverridesParam(TypedDict, total=False):
     Library counterpart of that voice.
     """
     language: Optional[
-        Literal[
-            "en",
-            "ja",
-            "zh",
-            "ko",
-            "es",
-            "fr",
-            "de",
-            "pt",
-            "it",
-            "nl",
-            "ar",
-            "hi",
-            "id",
-            "tr",
-            "ru",
-            "bg",
-            "sr",
-            "hr",
-            "cs",
-            "sk",
-            "pl",
-            "uk",
-            "ro",
-            "hu",
-            "el",
-            "sv",
-            "da",
-            "no",
-            "fi",
-            "et",
-            "lv",
-            "lt",
-            "ca",
-            "he",
-            "fa",
-            "ur",
-            "kk",
-            "ka",
-            "hy",
-            "bn",
-            "ta",
-            "te",
-            "kn",
-            "mr",
-            "gu",
-            "pa",
-            "ne",
-            "th",
-            "vi",
-            "ms",
-            "tl",
-            "af",
+        Union[
+            Literal[
+                "en",
+                "ja",
+                "zh",
+                "ko",
+                "es",
+                "fr",
+                "de",
+                "pt",
+                "it",
+                "nl",
+                "ar",
+                "hi",
+                "id",
+                "tr",
+                "ru",
+                "bg",
+                "sr",
+                "hr",
+                "cs",
+                "sk",
+                "pl",
+                "uk",
+                "ro",
+                "hu",
+                "el",
+                "sv",
+                "da",
+                "no",
+                "fi",
+                "et",
+                "lv",
+                "lt",
+                "ca",
+                "he",
+                "fa",
+                "ur",
+                "kk",
+                "ka",
+                "hy",
+                "bn",
+                "ta",
+                "te",
+                "kn",
+                "mr",
+                "gu",
+                "pa",
+                "ne",
+                "th",
+                "vi",
+                "ms",
+                "tl",
+                "af",
+            ],
+            str,
         ]
     ]
     asr: Optional[AgentSessionAsrOverridesParam]
