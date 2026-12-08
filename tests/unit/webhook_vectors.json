@@ -61,33 +61,6 @@
       }
     },
     {
-      "name": "valid call.llm_fallback",
-      "call": "unwrap",
-      "now": 1796741400,
-      "secret": "endpoint-secret-for-tests",
-      "headers": {
-        "Content-Type": "application/json",
-        "X-Fish-Webhook-Signature": "t=1796741400,v1=2f612bcd9762e315cecd4f3510112d884fd8bb72769a8f982a43e638c4315944"
-      },
-      "body": "{\"event\":\"call.llm_fallback\",\"event_id\":\"evt_3\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"fallback\":{}}",
-      "expect": {
-        "kind": "call.llm_fallback",
-        "payload": {
-          "event": "call.llm_fallback",
-          "event_id": "evt_3",
-          "session": {
-            "session_id": "sess_1",
-            "agent_id": "agent_1",
-            "status": "completed",
-            "metadata": {
-              "name": "Zoë ☕"
-            }
-          },
-          "fallback": {}
-        }
-      }
-    },
-    {
       "name": "valid phone_call.dial_finished",
       "call": "unwrap",
       "now": 1796741400,

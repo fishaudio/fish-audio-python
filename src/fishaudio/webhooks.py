@@ -41,7 +41,6 @@ _TOLERANCE_SECONDS = 300
 WebhookKind = Literal[
     "call.ended",
     "call.analyzed",
-    "call.llm_fallback",
     "phone_call.dial_finished",
     "call.inbound",
     "unknown",
