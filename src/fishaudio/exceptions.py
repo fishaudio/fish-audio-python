@@ -209,7 +209,8 @@ def _retry_after(header: Optional[str], body: Any) -> Optional[float]:
                 date = date.replace(tzinfo=dt.timezone.utc)
             return max(0.0, (date - dt.datetime.now(dt.timezone.utc)).total_seconds())
     if isinstance(body, (int, float)) and not isinstance(body, bool) and body >= 0:
-        return float(body)
+        with contextlib.suppress(OverflowError):
+            return float(body)
     return None
 
 

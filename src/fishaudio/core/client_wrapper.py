@@ -34,7 +34,7 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
-from .models import M, json_object
+from .models import M, json_object, parse_items
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
 from .request_options import RequestOptions
@@ -42,13 +42,13 @@ from .retry import DEFAULT_MAX_RETRIES, Retry, retry_delay
 from .websocket_options import WebSocketOptions
 
 FileInput = Union[
-    "os.PathLike[str]",
+    os.PathLike[str],
     bytes,
     IO[bytes],
     tuple[str, Union[bytes, IO[bytes]]],
     tuple[str, Union[bytes, IO[bytes]], str],
 ]
-"""A file to upload: a path, the content, an open binary file, or a tuple of
+"""A file to upload: a ``Path``, the content, an open binary file, or a tuple of
 file name, content and optionally content type."""
 
 _STATUS_ERRORS: dict[int, type[APIError]] = {
@@ -898,6 +898,8 @@ class BaseClientWrapper:
     ) -> tuple[str, dict[str, Any]]:
         """The path and the ``request`` arguments of every attempt of a
         ``send``."""
+        if body is not None and (form is not None or files is not None):
+            raise TypeError("A request has a JSON body or a form, not both")
         kwargs: dict[str, Any] = {"params": _given(query, none=False)}
         if body is not None:
             kwargs["json"] = _given(body) if isinstance(body, dict) else body
@@ -936,6 +938,8 @@ def _file_part(file: FileInput) -> Any:
     """``file`` as httpx takes it, with its content type if httpx would not
     know it: Python learned about Markdown in 3.14, and the API refuses a
     Markdown file that is sent as ``application/octet-stream``."""
+    if isinstance(file, str):
+        raise TypeError("To upload a file by its path, pass pathlib.Path(path)")
     if isinstance(file, os.PathLike):
         path = Path(file)
         file = (path.name, path.read_bytes())
@@ -1185,7 +1189,7 @@ class ClientWrapper(BaseClientWrapper):
             data = json_object(response)
             return Page(
                 data,
-                items=[model.model_validate(item) for item in data.get(items) or []],
+                items=parse_items(data.get(items), model),
                 items_key=items,
                 cursor=cursor or _first_cursor(query),
                 fetch=fetch,
@@ -1373,7 +1377,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             data = json_object(response)
             return AsyncPage(
                 data,
-                items=[model.model_validate(item) for item in data.get(items) or []],
+                items=parse_items(data.get(items), model),
                 items_key=items,
                 cursor=cursor or _first_cursor(query),
                 fetch=fetch,

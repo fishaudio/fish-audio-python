@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
 
-from .core import AsyncClientWrapper, ClientWrapper, RequestOptions
+from .core import AsyncClientWrapper, ClientWrapper, FileInput, RequestOptions
 from .resources import (
     AccountClient,
     ASRClient,
@@ -25,6 +25,8 @@ def _check_path(path: str) -> None:
     """The client sends the API key along, so only to its own base URL."""
     if not path.startswith("/") or path.startswith("//"):
         raise ValueError(f"path must start with one '/', such as '/model': {path!r}")
+    if "?" in path:
+        raise ValueError(f"Pass the query parameters of the path as query: {path!r}")
 
 
 class FishAudio:
@@ -125,7 +127,7 @@ class FishAudio:
         query: Optional[Mapping[str, Any]] = None,
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
-        files: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, FileInput]] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> httpx.Response:
         """
@@ -136,9 +138,9 @@ class FishAudio:
             method: HTTP method
             path: Path of the endpoint, such as ``/v1/agent/agents``
             query: Query parameters
-            body: JSON body
+            body: JSON body. Not together with a form or files
             form: Form fields
-            files: Files to upload, by form field: a path, the content, an open
+            files: Files to upload, by form field: a ``Path``, the content, an open
                 binary file, or a tuple of file name, content and content type
             request_options: Request-level overrides. A GET is sent again up to
                 ``max_retries`` times, anything else is sent once
@@ -278,7 +280,7 @@ class AsyncFishAudio:
         query: Optional[Mapping[str, Any]] = None,
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
-        files: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, FileInput]] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> httpx.Response:
         """
@@ -289,9 +291,9 @@ class AsyncFishAudio:
             method: HTTP method
             path: Path of the endpoint, such as ``/v1/agent/agents``
             query: Query parameters
-            body: JSON body
+            body: JSON body. Not together with a form or files
             form: Form fields
-            files: Files to upload, by form field: a path, the content, an open
+            files: Files to upload, by form field: a ``Path``, the content, an open
                 binary file, or a tuple of file name, content and content type
             request_options: Request-level overrides. A GET is sent again up to
                 ``max_retries`` times, anything else is sent once

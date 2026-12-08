@@ -49,7 +49,8 @@ class APIModel(BaseModel):
             for name, field in cls.model_fields.items()
             if field.is_required() and name not in data and field.alias not in data
         }
-        model = handler({**missing, **data})
+        # The copy keeps a change to an attribute out of to_dict().
+        model = handler({**missing, **copy.deepcopy(data)})
         model._body = data
         return model
 
@@ -57,9 +58,13 @@ class APIModel(BaseModel):
     @classmethod
     def _keep_unexpected(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
         try:
-            return handler(value)
+            parsed = handler(value)
         except ValidationError:
             return value
+        # pydantic would turn "12" and True into the numbers 12 and 1.
+        if isinstance(parsed, (str, int, float)) and type(parsed) is not type(value):
+            return value
+        return parsed
 
 
 M = TypeVar("M", bound=APIModel)
@@ -94,6 +99,13 @@ def json_object(response: httpx.Response) -> dict[str, Any]:
             response.headers,
         )
     return data
+
+
+def parse_items(items: Any, model: type[M]) -> list[M]:
+    """Each of ``items`` as ``model``; one that is not an object is kept."""
+    if not isinstance(items, list):
+        return []
+    return [model.model_validate(i) if isinstance(i, dict) else i for i in items]
 
 
 def parse(response: httpx.Response, model: type[M]) -> M:

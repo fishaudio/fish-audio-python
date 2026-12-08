@@ -47,10 +47,13 @@ class _BasePage(Generic[T]):
     def _following(self, seen: set[Optional[str]]) -> Optional[str]:
         """The cursor of the next page, or None to stop: on the last page, and
         on a cursor that comes back, which would repeat pages for ever."""
-        if not self.has_more or self.next_cursor in seen:
+        cursor = self.next_cursor
+        if not self.has_more or not cursor or not isinstance(cursor, str):
             return None
-        seen.add(self.next_cursor)
-        return self.next_cursor or None
+        if cursor in seen:
+            return None
+        seen.add(cursor)
+        return cursor
 
     def __getattr__(self, name: str) -> Any:
         # Only called for names that are not set: other fields of the response.

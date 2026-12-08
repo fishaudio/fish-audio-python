@@ -199,13 +199,19 @@ class TestSending:
         with pytest.raises(ValueError, match="agent_id"):
             API().client().agents.delete(agent_id)
 
+    def test_a_path_as_text_is_not_uploaded_as_content(self):
+        with pytest.raises(TypeError, match="Path"):
+            API().client().request("POST", "/x", files={"source": "README.md"})
+
     def test_an_id_stays_one_path_segment(self):
         api = API(204)
         assert api.client().agents.delete("a/b?c") is None
         assert api.requests[0].url.raw_path == b"/v1/agent/agents/a%2Fb%3Fc"
 
-    @pytest.mark.parametrize("path", ["https://evil.test/x", "//evil.test/x", "x"])
-    def test_a_raw_request_stays_on_the_api(self, path):
+    @pytest.mark.parametrize(
+        "path", ["https://evil.test/x", "//evil.test/x", "x", "/x?y=1"]
+    )
+    def test_a_raw_request_takes_only_a_path(self, path):
         with pytest.raises(ValueError, match="path"):
             API().client().request("GET", path)
 
@@ -217,6 +223,8 @@ class TestReceiving:
             "status": "paused",  # a new value
             "mood": {"score": 1},  # a new field
             "agent_name": 5,  # another type
+            "duration_seconds": "12",
+            "metadata": {"tags": []},
             "items": [
                 {"type": "message", "role": "user", "content": "Hi"},
                 {"type": "hologram", "size": 3},  # a new kind
@@ -227,12 +235,22 @@ class TestReceiving:
         assert session.status == "paused"
         assert session.mood == {"score": 1}  # ty: ignore[unresolved-attribute]
         assert session.agent_name == 5
+        assert session.duration_seconds == "12"
         assert session.agent_id is None
         message, unknown = session.items or []
         assert isinstance(message, AgentSessionMessageItem)
         assert isinstance(unknown, APIModel)
         assert unknown.to_dict() == {"type": "hologram", "size": 3}
+
+        session.metadata["tags"].append("changed here")  # ty: ignore
         assert session.to_dict() == body
+
+    def test_an_error_takes_any_body(self):
+        body = {"reason": 1, "errors": [None, {"field": 1}], "retry_after": 10**400}
+        with pytest.raises(ServerError) as error:
+            API((503, body)).client().agents.sessions.create(agent_id="a")
+        assert error.value.data == body
+        assert (error.value.reason, error.value.errors) == (None, [])
 
     def test_a_page_that_is_no_json_is_an_api_error(self):
         client = FishAudio(
