@@ -6,12 +6,18 @@ from typing import Optional
 from fishaudio.core import (
     OMIT,
     AsyncClientWrapper,
+    AsyncPager,
     ClientWrapper,
     FileInput,
+    Page,
     RequestOptions,
     parse,
 )
-from fishaudio.types.agents import KnowledgeSource
+from fishaudio.types.agents import (
+    DependentAgent,
+    KnowledgeSource,
+    KnowledgeSourceSummary,
+)
 
 
 class AgentsKnowledgeSourcesClient:
@@ -19,6 +25,52 @@ class AgentsKnowledgeSourcesClient:
 
     def __init__(self, client_wrapper: ClientWrapper):
         self._client = client_wrapper
+
+    def list(
+        self,
+        *,
+        search: str = OMIT,
+        folder_id: str = OMIT,
+        cursor: str = OMIT,
+        page: int = OMIT,
+        include_total: bool = OMIT,
+        page_size: int = OMIT,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Page[KnowledgeSourceSummary]:
+        """
+        List your team's knowledge sources, newest first: the shared ones and the
+        private ones that belong to a single agent, with no field telling them apart.
+        Paginate with `cursor` (follow `next_cursor` while `has_more` is true) or with
+        `page` for offset pagination with a `total` count — the two are mutually
+        exclusive. Filter by folder with `folder_id=<id>`, which lists shared sources
+        only (private ones are never in a folder); with `folder_id=root` or no
+        `folder_id` you get every source, and the ones outside any folder have a null
+        `folder_id`.
+
+        Args:
+            search: Case-insensitive match on name and file name.
+            folder_id: Only sources in this knowledge folder. Omit it, or pass
+                `root` (an empty value counts as omitted), to list every source across
+                all workspaces, in a folder or not; sources outside any folder have a
+                null `folder_id`. An unknown or deleted folder id gives an empty list.
+                Combines with `search`.
+            page: 1-based page number; mutually exclusive with cursor.
+            request_options: Request-level overrides
+        """
+        return self._client.send_list(
+            "/v1/agent/knowledge-sources",
+            items="knowledge_sources",
+            model=KnowledgeSourceSummary,
+            query={
+                "search": search,
+                "folder_id": folder_id,
+                "cursor": cursor,
+                "page": page,
+                "include_total": include_total,
+                "page_size": page_size,
+            },
+            request_options=request_options,
+        )
 
     def create(
         self,
@@ -75,12 +127,171 @@ class AgentsKnowledgeSourcesClient:
         )
         return parse(response, KnowledgeSource)
 
+    def get(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Fetch one knowledge source including its full text content and current revision
+        number. Any id in an agent's config can be read here, whether the source is
+        shared or private to the agent.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "GET",
+            "/v1/agent/knowledge-sources/{source_id}",
+            path_params={"source_id": source_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
+
+    def update(
+        self,
+        source_id: str,
+        *,
+        source: FileInput = OMIT,
+        name: str = OMIT,
+        description: str = OMIT,
+        folder_id: str = OMIT,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Rename the source and/or replace its content by uploading a new file in `source`
+        (multipart). Replacing content increments `revision_number` while the id stays
+        stable, and every attached agent's draft picks it up immediately; published
+        versions pin the revision they were published with, so republish each affected
+        agent to put the new content live — that two-step (sync content, republish) is
+        the nightly content-sync recipe. Send `folder_id` to move the source into a
+        knowledge folder, or `folder_id=root` to take it out of its folder; a move alone
+        does not create a revision. Works the same for a private knowledge source,
+        except that it cannot be put in a folder. Uploading the bytes the current
+        revision already holds does not create a new revision.
+
+        Args:
+            folder_id: Move the source into this knowledge folder, which must be in
+                the source's own workspace. `root` (or an empty value) takes it out of
+                its folder; omit to leave it where it is. Moving never creates a new
+                revision. 404 if the folder does not exist there. A private knowledge
+                source cannot be moved into a folder (400); `root` is accepted.
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "PATCH",
+            "/v1/agent/knowledge-sources/{source_id}",
+            path_params={"source_id": source_id},
+            form={"name": name, "description": description, "folder_id": folder_id},
+            files={"source": source},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
+
+    def delete(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> None:
+        """
+        Delete a knowledge source, shared or private. It is archived: reads of it return
+        404, and it is taken off the draft of every agent that had it (a private one,
+        off its own agent's draft). Agents already published keep using it until they
+        are published again, so a live agent does not change under you; to take it off a
+        live agent right away, publish that agent again (any other unpublished changes
+        in its draft go live with it). `GET
+        /v1/agent/knowledge-sources/{source_id}/agents` lists the agents using it before
+        you delete.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        self._client.send(
+            "DELETE",
+            "/v1/agent/knowledge-sources/{source_id}",
+            path_params={"source_id": source_id},
+            retry="never",
+            request_options=request_options,
+        )
+
+    def list_agents(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Page[DependentAgent]:
+        """
+        Every agent that references this source in its draft or live version's
+        configuration — the check before a delete. For a private knowledge source this
+        is at most its own agent, and only while it is mounted.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        return self._client.send_list(
+            "/v1/agent/knowledge-sources/{source_id}/agents",
+            items="agents",
+            model=DependentAgent,
+            path_params={"source_id": source_id},
+            request_options=request_options,
+        )
+
 
 class AsyncAgentsKnowledgeSourcesClient:
     """Asynchronous operations of ``client.agents.knowledge.sources``."""
 
     def __init__(self, client_wrapper: AsyncClientWrapper):
         self._client = client_wrapper
+
+    def list(
+        self,
+        *,
+        search: str = OMIT,
+        folder_id: str = OMIT,
+        cursor: str = OMIT,
+        page: int = OMIT,
+        include_total: bool = OMIT,
+        page_size: int = OMIT,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AsyncPager[KnowledgeSourceSummary]:
+        """
+        List your team's knowledge sources, newest first: the shared ones and the
+        private ones that belong to a single agent, with no field telling them apart.
+        Paginate with `cursor` (follow `next_cursor` while `has_more` is true) or with
+        `page` for offset pagination with a `total` count — the two are mutually
+        exclusive. Filter by folder with `folder_id=<id>`, which lists shared sources
+        only (private ones are never in a folder); with `folder_id=root` or no
+        `folder_id` you get every source, and the ones outside any folder have a null
+        `folder_id`.
+
+        Args:
+            search: Case-insensitive match on name and file name.
+            folder_id: Only sources in this knowledge folder. Omit it, or pass
+                `root` (an empty value counts as omitted), to list every source across
+                all workspaces, in a folder or not; sources outside any folder have a
+                null `folder_id`. An unknown or deleted folder id gives an empty list.
+                Combines with `search`.
+            page: 1-based page number; mutually exclusive with cursor.
+            request_options: Request-level overrides
+        """
+        return self._client.send_list(
+            "/v1/agent/knowledge-sources",
+            items="knowledge_sources",
+            model=KnowledgeSourceSummary,
+            query={
+                "search": search,
+                "folder_id": folder_id,
+                "cursor": cursor,
+                "page": page,
+                "include_total": include_total,
+                "page_size": page_size,
+            },
+            request_options=request_options,
+        )
 
     async def create(
         self,
@@ -136,3 +347,116 @@ class AsyncAgentsKnowledgeSourcesClient:
             request_options=request_options,
         )
         return parse(response, KnowledgeSource)
+
+    async def get(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Fetch one knowledge source including its full text content and current revision
+        number. Any id in an agent's config can be read here, whether the source is
+        shared or private to the agent.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "GET",
+            "/v1/agent/knowledge-sources/{source_id}",
+            path_params={"source_id": source_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
+
+    async def update(
+        self,
+        source_id: str,
+        *,
+        source: FileInput = OMIT,
+        name: str = OMIT,
+        description: str = OMIT,
+        folder_id: str = OMIT,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Rename the source and/or replace its content by uploading a new file in `source`
+        (multipart). Replacing content increments `revision_number` while the id stays
+        stable, and every attached agent's draft picks it up immediately; published
+        versions pin the revision they were published with, so republish each affected
+        agent to put the new content live — that two-step (sync content, republish) is
+        the nightly content-sync recipe. Send `folder_id` to move the source into a
+        knowledge folder, or `folder_id=root` to take it out of its folder; a move alone
+        does not create a revision. Works the same for a private knowledge source,
+        except that it cannot be put in a folder. Uploading the bytes the current
+        revision already holds does not create a new revision.
+
+        Args:
+            folder_id: Move the source into this knowledge folder, which must be in
+                the source's own workspace. `root` (or an empty value) takes it out of
+                its folder; omit to leave it where it is. Moving never creates a new
+                revision. 404 if the folder does not exist there. A private knowledge
+                source cannot be moved into a folder (400); `root` is accepted.
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "PATCH",
+            "/v1/agent/knowledge-sources/{source_id}",
+            path_params={"source_id": source_id},
+            form={"name": name, "description": description, "folder_id": folder_id},
+            files={"source": source},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
+
+    async def delete(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> None:
+        """
+        Delete a knowledge source, shared or private. It is archived: reads of it return
+        404, and it is taken off the draft of every agent that had it (a private one,
+        off its own agent's draft). Agents already published keep using it until they
+        are published again, so a live agent does not change under you; to take it off a
+        live agent right away, publish that agent again (any other unpublished changes
+        in its draft go live with it). `GET
+        /v1/agent/knowledge-sources/{source_id}/agents` lists the agents using it before
+        you delete.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        await self._client.send(
+            "DELETE",
+            "/v1/agent/knowledge-sources/{source_id}",
+            path_params={"source_id": source_id},
+            retry="never",
+            request_options=request_options,
+        )
+
+    def list_agents(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AsyncPager[DependentAgent]:
+        """
+        Every agent that references this source in its draft or live version's
+        configuration — the check before a delete. For a private knowledge source this
+        is at most its own agent, and only while it is mounted.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        return self._client.send_list(
+            "/v1/agent/knowledge-sources/{source_id}/agents",
+            items="agents",
+            model=DependentAgent,
+            path_params={"source_id": source_id},
+            request_options=request_options,
+        )

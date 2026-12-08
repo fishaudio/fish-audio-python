@@ -7,9 +7,12 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import Any, Optional, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Optional, TypeVar, cast
 
 import httpx
+
+if TYPE_CHECKING:
+    from .types.agents import AgentTestBatch
 
 
 def _builds_as(error: BaseException, cls: type) -> bool:
@@ -334,6 +337,23 @@ class APITimeoutError(APIConnectionError, httpx.TimeoutException):
 
     Also an ``httpx.TimeoutException``.
     """
+
+
+class BatchTimeoutError(FishAudioError, TimeoutError):
+    """Raised when a test batch is still running after the time that
+    ``client.agents.tests.batches.wait`` was given. The batch goes on running.
+
+    Also a ``TimeoutError``.
+
+    Attributes:
+        batch: The batch as it was last read, with its counts
+    """
+
+    batch: "AgentTestBatch"
+
+    def __init__(self, message: str, batch: Any = None) -> None:
+        self.batch = batch
+        super().__init__(message)
 
 
 class WebSocketError(FishAudioError):

@@ -2,7 +2,7 @@
 """What the methods of ``client.agents`` take: plain dicts."""
 
 from collections.abc import Mapping, Sequence
-from typing import Literal, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from typing_extensions import Required, TypedDict
 
@@ -108,8 +108,170 @@ class AgentAsrPatchParam(TypedDict, total=False):
     keyterms: Optional[Sequence[str]]
 
 
-class AgentContextPatchParam(TypedDict, total=False):
-    current_time: Optional[bool]
+class AgentPromptPatchParam(TypedDict, total=False):
+    system_prompt: Optional[str]
+    """
+    Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
+    `google/gemma-4-26b-a4b-it`; keeping it under 2000 tokens is recommended for latency
+    and cost.
+    """
+    first_message_mode: Optional[Literal["off", "fixed", "prompt"]]
+    first_message: Optional[str]
+    first_message_prompt: Optional[str]
+    first_message_start: Optional[Literal["agent_first", "wait_for_caller"]]
+    """
+    When the opener plays. `agent_first` (default): the agent speaks as soon as the call
+    connects. `wait_for_caller`: the agent waits for the caller to speak first and plays
+    the opener anyway once `first_message_max_wait_ms` has passed. `wait_for_caller`
+    needs a `fixed` or `prompt` opener: with `first_message_mode` `off` the write is
+    rejected with 422, and the stored values stay as they were. With a `fixed` opener
+    the agent speaks after the caller does, or when the wait runs out; with a `prompt`
+    opener it answers what the caller said first.
+    """
+    first_message_max_wait_ms: Optional[int]
+    """
+    Milliseconds (1000-5000, default 3000) a `wait_for_caller` agent waits before it
+    speaks anyway. Stored but has no effect while `first_message_start` is
+    `agent_first`.
+    """
+    first_message_interruptible: Optional[bool]
+    """
+    Whether the caller can cut the opener off. `true`: interruptible. `false`:
+    protected, the opener always plays to the end and what the caller says meanwhile is
+    dropped, not answered afterwards. `null` or omitted (default): interruptible, the
+    same as `true`. It does not follow `conversation.interruptible`. Reads always return
+    `true` or `false`.
+    """
+
+
+class AgentBackgroundSoundParam(TypedDict, total=False):
+    """
+    Write shape: replaces voice.background_sound as a whole (AgentVoicePatch null resets
+    to the default). Strict, unlike the read model: a bad pairing 422s instead of
+    silently falling back.
+    """
+
+    preset: Literal[
+        "off",
+        "office",
+        "call_center",
+        "restaurant",
+        "cafe",
+        "city_street",
+        "phone_line",
+        "phone_line_digital",
+        "custom",
+    ]
+    volume: float
+    custom_asset_id: Optional[str]
+
+
+class AgentVoicePatchParam(TypedDict, total=False):
+    voice_id: Optional[str]
+    """
+    The agent's voice: a Voice Library voice or one of your clones by id, or with engine
+    live3 one of the speech model's own voices by its lowercase name (clara, nora, owen,
+    marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler,
+    brianna). A name is rejected while the engine is fish_tts. When a session of an
+    agent on one of the names runs on Fish TTS (a language other than English, or the
+    speech model unavailable), it speaks a Voice Library counterpart of that voice.
+    """
+    speaking_language: Optional[
+        Literal[
+            "en",
+            "ja",
+            "zh",
+            "ko",
+            "es",
+            "fr",
+            "de",
+            "pt",
+            "it",
+            "nl",
+            "ar",
+            "hi",
+            "id",
+            "tr",
+            "ru",
+            "bg",
+            "sr",
+            "hr",
+            "cs",
+            "sk",
+            "pl",
+            "uk",
+            "ro",
+            "hu",
+            "el",
+            "sv",
+            "da",
+            "no",
+            "fi",
+            "et",
+            "lv",
+            "lt",
+            "ca",
+            "he",
+            "fa",
+            "ur",
+            "kk",
+            "ka",
+            "hy",
+            "bn",
+            "ta",
+            "te",
+            "kn",
+            "mr",
+            "gu",
+            "pa",
+            "ne",
+            "th",
+            "vi",
+            "ms",
+            "tl",
+            "af",
+        ]
+    ]
+    expressive: Optional[bool]
+    speed: Optional[float]
+    tts_model: Optional[Literal["s2.1-pro", "drama-3", "s3-pro"]]
+    engine: Optional[Literal["fish_tts", "live3"]]
+    """
+    Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech
+    model on the call: it listens while it speaks and takes turns on its own. It speaks
+    English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean,
+    Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech
+    model's own voices are English: an agent on one of them runs sessions in another
+    language on fish_tts, and so does every agent for a session in a language outside
+    these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice,
+    and is what agents from before the engine existed run. While the engine is live3,
+    speech recognition is managed automatically by the platform, and switching to live3
+    turns asr.multilingual on unless the same patch sets it. An agent still on the
+    default voice also starts on the speech model's voice Clara at the switch, unless it
+    had one of the speech model's voices before or the same patch picks a voice. An
+    agent with a voice of its own keeps speaking it.
+    """
+    live3_prompt: Optional[str]
+    """
+    live3 only. The situation the speech model speaks in: P2 (phone support), DT
+    (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
+    """
+    effect: Optional[Literal["none", "phone", "intercom"]]
+    """
+    How the agent's voice sounds on web calls (the console test call, the widget, the
+    SDK). none (default): the clean voice. phone: a handset line, the 300 to 3400 Hz
+    band with the codec's grain. intercom: a small overdriven speaker, as at a
+    drive-thru order post or a door intercom. Phone and WhatsApp calls already sound
+    like a line and ignore it.
+    """
+    pronunciation_dictionary_ids: Optional[Sequence[str]]
+    background_sound: Optional[AgentBackgroundSoundParam]
+    """
+    A looping ambience the worker mixes under the agent's voice. volume is the
+    ambience's gain relative to the agent's voice, 0–1 (default 0.15). custom_asset_id
+    names an uploaded clip (POST /agent/background-sounds) and is required with preset
+    "custom", refused otherwise. Replaces the whole object; null resets to off.
+    """
 
 
 class AgentBackchannelPatchParam(TypedDict, total=False):
@@ -500,10 +662,92 @@ class AgentConversationPatchParam(TypedDict, total=False):
     """
 
 
-class AgentGuardrailsPatchParam(TypedDict, total=False):
-    focus: Optional[bool]
-    manipulation: Optional[bool]
-    pre_tool_speech: Optional[bool]
+class PressKeysPatchParam(TypedDict, total=False):
+    enabled: Optional[bool]
+    """
+    When true, the agent gets two tools on outbound phone calls. `_press_keys` presses
+    phone keys to get through an automated phone menu, and `_skip_turn` stays silent for
+    a turn while a menu or a hold message plays. An agent test on the `phone_outbound`
+    channel has them as well. Inbound calls and web and API sessions ignore it.
+    """
+
+
+class SystemToolsPatchParam(TypedDict, total=False):
+    hang_up_call: Optional[bool]
+    hang_up_call_farewell_mode: Optional[Literal["generated", "fixed", "off"]]
+    hang_up_call_farewell_message: Optional[str]
+    hang_up_call_refuse_questions: Optional[bool]
+    press_keys: Optional[PressKeysPatchParam]
+    """
+    Beta. Key presses on outbound phone calls, for calls that reach an automated phone
+    menu before a person. The fields sent are written, the others stay as they are.
+    """
+
+
+class AgentToolsPatchParam(TypedDict, total=False):
+    enabled: Optional[bool]
+    tool_ids: Optional[Sequence[str]]
+    """
+    Replaces the attached tool set wholesale. Every id must be an existing tool in the
+    agent's workspace, else 422.
+    """
+    system_tools: Optional[SystemToolsPatchParam]
+
+
+class ConversationInitWebhookParam(TypedDict, total=False):
+    url: Required[str]
+    secret: Optional[str]
+    """
+    Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
+    report `has_secret` instead of the value. Omit it (or send null) to keep the secret
+    already stored for the same url; send an empty string to remove it.
+    """
+    keep_previous_secret_for_seconds: Optional[int]
+    """
+    Secret rotation. When `secret` replaces the stored secret, the replaced one keeps
+    signing as a second `v1` for this many seconds (at most 7 days), so your endpoint
+    can switch without dropping a delivery. Omit it to switch at once. With the secret
+    kept, 0 ends an open rotation window and any other value is ignored. Takes effect
+    after the next publish.
+    """
+    timeout_seconds: float
+    """
+    How long the platform waits for the endpoint before connecting the call without
+    variables.
+    """
+
+
+class PostCallWebhookParam(TypedDict, total=False):
+    url: Required[str]
+    secret: Optional[str]
+    """
+    Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
+    report `has_secret` instead of the value. Omit it (or send null) to keep the secret
+    already stored for the same url; send an empty string to remove it.
+    """
+    keep_previous_secret_for_seconds: Optional[int]
+    """
+    Secret rotation. When `secret` replaces the stored secret, the replaced one keeps
+    signing as a second `v1` for this many seconds (at most 7 days), so your endpoint
+    can switch without dropping a delivery. Omit it to switch at once. With the secret
+    kept, 0 ends an open rotation window and any other value is ignored. Takes effect
+    after the next publish.
+    """
+
+
+class AgentWebhooksPatchParam(TypedDict, total=False):
+    conversation_init: Optional[ConversationInitWebhookParam]
+    """
+    Pre-call webhook for inbound phone calls: called while the call is being set up; the
+    response's dynamic_variables render into the published prompt before the agent
+    speaks. An explicit null removes it. Takes effect after the next publish.
+    """
+    post_call: Optional[Sequence[PostCallWebhookParam]]
+    """
+    Up to 5 endpoints, each receiving every post-call event. Replaces the configured
+    list wholesale; a single object is still accepted and is stored as a one-element
+    list, and null (or an empty list) clears every endpoint. URLs must be unique.
+    """
 
 
 class AgentKnowledgeBasePatchParam(TypedDict, total=False):
@@ -523,6 +767,16 @@ class AgentKnowledgeBasePatchParam(TypedDict, total=False):
     knowledge_sources field returned by GET is not accepted here: remove it before
     sending a GET knowledge_base back.
     """
+
+
+class AgentGuardrailsPatchParam(TypedDict, total=False):
+    focus: Optional[bool]
+    manipulation: Optional[bool]
+    pre_tool_speech: Optional[bool]
+
+
+class AgentContextPatchParam(TypedDict, total=False):
+    current_time: Optional[bool]
 
 
 class AgentLLMCustomConfigParam(TypedDict, total=False):
@@ -696,40 +950,146 @@ class AgentLLMPatchParam(TypedDict, total=False):
     """
 
 
-class AgentPromptPatchParam(TypedDict, total=False):
-    system_prompt: Optional[str]
+class AgentVariablesPatchParam(TypedDict, total=False):
+    defaults: Optional[Mapping[str, Union[str, int, float, bool]]]
+    on_missing: Optional[Literal["keep", "empty", "reject"]]
+
+
+class AgentConfigPatchParam(TypedDict, total=False):
+    prompt: Optional[AgentPromptPatchParam]
+    voice: Optional[AgentVoicePatchParam]
+    asr: Optional[AgentAsrPatchParam]
+    conversation: Optional[AgentConversationPatchParam]
+    tools: Optional[AgentToolsPatchParam]
+    webhooks: Optional[AgentWebhooksPatchParam]
+    knowledge_base: Optional[AgentKnowledgeBasePatchParam]
+    analysis: Optional[AgentAnalysisPatchParam]
+    guardrails: Optional[AgentGuardrailsPatchParam]
+    context: Optional[AgentContextPatchParam]
+    llm: Optional[AgentLLMPatchParam]
+    variables: Optional[AgentVariablesPatchParam]
     """
-    Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-    `google/gemma-4-26b-a4b-it`; keeping it under 2000 tokens is recommended for latency
-    and cost.
+    Default values for the {{placeholders}} in the configured text, used when the
+    session supplies none (the map replaces as a whole), and on_missing for a
+    placeholder with neither: keep leaves it as written (default), empty renders it as
+    empty text, reject refuses the session.
     """
-    first_message_mode: Optional[Literal["off", "fixed", "prompt"]]
-    first_message: Optional[str]
-    first_message_prompt: Optional[str]
-    first_message_start: Optional[Literal["agent_first", "wait_for_caller"]]
+
+
+class AgentCreateTemplateParam(TypedDict, total=False):
     """
-    When the opener plays. `agent_first` (default): the agent speaks as soon as the call
-    connects. `wait_for_caller`: the agent waits for the caller to speak first and plays
-    the opener anyway once `first_message_max_wait_ms` has passed. `wait_for_caller`
-    needs a `fixed` or `prompt` opener: with `first_message_mode` `off` the write is
-    rejected with 422, and the stored values stay as they were. With a `fixed` opener
-    the agent speaks after the caller does, or when the wait runs out; with a `prompt`
-    opener it answers what the caller said first.
+    The template to start a new agent from. The server lays the template's config for
+    one conversation language under the request's `config`, and records the template on
+    the agent.
     """
-    first_message_max_wait_ms: Optional[int]
+
+    key: Required[str]
     """
-    Milliseconds (1000-5000, default 3000) a `wait_for_caller` agent waits before it
-    speaks anyway. Stored but has no effect while `first_message_start` is
-    `agent_first`.
+    Key of a published template, as `GET /v1/agent/templates` lists it. An unknown or
+    unpublished key is a 422.
     """
-    first_message_interruptible: Optional[bool]
+    version: Optional[int]
     """
-    Whether the caller can cut the opener off. `true`: interruptible. `false`:
-    protected, the opener always plays to the end and what the caller says meanwhile is
-    dropped, not answered afterwards. `null` or omitted (default): interruptible, the
-    same as `true`. It does not follow `conversation.interruptible`. Reads always return
-    `true` or `false`.
+    The template version you read. Optional. Only the latest version is supported for
+    now: when sent it must equal the template's current version, else 409 with the
+    current version in the message. Reading and creating from an earlier version will be
+    supported later.
     """
+    language: Optional[
+        Literal[
+            "en",
+            "ja",
+            "zh",
+            "ko",
+            "es",
+            "fr",
+            "de",
+            "pt",
+            "it",
+            "nl",
+            "ar",
+            "hi",
+            "id",
+            "tr",
+            "ru",
+            "bg",
+            "sr",
+            "hr",
+            "cs",
+            "sk",
+            "pl",
+            "uk",
+            "ro",
+            "hu",
+            "el",
+            "sv",
+            "da",
+            "no",
+            "fi",
+            "et",
+            "lv",
+            "lt",
+            "ca",
+            "he",
+            "fa",
+            "ur",
+            "kk",
+            "ka",
+            "hy",
+            "bn",
+            "ta",
+            "te",
+            "kn",
+            "mr",
+            "gu",
+            "pa",
+            "ne",
+            "th",
+            "vi",
+            "ms",
+            "tl",
+            "af",
+        ]
+    ]
+    """
+    The conversation language whose content of the template is used. Default `"en"`. A
+    language the template has no content in is a 422 that lists the ones it has.
+    """
+    fields: Optional[Mapping[str, str]]
+    """
+    Values for the fields the template declares (`GET /v1/agent/templates/{key}` lists
+    them), by field key. A key the template does not declare is a 422, and so is a
+    required field that is missing or only whitespace. Each value is written into
+    `config.variables.defaults` under its key, over the default of the same name; an
+    optional field left out is written as an empty string, so its `{{placeholder}}`
+    renders as empty text.
+    """
+
+
+class AgentImageAvatarParam(TypedDict, total=False):
+    type: Required[Literal["image"]]
+    url: Required[str]
+    """
+    HTTPS image URL displayed in place of the default avatar (`https://` only, no
+    embedded credentials or whitespace, up to 2,048 characters).
+    """
+
+
+class AgentIntegrationPreToolSpeechParam(TypedDict, total=False):
+    """
+    An integration attachment's setting, the same shape as a tool's so both can grow the
+    same options. No `static`: there is no line to say.
+    """
+
+    mode: Required[Literal["auto", "off"]]
+
+
+class AgentOrbAvatarParam(TypedDict, total=False):
+    type: Required[Literal["orb"]]
+    color_1: Required[str]
+    """Primary orb gradient color as a 6-digit hex value (e.g. `#7cc4ff`)."""
+    color_2: Required[str]
+    """Secondary orb gradient color as a 6-digit hex value (e.g. `#0a3f8f`)."""
 
 
 class AgentSessionContextParam(TypedDict, total=False):
@@ -974,224 +1334,194 @@ class AgentSessionOverridesParam(TypedDict, total=False):
     llm: Optional[AgentSessionLlmOverridesParam]
 
 
-class PressKeysPatchParam(TypedDict, total=False):
-    enabled: Optional[bool]
+class AgentTestJudgeParam(TypedDict, total=False):
     """
-    When true, the agent gets two tools on outbound phone calls. `_press_keys` presses
-    phone keys to get through an automated phone menu, and `_skip_turn` stays silent for
-    a turn while a menu or a hold message plays. An agent test on the `phone_outbound`
-    channel has them as well. Inbound calls and web and API sessions ignore it.
+    The model that judges a `next_reply` or `simulation` test, and how much it reasons
+    before its verdict.
+    """
+
+    model: Required[str]
+    """One of the models `GET /v1/agent/llm-models` lists with `test_judge`."""
+    reasoning_level: Optional[Literal["off", "low", "medium", "high", "very_high"]]
+    """
+    One of the levels `test_judge.reasoning_levels` lists for the model. Null reasons at
+    the model's default level.
     """
 
 
-class SystemToolsPatchParam(TypedDict, total=False):
-    hang_up_call: Optional[bool]
-    hang_up_call_farewell_mode: Optional[Literal["generated", "fixed", "off"]]
-    hang_up_call_farewell_message: Optional[str]
-    hang_up_call_refuse_questions: Optional[bool]
-    press_keys: Optional[PressKeysPatchParam]
-    """
-    Beta. Key presses on outbound phone calls, for calls that reach an automated phone
-    menu before a person. The fields sent are written, the others stay as they are.
-    """
+class AgentTestMessageParam(TypedDict, total=False):
+    role: Required[Literal["agent", "user"]]
+    text: Required[str]
 
 
-class AgentToolsPatchParam(TypedDict, total=False):
-    enabled: Optional[bool]
-    tool_ids: Optional[Sequence[str]]
+class AgentTestReferencedToolParam(TypedDict, total=False):
     """
-    Replaces the attached tool set wholesale. Every id must be an existing tool in the
-    agent's workspace, else 422.
-    """
-    system_tools: Optional[SystemToolsPatchParam]
-
-
-class AgentVariablesPatchParam(TypedDict, total=False):
-    defaults: Optional[Mapping[str, Union[str, int, float, bool]]]
-    on_missing: Optional[Literal["keep", "empty", "reject"]]
-
-
-class AgentBackgroundSoundParam(TypedDict, total=False):
-    """
-    Write shape: replaces voice.background_sound as a whole (AgentVoicePatch null resets
-    to the default). Strict, unlike the read model: a bad pairing 422s instead of
-    silently falling back.
+    Tool the runner should (or should not) observe on the next turn. A webhook or client
+    tool is referenced by its library id, an integration tool by
+    "<provider_key>:<tool_name>" (for example "google_calendar:create_event"), a system
+    tool by its tool name (for example "_end_call"). `name` may be left out for a system
+    tool.
     """
 
-    preset: Literal[
-        "off",
-        "office",
-        "call_center",
-        "restaurant",
-        "cafe",
-        "city_street",
-        "phone_line",
-        "phone_line_digital",
-        "custom",
-    ]
-    volume: float
-    custom_asset_id: Optional[str]
+    id: Required[str]
+    name: Required[str]
+    type: Literal["webhook", "client", "integration", "system"]
+    description: str
 
 
-class AgentVoicePatchParam(TypedDict, total=False):
-    voice_id: Optional[str]
-    """
-    The agent's voice: a Voice Library voice or one of your clones by id, or with engine
-    live3 one of the speech model's own voices by its lowercase name (clara, nora, owen,
-    marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler,
-    brianna). A name is rejected while the engine is fish_tts. When a session of an
-    agent on one of the names runs on Fish TTS (a language other than English, or the
-    speech model unavailable), it speaks a Voice Library counterpart of that voice.
-    """
-    speaking_language: Optional[
-        Literal[
-            "en",
-            "ja",
-            "zh",
-            "ko",
-            "es",
-            "fr",
-            "de",
-            "pt",
-            "it",
-            "nl",
-            "ar",
-            "hi",
-            "id",
-            "tr",
-            "ru",
-            "bg",
-            "sr",
-            "hr",
-            "cs",
-            "sk",
-            "pl",
-            "uk",
-            "ro",
-            "hu",
-            "el",
-            "sv",
-            "da",
-            "no",
-            "fi",
-            "et",
-            "lv",
-            "lt",
-            "ca",
-            "he",
-            "fa",
-            "ur",
-            "kk",
-            "ka",
-            "hy",
-            "bn",
-            "ta",
-            "te",
-            "kn",
-            "mr",
-            "gu",
-            "pa",
-            "ne",
-            "th",
-            "vi",
-            "ms",
-            "tl",
-            "af",
-        ]
-    ]
-    expressive: Optional[bool]
-    speed: Optional[float]
-    tts_model: Optional[Literal["s2.1-pro", "drama-3", "s3-pro"]]
-    engine: Optional[Literal["fish_tts", "live3"]]
-    """
-    Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech
-    model on the call: it listens while it speaks and takes turns on its own. It speaks
-    English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean,
-    Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech
-    model's own voices are English: an agent on one of them runs sessions in another
-    language on fish_tts, and so does every agent for a session in a language outside
-    these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice,
-    and is what agents from before the engine existed run. While the engine is live3,
-    speech recognition is managed automatically by the platform, and switching to live3
-    turns asr.multilingual on unless the same patch sets it. An agent still on the
-    default voice also starts on the speech model's voice Clara at the switch, unless it
-    had one of the speech model's voices before or the same patch picks a voice. An
-    agent with a voice of its own keeps speaking it.
-    """
-    live3_prompt: Optional[str]
-    """
-    live3 only. The situation the speech model speaks in: P2 (phone support), DT
-    (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
-    """
-    effect: Optional[Literal["none", "phone", "intercom"]]
-    """
-    How the agent's voice sounds on web calls (the console test call, the widget, the
-    SDK). none (default): the clean voice. phone: a handset line, the 300 to 3400 Hz
-    band with the codec's grain. intercom: a small overdriven speaker, as at a
-    drive-thru order post or a door intercom. Phone and WhatsApp calls already sound
-    like a line and ignore it.
-    """
-    pronunciation_dictionary_ids: Optional[Sequence[str]]
-    background_sound: Optional[AgentBackgroundSoundParam]
-    """
-    A looping ambience the worker mixes under the agent's voice. volume is the
-    ambience's gain relative to the agent's voice, 0–1 (default 0.15). custom_asset_id
-    names an uploaded clip (POST /agent/background-sounds) and is required with preset
-    "custom", refused otherwise. Replaces the whole object; null resets to off.
-    """
+class AgentTestSuccessConditionParam(TypedDict, total=False):
+    """One natural-language criterion the judge scores on the whole conversation."""
+
+    name: Required[str]
+    description: Required[str]
 
 
-class ConversationInitWebhookParam(TypedDict, total=False):
-    url: Required[str]
-    secret: Optional[str]
+class AgentTestParamMatcherParam(TypedDict, total=False):
     """
-    Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
-    report `has_secret` instead of the value. Omit it (or send null) to keep the secret
-    already stored for the same url; send an empty string to remove it.
-    """
-    keep_previous_secret_for_seconds: Optional[int]
-    """
-    Secret rotation. When `secret` replaces the stored secret, the replaced one keeps
-    signing as a second `v1` for this many seconds (at most 7 days), so your endpoint
-    can switch without dropping a delivery. Omit it to switch at once. With the secret
-    kept, 0 ends an open rotation window and any other value is ignored. Takes effect
-    after the next publish.
-    """
-    timeout_seconds: float
-    """
-    How long the platform waits for the endpoint before connecting the call without
-    variables.
+    How one tool argument is compared: exact string equality, a regular expression
+    searched in the value, or mere presence. Regexes are JavaScript without flags, mock
+    conditions run in the runtime as written and assertions are translated to Python for
+    scoring.
     """
 
-
-class PostCallWebhookParam(TypedDict, total=False):
-    url: Required[str]
-    secret: Optional[str]
-    """
-    Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
-    report `has_secret` instead of the value. Omit it (or send null) to keep the secret
-    already stored for the same url; send an empty string to remove it.
-    """
-    keep_previous_secret_for_seconds: Optional[int]
-    """
-    Secret rotation. When `secret` replaces the stored secret, the replaced one keeps
-    signing as a second `v1` for this many seconds (at most 7 days), so your endpoint
-    can switch without dropping a delivery. Omit it to switch at once. With the secret
-    kept, 0 ends an open rotation window and any other value is ignored. Takes effect
-    after the next publish.
-    """
+    type: Literal["exact", "regex", "any"]
+    value: Optional[str]
 
 
-class AgentWebhooksPatchParam(TypedDict, total=False):
-    conversation_init: Optional[ConversationInitWebhookParam]
+class AgentTestToolCallAssertionParam(TypedDict, total=False):
     """
-    Pre-call webhook for inbound phone calls: called while the call is being set up; the
-    response's dynamic_variables render into the published prompt before the agent
-    speaks. An explicit null removes it. Takes effect after the next publish.
+    The agent must have called this tool, optionally with matching arguments, between
+    min_calls and max_calls times (calls that match).
     """
-    post_call: Optional[Sequence[PostCallWebhookParam]]
+
+    tool: Required[AgentTestReferencedToolParam]
+    params: Mapping[str, AgentTestParamMatcherParam]
+    min_calls: int
+    max_calls: Optional[int]
+
+
+class AgentTestSimulationAssertionsParam(TypedDict, total=False):
+    """Deterministic checks run before the judge, no LLM involved."""
+
+    tool_calls: Sequence[AgentTestToolCallAssertionParam]
+    forbidden_tools: Sequence[AgentTestReferencedToolParam]
+    ended_by: Optional[Literal["agent", "user", "transfer", "any"]]
+
+
+class AgentTestToolMockParam(TypedDict, total=False):
     """
-    Up to 5 endpoints, each receiving every post-call event. Replaces the configured
-    list wholesale; a single object is still accepted and is stored as a one-element
-    list, and null (or an empty list) clears every endpoint. URLs must be unique.
+    A canned result for one library or integration tool, optionally gated on the call
+    arguments. A system tool takes no mock.
     """
+
+    tool: Required[AgentTestReferencedToolParam]
+    result: Any
+    status: Optional[int]
+    when: Optional[Mapping[str, AgentTestParamMatcherParam]]
+    error: bool
+
+
+class AgentTestToolMocksParam(TypedDict, total=False):
+    """
+    all: every tool answers from a mock, except real_tools, which run for real.
+    selected: only the listed tools do, the rest follow fallback. none: every tool hits
+    its real endpoint.
+    """
+
+    strategy: Literal["all", "selected", "none"]
+    fallback: Literal["error", "real"]
+    tools: Sequence[AgentTestToolMockParam]
+    real_tools: Sequence[AgentTestReferencedToolParam]
+
+
+class AgentTestSimulationContextParam(TypedDict, total=False):
+    """
+    The run's platform context switches, the agent config's `context` section for a
+    test. Off so a date pinned in the prompt holds.
+    """
+
+    current_time: bool
+
+
+class AgentTestSimulationConfigParam(TypedDict, total=False):
+    scenario: Required[str]
+    max_turns: int
+    success_conditions: Required[Sequence[AgentTestSuccessConditionParam]]
+    assertions: AgentTestSimulationAssertionsParam
+    tool_mocks: AgentTestToolMocksParam
+    simulated_user_model: Optional[str]
+    repeat_count: int
+    channel: Optional[Literal["web_voice", "phone_inbound", "phone_outbound"]]
+    context: AgentTestSimulationContextParam
+
+
+class AgentTestToolParameterParam(TypedDict, total=False):
+    name: Required[str]
+    value: Required[Union[str, int, float, bool]]
+    type: Optional[Literal["string", "number", "boolean"]]
+
+
+class AgentToolPreToolSpeechParam(TypedDict, total=False):
+    mode: Required[Literal["auto", "off", "static"]]
+    message: str
+    """What to say. Required, and only used, when `mode` is `static`."""
+
+
+class AgentWebhookArgumentParam(TypedDict, total=False):
+    name: Required[str]
+    description: str
+
+
+class AgentWebhookHeaderParam(TypedDict, total=False):
+    name: Required[str]
+    value: Required[str]
+    kind: Literal["custom", "authorization_bearer", "authorization_basic"]
+
+
+class AgentWebhookMockResponseParam(TypedDict, total=False):
+    name: str
+    status_code: int
+    content_type: str
+    body: str
+
+
+class ToolHeaderInputParam(TypedDict, total=False):
+    """
+    A header on the PATCH request: same as the create payload except that `value` may be
+    null.
+    """
+
+    name: Required[str]
+    value: Required[Optional[str]]
+    """
+    Header value, always present. A string sets the value (up to 4000 characters, may
+    contain `{{variables}}`); an empty string clears it; null keeps the value already
+    stored for the header with the same name (case-insensitive) and kind, so a header
+    read back from Get Tool with `value: null` can be sent back unchanged. null is
+    accepted only for write-only headers: the credential kinds (authorization_bearer /
+    authorization_basic) and custom headers whose name looks like a credential
+    (containing auth, token, secret, password, cookie, signature, credential, bearer,
+    jwt, api-key or a standalone key). Returns 422 when null is sent for any other
+    header, when the same name appears twice alongside a null, or when no stored header
+    has that name and kind.
+    """
+    kind: Literal["custom", "authorization_bearer", "authorization_basic"]
+
+
+class WhatsAppSettingsParam(TypedDict, total=False):
+    """
+    Partial update of a WhatsApp number's switches: a key you send changes, a key you
+    omit (or send as `null`) keeps its value.
+    """
+
+    calling_enabled: Optional[bool]
+    """
+    Turn calling on or off. Also applied at Meta, so it can fail with 502 or 503, and
+    returns 409 while the WhatsApp account is not `active`.
+    """
+    messaging_enabled: Optional[bool]
+    """Turn text-message replies on or off."""
+    audio_reply_enabled: Optional[bool]
+    """Reply with voice notes (`true`) or text (`false`)."""
+    typing_indicator_enabled: Optional[bool]
+    """Show or hide the typing indicator."""

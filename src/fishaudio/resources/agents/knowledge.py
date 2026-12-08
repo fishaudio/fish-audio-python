@@ -3,6 +3,10 @@
 
 from fishaudio.core import AsyncClientWrapper, ClientWrapper
 
+from .knowledge_folders import (
+    AgentsKnowledgeFoldersClient,
+    AsyncAgentsKnowledgeFoldersClient,
+)
 from .knowledge_sources import (
     AgentsKnowledgeSourcesClient,
     AsyncAgentsKnowledgeSourcesClient,
@@ -15,6 +19,7 @@ class AgentsKnowledgeClient:
     def __init__(self, client_wrapper: ClientWrapper):
         self._client = client_wrapper
         self.sources = AgentsKnowledgeSourcesClient(client_wrapper)
+        self.folders = AgentsKnowledgeFoldersClient(client_wrapper)
 
 
 class AsyncAgentsKnowledgeClient:
@@ -23,3 +28,4 @@ class AsyncAgentsKnowledgeClient:
     def __init__(self, client_wrapper: AsyncClientWrapper):
         self._client = client_wrapper
         self.sources = AsyncAgentsKnowledgeSourcesClient(client_wrapper)
+        self.folders = AsyncAgentsKnowledgeFoldersClient(client_wrapper)

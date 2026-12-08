@@ -15,8 +15,11 @@ from fishaudio.core import (
 )
 from fishaudio.types.agents import (
     AgentSession,
+    AgentSessionAnalysisResult,
     AgentSessionContextParam,
+    AgentSessionListenToken,
     AgentSessionOverridesParam,
+    AgentSessionRecording,
     AgentSessionSummary,
     AgentSessionToken,
 )
@@ -242,6 +245,96 @@ class AgentsSessionsClient:
             request_options=request_options,
         )
 
+    def listen(
+        self,
+        session_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionListenToken:
+        """
+        Issue short-lived, hidden, subscribe-only LiveKit credentials to monitor an
+        active phone or web session in real time. The observer cannot publish audio or
+        data and is hidden from the caller and agent. Returns 409 if the session is not
+        currently active.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "POST",
+            "/v1/agent/sessions/{session_id}/listen",
+            path_params={"session_id": session_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionListenToken)
+
+    def get_recording(
+        self,
+        session_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionRecording:
+        """
+        Return time-limited download URLs for the session's audio recording, one per
+        speaker track (agent and user are recorded separately).
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "GET",
+            "/v1/agent/sessions/{session_id}/recording",
+            path_params={"session_id": session_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionRecording)
+
+    def rerun_analysis(
+        self,
+        session_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionAnalysisResult:
+        """
+        Run the session's post-call analysis again when the first run did not give you a
+        usable result. There is no request body.
+
+        Only an analysis that ended in `error` or `skipped`, one that finished on a
+        transcript that was still incomplete, or one that is stuck can be rerun. An
+        analysis is stuck when it has been `queued` for more than 5 minutes, or
+        `running` for more than 15 minutes (its processing lease has expired). Any other
+        analysis returns 409. A session whose content has been deleted under the data
+        retention policy returns 410. A session with no analysis record returns 404 with
+        `Analysis not found`.
+
+        The rerun uses the analysis settings that were pinned when the session started,
+        so changing the agent's analysis settings afterwards does not change what a
+        rerun produces. An analysis that completed on a full transcript is rejected with
+        409.
+
+        The call returns 201 with the analysis as it stands right after it was queued:
+        `status` is usually `queued` and the results are empty. The run finishes in the
+        background, so poll `GET /v1/agent/sessions/{session_id}` and read its
+        `analysis` for the outcome. A finished rerun sends the `call.analyzed` webhook
+        again.
+
+        Each team can make 30 of these calls per minute; the 31st within the same minute
+        returns 429 and the count starts again the next minute.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "POST",
+            "/v1/agent/sessions/{session_id}/analysis/rerun",
+            path_params={"session_id": session_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionAnalysisResult)
+
 
 class AsyncAgentsSessionsClient:
     """Asynchronous operations of ``client.agents.sessions``."""
@@ -462,3 +555,93 @@ class AsyncAgentsSessionsClient:
             retry="never",
             request_options=request_options,
         )
+
+    async def listen(
+        self,
+        session_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionListenToken:
+        """
+        Issue short-lived, hidden, subscribe-only LiveKit credentials to monitor an
+        active phone or web session in real time. The observer cannot publish audio or
+        data and is hidden from the caller and agent. Returns 409 if the session is not
+        currently active.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "POST",
+            "/v1/agent/sessions/{session_id}/listen",
+            path_params={"session_id": session_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionListenToken)
+
+    async def get_recording(
+        self,
+        session_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionRecording:
+        """
+        Return time-limited download URLs for the session's audio recording, one per
+        speaker track (agent and user are recorded separately).
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "GET",
+            "/v1/agent/sessions/{session_id}/recording",
+            path_params={"session_id": session_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionRecording)
+
+    async def rerun_analysis(
+        self,
+        session_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionAnalysisResult:
+        """
+        Run the session's post-call analysis again when the first run did not give you a
+        usable result. There is no request body.
+
+        Only an analysis that ended in `error` or `skipped`, one that finished on a
+        transcript that was still incomplete, or one that is stuck can be rerun. An
+        analysis is stuck when it has been `queued` for more than 5 minutes, or
+        `running` for more than 15 minutes (its processing lease has expired). Any other
+        analysis returns 409. A session whose content has been deleted under the data
+        retention policy returns 410. A session with no analysis record returns 404 with
+        `Analysis not found`.
+
+        The rerun uses the analysis settings that were pinned when the session started,
+        so changing the agent's analysis settings afterwards does not change what a
+        rerun produces. An analysis that completed on a full transcript is rejected with
+        409.
+
+        The call returns 201 with the analysis as it stands right after it was queued:
+        `status` is usually `queued` and the results are empty. The run finishes in the
+        background, so poll `GET /v1/agent/sessions/{session_id}` and read its
+        `analysis` for the outcome. A finished rerun sends the `call.analyzed` webhook
+        again.
+
+        Each team can make 30 of these calls per minute; the 31st within the same minute
+        returns 429 and the count starts again the next minute.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "POST",
+            "/v1/agent/sessions/{session_id}/analysis/rerun",
+            path_params={"session_id": session_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionAnalysisResult)

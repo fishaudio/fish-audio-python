@@ -1,6 +1,7 @@
 """What every method of ``client.agents`` relies on, on the generated methods."""
 
 import json
+import pickle
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from fishaudio import (
     APIError,
     APITimeoutError,
     AsyncFishAudio,
+    BatchTimeoutError,
     ConflictError,
     FishAudio,
     RequestOptions,
@@ -338,3 +340,38 @@ class TestPages:
         sessions = api.async_client().agents.sessions
         assert (await sessions.list()).next_cursor == "b"
         assert [s.session_id async for s in sessions.list()] == ["1", "2"]
+
+
+def batch(completed, **counts):
+    return 200, {"batch_id": "b", "completed": completed, **counts}
+
+
+class TestWaitingForABatch:
+    def test_it_asks_until_the_batch_is_completed(self, waits):
+        api = API(batch(False), 503, batch(False), batch(True, passed=2))
+        done = api.client().agents.tests.batches.wait("a", "b", poll_interval=7)
+        assert done.passed == 2
+        assert [w for w in waits if w > 1] == [7, 7]
+        assert {r.url.params["include_runs"] for r in api.requests} == {"false"}
+
+    async def test_async(self, waits):
+        api = API(batch(False), batch(True))
+        await api.async_client().agents.tests.batches.wait("a", "b")
+        assert waits == [5]
+
+    def test_it_gives_up_after_the_timeout(self, monkeypatch):
+        now = [0.0]
+        monkeypatch.setattr("fishaudio.core.batches.time.monotonic", lambda: now[0])
+        monkeypatch.setattr(
+            "fishaudio.core.batches.time.sleep",
+            lambda seconds: now.__setitem__(0, now[0] + seconds),
+        )
+        api = API(*[batch(False, queued=0, running=3)] * 4)
+        with pytest.raises(BatchTimeoutError, match="3 running") as error:
+            api.client().agents.tests.batches.wait(
+                "a", "b", timeout=12, poll_interval=5
+            )
+        assert now[0] == 12
+        assert len(api.requests) == 4
+        assert error.value.batch.running == 3
+        assert pickle.loads(pickle.dumps(error.value)).batch.batch_id == "b"

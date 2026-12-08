@@ -495,6 +495,132 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/voice-cloning)
 
+### Agents
+
+`client.agents` manages [voice agents](https://docs.fish.audio/agents/overview): an agent listens, thinks and speaks in a browser or on the phone. You set it up from Python; the conversation itself runs in the browser with the web SDK, or on a phone number.
+
+**Create an agent.** Changes go to a draft. Publishing makes the draft live, and only a published agent takes calls.
+
+<!-- example: skip creates an agent, a tool and a knowledge source that the runner does not delete -->
+```python
+from fishaudio import FishAudio
+
+client = FishAudio()
+
+# What the agent can look up. A file on disk works too: source=Path("hours.md")
+hours = client.agents.knowledge.sources.create(
+    source=("hours.md", b"We are open Monday to Friday, 9:00 to 17:00."),
+    name="Opening hours",
+)
+
+# What the agent can do: call your server
+lookup_order = client.agents.tools.create(
+    name="lookup_order",
+    description="Look up the delivery status of an order by its number.",
+    tool_type="webhook",
+    method="POST",
+    url="https://example.com/orders/lookup",
+    parameters={
+        "type": "object",
+        "properties": {"order_number": {"type": "string"}},
+        "required": ["order_number"],
+    },
+    body_template='{"order_number": "{{order_number}}"}',
+)
+
+agent = client.agents.create(
+    name="Order support",
+    config={
+        "prompt": {
+            "system_prompt": "You are the support agent of Acme. Keep answers short.",
+            "first_message_mode": "fixed",
+            "first_message": "Hi, this is Acme. How can I help?",
+        },
+        "knowledge_base": {
+            "enabled": True,
+            "knowledge_source_ids": [hours.knowledge_source_id],
+        },
+        "tools": {"tool_ids": [lookup_order.tool_id]},
+    },
+)
+version = client.agents.publish(agent.agent_id, version_title="First version")
+print(agent.agent_id, version.version_number)
+```
+
+To change it later, send only what changes with `client.agents.config.update(agent_id, prompt={...})`, then publish again. A list, such as `tool_ids`, is replaced as a whole.
+
+**Test it before your users do.** A batch runs the agent's tests against its draft. `wait()` returns when all of them have finished.
+
+<!-- example: skip uses the agent created above -->
+```python
+client.agents.tests.create(
+    name="Knows the opening hours",
+    test_type="next_reply",
+    conversation=[{"role": "user", "text": "Are you open on Sunday?"}],
+    expectation="Says that the shop is closed on Sunday.",
+    agent_ids=[agent.agent_id],
+)
+
+batch = client.agents.tests.batches.create(agent.agent_id, all=True)
+batch = client.agents.tests.batches.wait(agent.agent_id, batch.batch_id)
+print(f"{batch.passed} of {batch.run_count} passed")
+```
+
+**Let a user talk to it.** Your server creates a session and hands the answer to the [web SDK](https://docs.fish.audio/agents/deploy/web-sdk) in the browser, so your API key never leaves the server. Create one session per call, when the user starts it.
+
+<!-- example: skip needs FastAPI, and an agent to talk to -->
+```python
+import os
+
+from fastapi import FastAPI
+from fishaudio import AsyncFishAudio
+
+app = FastAPI()
+fish = AsyncFishAudio()
+
+
+@app.post("/api/voice-session")
+async def voice_session():
+    # Check here who is asking: everyone who can call this route can start a call.
+    session = await fish.agents.sessions.create(
+        agent_id=os.environ["AGENT_ID"],
+        end_user_id="user-42",  # your own id, to find this user's calls later
+    )
+    return session.to_dict()  # give it to start() of the web SDK unchanged
+```
+
+**Read the calls.** Looping over a list gets every page; `.items` is one page. Recordings come as one track per speaker, with links that expire.
+
+```python
+import httpx
+from itertools import islice
+
+calls = client.agents.sessions.list(status="completed")
+for call in islice(calls, 3):
+    print(call.session_id, call.created_at, call.duration_seconds)
+
+    session = client.agents.sessions.get(call.session_id)
+    for item in session.items or []:
+        if item.type == "message":
+            print(f"  {item.role}: {item.content}")
+
+    recording = client.agents.sessions.get_recording(call.session_id)
+    for track in recording.tracks:
+        if track.url:
+            audio = httpx.get(track.url).raise_for_status()
+            with open(f"{call.session_id}-{track.role}.ogg", "wb") as f:
+                f.write(audio.content)
+```
+
+**Good to know**
+
+- Nested settings are plain dicts. What you leave out is not sent; `None` is sent as null.
+- Responses are objects. `to_dict()` gives the JSON as the API sent it. The types are in `fishaudio.types.agents`.
+- Reads are sent again when the connection fails and on 408, 429 and 5xx, twice by default (`RequestOptions(max_retries=...)`). Writes are sent once, so that nothing is created twice. The exception is `client.agents.calls.create()`, which dials a phone number: its attempts share an idempotency key, so the phone rings once.
+- `client.request("GET", "/v1/agent/...")` calls an endpoint this version has no method for.
+
+[Learn more](https://docs.fish.audio/agents/overview)
+
 ## Resource Clients
 
 | Resource | Description | Key Methods |
@@ -503,6 +629,7 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | `client.asr` | Speech recognition | `transcribe()`, `stream_websocket()` |
 | `client.voices` | Voice management | `list()`, `get()`, `create()`, `update()`, `delete()` |
 | `client.account` | Account info | `get_credits()`, `get_package()` |
+| `client.agents` | Voice agents | `create()`, `publish()`, `config.update()`, `sessions.create()`, and more under `tools`, `knowledge`, `tests`, `versions`, `calls`, `phone_numbers`, `integrations` |
 
 ## Tracing
 
@@ -586,6 +713,7 @@ except FishAudioError as e:
 | 402 | `PaymentRequiredError` |
 | 403 | `PermissionError` |
 | 404 | `NotFoundError` |
+| 409 | `ConflictError` |
 | 422 | `UnprocessableEntityError` |
 | 429 | `RateLimitError` |
 | 5xx | `ServerError` |
@@ -622,6 +750,8 @@ Catching those httpx and httpx-ws classes is deprecated and will stop working in
 `APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
 
 When the error came from an httpx or httpx-ws exception (a connection failure, a timeout, a refused realtime handshake), that exception is the error's `__cause__`. A status error built from an HTTP response has no underlying exception, so its `__cause__` is `None`.
+
+An `APIError` also says what the body says, where the API sends it: `e.reason` (a code such as `draft_changed`), `e.errors` (the invalid fields of a 422, each with `field` and `message`) and `e.retry_after` (seconds). `e.data` is the parsed body. `client.agents.tests.batches.wait()` raises `BatchTimeoutError`, also a `TimeoutError`, when the batch takes too long.
 
 Mistakes the SDK finds before sending raise Python's or pydantic's own errors, and no request is sent: a value such as a `speed` outside 0.5 to 2.0 raises pydantic's `ValidationError` (`fishaudio.exceptions.ValidationError` is not raised by the SDK), a missing API key raises `ValueError`, and a `stream_websocket` text source of the wrong kind raises `TypeError`.
 
