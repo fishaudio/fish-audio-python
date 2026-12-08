@@ -497,38 +497,51 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 
 ### Agents
 
-`client.agents` manages [voice agents](https://docs.fish.audio/agents/overview): an agent listens, thinks and speaks in a browser or on the phone. You set it up from Python; the conversation itself runs in the browser with the web SDK, or on a phone number.
+`client.agents` creates and runs [voice agents](https://docs.fish.audio/agents/overview). Use it on your server: it needs your API key.
 
-**Create an agent.** Its `config` (prompt, voice, knowledge, tools) is a draft until you publish it, and only a published agent takes calls.
+| What you want to do | `client.agents` |
+|---|---|
+| Create, rename, copy or delete an agent | `create`, `update`, `clone`, `delete`; `templates` to start from a ready one |
+| Change its prompt, voice, model or other settings | `config.update` (the draft), `llm_models.list`, `background_sounds` |
+| Put the draft live, see what is live, go back | `publish`, `versions`, `deployments.list` |
+| Give it documents to answer from | `knowledge.sources`, `knowledge.folders` |
+| Let it call your server or another service | `tools`, `integrations` |
+| Test it | `tests`, `tests.batches`, `tests.runs`, `tests.folders`, `tests.settings`, `tests.tools` |
+| Let a user talk to it in the browser | `sessions.create` |
+| Read conversations and recordings, listen in, hang up | `sessions.list`, `get`, `get_recording`, `listen`, `end` |
+| Call a phone number, or be called | `calls.create`, `phone_numbers`, `whatsapp_accounts` |
 
-<!-- example: skip creates an agent, a tool and a knowledge source that the runner does not delete -->
+What the docs call a conversation is a `session` here. `sessions.create` returns the token that the browser SDK takes.
+
+#### The life of an agent
+
+Changes to its `config` go to a draft. `publish` puts the draft live, and only a published agent takes conversations. This script tests the draft, publishes it, changes it, goes back, and deletes everything. Test runs are billed.
+
+<!-- example: skip creates an agent and other resources, which stay when it stops halfway -->
 ```python
 from fishaudio import FishAudio
 
-client = FishAudio()
+agents = FishAudio().agents
 
-# What the agent can look up. A file on disk works too: source=Path("hours.md")
-hours = client.agents.knowledge.sources.create(
+# What it knows, and what it can do. A file on disk works too: source=Path("hours.md")
+source = agents.knowledge.sources.create(
     source=("hours.md", b"We are open Monday to Friday, 9:00 to 17:00."),
-    name="Opening hours",
 )
-
-# What the agent can do: call your server
-lookup_order = client.agents.tools.create(
+tool = agents.tools.create(
     name="lookup_order",
     description="Look up the delivery status of an order by its number.",
-    tool_type="webhook",
     method="POST",
-    url="https://example.com/orders/lookup",
+    url="https://example.com/orders/lookup",  # your server
     parameters={
         "type": "object",
-        "properties": {"order_number": {"type": "string"}},
+        "properties": {
+            "order_number": {"type": "string", "description": "The order number"}
+        },
         "required": ["order_number"],
     },
     body_template='{"order_number": "{{order_number}}"}',
 )
-
-agent = client.agents.create(
+agent_id = agents.create(
     name="Order support",
     config={
         "prompt": {
@@ -538,99 +551,172 @@ agent = client.agents.create(
         },
         "knowledge_base": {
             "enabled": True,
-            "knowledge_source_ids": [hours.knowledge_source_id],
+            "knowledge_source_ids": [source.knowledge_source_id],
         },
-        "tools": {"tool_ids": [lookup_order.tool_id]},
+        "tools": {"enabled": True, "tool_ids": [tool.tool_id]},
     },
-)
-print(agent.agent_id)
-```
+).agent_id
 
-**Test it, then publish it.** A batch runs the agent's tests against its draft. `wait()` returns when all of them have finished, passed or not.
-
-<!-- example: skip uses the agent created above -->
-```python
-client.agents.tests.create(
+# A test is a conversation and what the next reply must do.
+test = agents.tests.create(
     name="Knows the opening hours",
-    test_type="next_reply",
     conversation=[{"role": "user", "text": "Are you open on Sunday?"}],
     expectation="Says that the shop is closed on Sunday.",
-    agent_ids=[agent.agent_id],
+    agent_ids=[agent_id],
 )
 
-batch = client.agents.tests.batches.create(agent.agent_id, all=True)
-batch = client.agents.tests.batches.wait(agent.agent_id, batch.batch_id)
-print(f"{batch.passed} of {batch.run_count} passed")
 
-if batch.passed == batch.run_count:
-    version = client.agents.publish(agent.agent_id, version_title="First version")
-    print(f"version {version.version_number} is live")
-else:
-    for run in batch.runs:
-        print(run.status, run.agent_reply, run.judge_reasoning or run.error)
+def test_and_publish(title):
+    batch = agents.tests.batches.create(agent_id, all=True)
+    # Returns when every run has finished. A failed test does not raise: check the counts.
+    batch = agents.tests.batches.wait(agent_id, batch.batch_id)
+    if batch.run_count == 0 or batch.passed != batch.run_count:
+        for run in batch.runs:
+            print(run.status, run.agent_reply, run.judge_reasoning or run.error)
+        raise SystemExit(f"Not published: {batch.passed} of {batch.run_count} passed")
+    return agents.publish(agent_id, version_title=title)
+
+
+first = test_and_publish("First version")
+
+# Send only what changes. A list, such as tool_ids, is replaced as a whole.
+agents.config.update(
+    agent_id,
+    prompt={"system_prompt": "You are the support agent of Acme. Be warm and brief."},
+)
+test_and_publish("Warmer")
+
+# Go back. New conversations use the first version at once; the draft stays as it is.
+agents.versions.rollback(agent_id, first.version_number)
+
+# Read what is live. `config.get` is the draft.
+number = next(v.version_number for v in agents.versions.list(agent_id) if v.is_live)
+live = agents.versions.get(agent_id, number)
+print(f"Version {number} is live:", live.config.prompt.system_prompt)
+
+# Clean up, in this order: a tool cannot be deleted while an agent uses it.
+agents.tests.delete(test.test_id)
+agents.delete(agent_id)
+agents.tools.delete(tool.tool_id)
+agents.knowledge.sources.delete(source.knowledge_source_id)
 ```
 
-To change it later, send only what changes with `client.agents.config.update(agent_id, prompt={...})`, then test and publish again. A list, such as `tool_ids`, is replaced as a whole. Settings outside `config`, such as `public_enabled` in `client.agents.update()`, take effect at once.
+Conversations and test runs stay; they cannot be deleted. Settings outside `config`, such as `public_enabled` in `agents.update()`, take effect at once.
 
-**Let a user talk to it.** Your server creates a session and hands the answer to the [web SDK](https://docs.fish.audio/agents/deploy/web-sdk) in the browser, so your API key never leaves the server. Create one session per call, when the user starts it. This route uses FastAPI (`pip install fastapi`) and reads the id printed above from the environment variable `AGENT_ID`.
+#### Let a user talk to it
 
-<!-- example: skip needs FastAPI, and an agent to talk to -->
+Make one session per conversation in a route of your server, and return it to the browser as it is. Conversations are billed to you, so check who is asking first.
+
+<!-- example: skip needs a web server -->
 ```python
+# pip install fastapi
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fishaudio import AsyncFishAudio
 
 app = FastAPI()
 fish = AsyncFishAudio()
 
 
+def signed_in_user(request: Request) -> str:
+    user_id = None  # replace with your own sign-in check
+    if user_id is None:
+        raise HTTPException(401, "Sign in first")
+    return user_id
+
+
 @app.post("/api/voice-session")
-async def voice_session():
-    # Check here who is asking: everyone who can call this route can start a call.
+async def voice_session(user_id: str = Depends(signed_in_user)):
     session = await fish.agents.sessions.create(
-        agent_id=os.environ["AGENT_ID"],
-        end_user_id="user-42",  # your own id, to find this user's calls later
+        agent_id=os.environ["FISH_AGENT_ID"],
+        end_user_id=user_id,  # your own id, to find this user's conversations later
     )
     return session.to_dict()
 ```
 
-In the browser, pass the answer on unchanged: `AgentSession.start({ sessionToken: await response.json() })`.
+In the browser, the [web SDK](https://docs.fish.audio/agents/deploy/web-sdk) joins with it: `AgentSession.start({ sessionToken: await response.json() })`.
 
-**Read the calls.** Looping over a list gets every page; `.items` is one page. Filter by your own user id, as here, or by `agent_id`. Recordings come as separate tracks for the agent and the user, with links that expire.
+#### Read conversations and recordings
+
+Loop over a list to get every item; the SDK requests the next page when the loop reaches it. For one page, read `items`, `has_more` and `next_cursor` of what `list` returns.
 
 ```python
-from itertools import islice
+from fishaudio import FishAudio
 
-import httpx
-from fishaudio import NotFoundError
+client = FishAudio()
 
-calls = client.agents.sessions.list(end_user_id="user-42", status="completed")
-for call in islice(calls, 3):
-    print(call.session_id, call.created_at, call.duration_seconds)
+# All of this user's conversations, missed ones too. status="completed" leaves those out.
+for row in client.agents.sessions.list(end_user_id="user-42"):
+    session = client.agents.sessions.get(row.session_id)
+    summary = session.analysis.summary if session.analysis else None
+    print(session.session_id, session.status, session.duration_seconds, summary)
 
-    session = client.agents.sessions.get(call.session_id)
     for item in session.items or []:
         if item.type == "message":
             print(f"  {item.role}: {item.content}")
-
-    try:
-        recording = client.agents.sessions.get_recording(call.session_id)
-    except NotFoundError:
-        continue  # this call was not recorded
-    for number, track in enumerate(recording.tracks):
-        if track.url:
-            audio = httpx.get(track.url).raise_for_status()
-            with open(f"{call.session_id}-{number}-{track.role}.ogg", "wb") as f:
-                f.write(audio.content)
 ```
 
-**Good to know**
+A recording has a `status`. Only a `complete` one has audio, in separate tracks for the agent and the user:
 
-- Nested settings are plain dicts. What you leave out is not sent; `None` is sent as null. To pass on "not given" from a function of your own, use `fishaudio.OMIT` as the default.
-- Responses are objects. `to_dict()` gives the JSON as the API sent it. The types are in `fishaudio.types.agents`.
-- Reads are sent again when the connection fails and on 408, 429 and 5xx, twice by default (`RequestOptions(max_retries=...)`). They are not after a timeout, or when the API asks for a wait of more than 60 seconds (`e.retry_after`). Writes are sent once, so that nothing is created twice. The exception is `client.agents.calls.create()`, which dials a phone number: its attempts share an idempotency key, so the phone rings once.
-- `client.request("GET", "/v1/agent/...")` calls an endpoint this version has no method for.
+<!-- example: skip needs a session with a recording -->
+```python
+import httpx
+
+recording = client.agents.sessions.get_recording(session_id)
+if recording.status == "complete":
+    for number, track in enumerate(recording.tracks):
+        audio = httpx.get(track.url).raise_for_status()  # the link expires
+        with open(f"{session_id}-{number}-{track.role}.ogg", "wb") as f:
+            f.write(audio.content)
+else:
+    # "processing": ask again later. "failed": no audio, for example as nobody joined.
+    print(recording.status, recording.error_code)
+```
+
+With recording switched off in the agent (`conversation.record_audio`), the call raises `NotFoundError`.
+
+#### Call a phone number
+
+<!-- example: skip rings a real phone -->
+```python
+import os
+
+from fishaudio import ConflictError, FishAudio
+
+client = FishAudio()
+
+try:
+    call = client.agents.calls.create(
+        agent_id=os.environ["FISH_AGENT_ID"],
+        phone_number_id=os.environ[
+            "FISH_PHONE_NUMBER_ID"
+        ],  # from agents.phone_numbers.list()
+        to_number="+14155550123",
+        idempotency_key="order-4711-reminder",  # the same each time this job runs
+    )
+    print(call.session_id)  # sessions.get() has the outcome in dial_status
+except ConflictError as e:
+    if e.reason == "idempotency_key_conflict":
+        print(
+            "The first request is still being handled. Run the job again later, with the same key."
+        )
+    elif e.reason == "agent_not_published":
+        print("Publish the agent first. Trying again does not help.")
+    else:
+        raise
+```
+
+**Pass your own `idempotency_key` when your job may run again.** Without one, the SDK makes a key per call, which covers only its own resends. For 24 hours, the same key with the same body returns the call already placed; with a changed body it is refused (422, `reason` `idempotency_key_reuse`). [All reasons](https://docs.fish.audio/agents/telephony/outbound-calls#errors).
+
+#### Good to know
+
+- **The SDK never sends a write twice**, except `calls.create`, with its key. The API itself does not recognise a repeated create: after an `APITimeoutError` or `APIConnectionError`, look whether it exists (`agents.list()`) before you create it again.
+- **Reads are sent again** after a failed connection, 408, 429 or 5xx (`RequestOptions(max_retries=...)`, 2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`e.retry_after`).
+- **`timeout` bounds each wait**, to connect, to send and for the next bytes of the response, not the whole call: 240 s by default, longer for `tools.test`. Set it on the client, or for one call with `RequestOptions(timeout=...)`.
+- **What you leave out is not sent. `None` is null in a JSON body**, and left out of a query or an upload. To pass on "not given" from a function of your own, use `fishaudio.OMIT` as the default. It works for arguments, not inside a dict of settings.
+- **Types** are in `fishaudio.types.agents`. Settings are plain dicts; responses are objects, and `to_dict()` is the JSON as the API sent it. Where the API has a list of values, the type also takes any other string, so that new values work; a wrong one is answered with a 422 that names the field (`e.errors`).
+- **An endpoint or field your version does not have yet**: `client.request("GET", "/v1/new/endpoint")`, and `additional_query_params` and `additional_body_params` in `RequestOptions`.
 
 [Learn more](https://docs.fish.audio/agents/overview)
 
