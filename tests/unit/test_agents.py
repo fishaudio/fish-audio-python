@@ -293,6 +293,7 @@ class TestReceiving:
             "agent_name": 5,  # another type
             "duration_seconds": "12",
             "metadata": {"tags": []},
+            "turns": [{"new": 1}, None],  # an item that is no object
             "items": [
                 {"type": "message", "role": "user", "content": "Hi"},
                 {"type": "hologram", "size": 3},  # a new kind
@@ -305,6 +306,8 @@ class TestReceiving:
         assert session.agent_name == 5
         assert session.duration_seconds == "12"
         assert session.agent_id is None
+        turn, nothing = session.turns or []
+        assert (turn.new, nothing) == (1, None)  # ty: ignore[unresolved-attribute]
         message, unknown = session.items or []
         assert isinstance(message, AgentSessionMessageItem)
         assert isinstance(unknown, APIModel)
@@ -394,9 +397,11 @@ class TestPages:
             sessions.sessions  # noqa: B018
 
     def test_a_cursor_that_comes_back_ends_the_loop(self):
-        api = API(page("1", after="b"), page("2", after="a"))
-        sessions = api.client().agents.sessions.list(cursor="a")
+        api = API(page("1", after=5), page("2", after="a"))
+        start = RequestOptions(additional_query_params={"cursor": "a"})
+        sessions = api.client().agents.sessions.list(request_options=start)
         assert [s.session_id for s in sessions] == ["1", "2"]
+        assert [r.url.params["cursor"] for r in api.requests] == ["a", "5"]
 
     async def test_an_async_list_is_awaited_or_looped_over(self):
         api = API(page("1", after="b"), page("1", after="b"), page("2"))
