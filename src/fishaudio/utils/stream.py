@@ -1,7 +1,6 @@
 """Audio streaming utility."""
 
 import contextlib
-import os
 import shutil
 import subprocess
 from collections.abc import Iterable
@@ -96,7 +95,8 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
     except BaseException:
         # Ctrl-C, an error from the source, a broken pipe: stop playback now
         # instead of waiting for mpv to play everything it already received.
-        _stop_player(mpv_process)
+        with contextlib.suppress(BaseException):
+            _stop_player(mpv_process)
         raise
 
     return b"".join(chunks)
@@ -126,11 +126,12 @@ def _stop_player(process: subprocess.Popen[bytes]) -> None:
         if process.returncode is not None:
             break
 
-    # Close stdin last and without blocking: data left in its buffer by an
-    # interrupted write is dropped instead of being flushed into a pipe that
+    # Close stdin last and without flushing: data left in its buffer by an
+    # interrupted write is dropped instead of being written into a pipe that
     # nobody may be reading (a process the player started can still hold it).
+    # Closing the raw file first makes the buffered close skip its flush.
     if process.stdin:
         with contextlib.suppress(BaseException):
-            os.set_blocking(process.stdin.fileno(), False)
+            getattr(process.stdin, "raw", process.stdin).close()
         with contextlib.suppress(BaseException):
             process.stdin.close()
