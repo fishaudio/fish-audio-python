@@ -12,6 +12,12 @@ def _filter_none(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None and v is not OMIT}
 
 
+def _default_sort(title: Optional[str]) -> str:
+    # A title search also matches descriptions and tags. Sorted by use, the most
+    # used voices come first, however weakly they match.
+    return "score" if title else "task_count"
+
+
 class VoicesClient:
     """Synchronous voice management operations."""
 
@@ -29,7 +35,7 @@ class VoicesClient:
         author_id: Optional[str] = OMIT,
         language: Optional[Union[list[str], str]] = OMIT,
         title_language: Optional[Union[list[str], str]] = OMIT,
-        sort_by: str = "task_count",
+        sort_by: Optional[str] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> PaginatedResponse[Voice]:
         """
@@ -38,13 +44,16 @@ class VoicesClient:
         Args:
             page_size: Number of results per page
             page_number: Page number (1-indexed)
-            title: Filter by title
+            title: Search term, matched against title, description and tags
+                (with ``self_only``, the title only)
             tags: Filter by tags (single tag or list)
             self_only: Only return user's own voices
             author_id: Filter by author ID
             language: Filter by language(s)
             title_language: Filter by title language(s)
-            sort_by: Sort field ("task_count" or "created_at")
+            sort_by: "score" (best match first), "task_count" (most used first) or
+                "created_at" (newest first). Default: "score" when ``title`` is
+                given, else "task_count"
             request_options: Request-level overrides
 
         Returns:
@@ -59,6 +68,9 @@ class VoicesClient:
             print(f"Total: {voices.total}")
             for voice in voices.items:
                 print(f"{voice.title}: {voice.id}")
+
+            # Search by title, best match first
+            narrators = client.voices.list(title="narrator")
 
             # Filter by tags
             tagged = client.voices.list(tags=["male", "english"])
@@ -75,7 +87,7 @@ class VoicesClient:
                 "author_id": author_id,
                 "language": language,
                 "title_language": title_language,
-                "sort_by": sort_by,
+                "sort_by": _default_sort(title) if sort_by is OMIT else sort_by,
             }
         )
 
@@ -296,7 +308,7 @@ class AsyncVoicesClient:
         author_id: Optional[str] = OMIT,
         language: Optional[Union[list[str], str]] = OMIT,
         title_language: Optional[Union[list[str], str]] = OMIT,
-        sort_by: str = "task_count",
+        sort_by: Optional[str] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> PaginatedResponse[Voice]:
         """List available voices/models (async). See sync version for details."""
@@ -310,7 +322,7 @@ class AsyncVoicesClient:
                 "author_id": author_id,
                 "language": language,
                 "title_language": title_language,
-                "sort_by": sort_by,
+                "sort_by": _default_sort(title) if sort_by is OMIT else sort_by,
             }
         )
 

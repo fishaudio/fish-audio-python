@@ -19,6 +19,7 @@ Merging to `main` and releasing are separate steps. A merged change reaches user
 ## Verification
 
 - Python: the "Integration Tests" job of `python.yml` runs before the release job. With an API key it calls the real API, text to speech with every model in the `Model` type included (`tests/integration/test_tts_integration.py`: `test_tts_with_different_models`). Without a key its tests are skipped and the job still passes, so look at the result, not only at the colour.
-- TypeScript and Go: no test in the repository calls the real API. A maintainer makes the call by hand.
+- Go: the "Integration Tests" job of `go.yml` runs before the release job. With an API key it calls the real API with the default text-to-speech model (`integration_test.go`: `TestIntegration_SpeechAndBack`). Without a key its tests are skipped and the job still passes. A maintainer calls every other model the release adds by hand.
+- TypeScript: no test in the repository calls the real API. A maintainer makes the call by hand.
 - All three: the README examples run daily from `main` against the real API (see [README examples](../testing/readme-examples.md)). A release does not wait for them.
 - Nothing checks the upgrade notes, or that docs pages follow the release. The maintainer who releases does.

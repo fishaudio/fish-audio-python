@@ -50,7 +50,7 @@ class Voice(BaseModel):
         title: Voice model title/name
         description: Detailed description of the voice model
         cover_image: URL to the voice model's cover image
-        train_mode: Training mode used. Options: "fast"
+        train_mode: Training mode used. Options: "fast", "full"
         state: Current model state (e.g., "ready", "training", "failed")
         tags: List of tags for categorization (e.g., ["male", "english", "young"])
         samples: List of audio samples demonstrating the voice
@@ -71,17 +71,17 @@ class Voice(BaseModel):
     id: str = Field(alias="_id")
     type: Literal["svc", "tts"]
     title: str
-    description: str
-    cover_image: str
-    train_mode: TrainMode
+    description: str = ""
+    cover_image: str = ""
+    train_mode: TrainMode = "full"
     state: ModelState
     tags: list[str]
-    samples: list[Sample]
+    samples: list[Sample] = []
     created_at: dt.datetime
     updated_at: dt.datetime
-    languages: list[str]
+    languages: list[str] = []
     visibility: Visibility
-    lock_visibility: bool
+    lock_visibility: bool = False
     like_count: int
     mark_count: int
     shared_count: int

@@ -39,6 +39,24 @@ class TestVoice:
         voice = Voice.model_validate(sample_voice_response)
         assert voice.id == sample_voice_response["_id"]
 
+    def test_voice_with_only_the_fields_the_api_requires(self, sample_voice_response):
+        # The API reference gives these a default and allows train_mode "full".
+        for field in (
+            "description",
+            "cover_image",
+            "samples",
+            "languages",
+            "lock_visibility",
+        ):
+            del sample_voice_response[field]
+        sample_voice_response["train_mode"] = "full"
+
+        voice = Voice.model_validate(sample_voice_response)
+
+        assert voice.train_mode == "full"
+        assert voice.description == ""
+        assert voice.samples == []
+
 
 class TestPaginatedResponse:
     """Test PaginatedResponse model."""
