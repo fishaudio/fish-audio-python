@@ -112,8 +112,8 @@ s21_audio = client.tts.convert(
 )
 
 # S3 Pro Free: the same model at $0 under fair-use limits, for testing and
-# prototyping, including on a $0 API balance. The earlier name "s2.1-pro-free"
-# is still accepted and is served by s3-pro-free.
+# prototyping, including on a $0 API balance. It replaces "s2.1-pro-free":
+# send "s3-pro-free" instead.
 free_audio = client.tts.convert(
     text="Free speech",
     model="s3-pro-free",
