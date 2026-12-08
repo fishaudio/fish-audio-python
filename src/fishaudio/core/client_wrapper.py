@@ -1032,6 +1032,8 @@ def _idempotency_key(
     key: Optional[str], request_options: Optional[RequestOptions]
 ) -> str:
     """The caller's key, as an argument or a header, or else a new one."""
+    if key is OMIT:
+        key = None
     if key is None and request_options:
         for name, value in request_options.additional_headers.items():
             if name.lower() == "idempotency-key":
@@ -1050,7 +1052,12 @@ def _max_retries(request_options: Optional[RequestOptions]) -> int:
     return DEFAULT_MAX_RETRIES
 
 
-_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+_NOT_SENT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.ProxyError,
+)
 
 
 def _warn_if_processed(error: FishAudioError, resent: int) -> None:
