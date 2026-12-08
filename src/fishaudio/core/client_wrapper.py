@@ -808,6 +808,8 @@ def _check_headers(headers: Mapping[str, Any]) -> None:
 class BaseClientWrapper:
     """Base wrapper with shared logic for sync/async clients."""
 
+    _owns_client = False
+
     def __init__(
         self,
         *,
@@ -1043,6 +1045,21 @@ def _max_retries(request_options: Optional[RequestOptions]) -> int:
     return DEFAULT_MAX_RETRIES
 
 
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+def _warn_if_processed(error: FishAudioError, resent: int) -> None:
+    """Add to the message of a lost connection that the write may have been
+    done, unless its only attempt did not reach the API."""
+    if isinstance(error, APIConnectionError) and (
+        resent or not isinstance(error.__cause__, _NOT_SENT)
+    ):
+        advice = (
+            "The API may have processed the request: check before you send it again."
+        )
+        error.args = (f"{error}. {advice}",)
+
+
 def _list_options(
     query: Optional[Mapping[str, Any]], request_options: Optional[RequestOptions]
 ) -> tuple[dict[str, Any], Optional[RequestOptions]]:
@@ -1112,6 +1129,7 @@ class ClientWrapper(BaseClientWrapper):
         if httpx_client is not None:
             self._client = httpx_client
         else:
+            self._owns_client = True
             self._client = httpx.Client(
                 base_url=base_url,
                 timeout=httpx.Timeout(timeout),
@@ -1232,6 +1250,8 @@ class ClientWrapper(BaseClientWrapper):
             except (APIError, APIConnectionError) as error:
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
+                    if retry != "read":
+                        _warn_if_processed(error, resent)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1276,8 +1296,9 @@ class ClientWrapper(BaseClientWrapper):
         return self._client
 
     def close(self) -> None:
-        """Close the HTTP client."""
-        self._client.close()
+        """Close the HTTP client, unless it was supplied."""
+        if self._owns_client:
+            self._client.close()
 
     def __enter__(self):
         return self
@@ -1302,6 +1323,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         if httpx_client is not None:
             self._client = httpx_client
         else:
+            self._owns_client = True
             self._client = httpx.AsyncClient(
                 base_url=base_url,
                 timeout=httpx.Timeout(timeout),
@@ -1422,6 +1444,8 @@ class AsyncClientWrapper(BaseClientWrapper):
             except (APIError, APIConnectionError) as error:
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
+                    if retry != "read":
+                        _warn_if_processed(error, resent)
                     raise
             await anyio.sleep(delay)
             resent += 1
@@ -1466,8 +1490,9 @@ class AsyncClientWrapper(BaseClientWrapper):
         return self._client
 
     async def close(self) -> None:
-        """Close the HTTP client."""
-        await self._client.aclose()
+        """Close the HTTP client, unless it was supplied."""
+        if self._owns_client:
+            await self._client.aclose()
 
     async def __aenter__(self):
         return self
