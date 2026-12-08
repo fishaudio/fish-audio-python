@@ -1,6 +1,9 @@
 """Tests for utility functions."""
 
 import importlib
+import subprocess
+import sys
+import time
 from unittest.mock import Mock, patch
 
 import pytest
@@ -186,6 +189,33 @@ class TestStream:
 
         mock_process.stdin.close.assert_called_once()
         mock_process.wait.assert_called_once()
+
+    @patch("shutil.which", return_value="/usr/bin/mpv")
+    def test_stream_reaps_a_real_player_that_exits_early(self, _mock_which):
+        """A real child that exits without reading: the pipe breaks, and it is reaped.
+
+        Small chunks stay in the pipe's write buffer when flushing fails, so
+        closing stdin raises BrokenPipeError again. Without the fix that skipped
+        wait() and left the child a zombie.
+        """
+        started = []
+        real_popen = subprocess.Popen
+
+        def popen_exiting_child(_args, **kwargs):
+            process = real_popen([sys.executable, "-c", "pass"], **kwargs)
+            started.append(process)
+            return process
+
+        def chunks():
+            for _ in range(1000):
+                time.sleep(0.01)
+                yield b"x" * 100
+
+        popen = patch("subprocess.Popen", side_effect=popen_exiting_child)
+        with popen, pytest.raises(BrokenPipeError):
+            stream(chunks())
+
+        assert started[0].returncode == 0
 
 
 class TestIsInstalled:
