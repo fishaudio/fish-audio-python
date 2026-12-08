@@ -13,7 +13,7 @@ from fishaudio import webhooks
 VECTORS = Path(__file__).with_name("webhook_vectors.json")
 # tests/webhook-vectors.test.ts in fish-audio-typescript pins the same value.
 # Change the file and the value in both repositories.
-VECTORS_SHA256 = "ee683b8c3217076302686a5ddc56070f40d9c02f545532d7f8e0ef3a51869561"
+VECTORS_SHA256 = "d26fa0ebde358ea0767f37306f8060e9853b743779293ca21ecf7292208f945b"
 
 ERRORS = {
     "signature": webhooks.WebhookSignatureError,
@@ -65,6 +65,13 @@ def test_raw_body_as_text():
     raw = '{"name": "Zoë ☕"}'
     headers = signed(raw.encode())
     assert webhooks.verify(raw, headers, secret="secret") == {"name": "Zoë ☕"}
+
+
+def test_secrets_as_a_tuple():
+    headers = signed(b"{}")
+    assert webhooks.verify(b"{}", headers, secret=("new", "secret")) == {}
+    with pytest.raises(ValueError, match="one in the list"):
+        webhooks.verify(b"{}", headers, secret=("secret", " "))
 
 
 def test_signed_body_that_is_not_utf8_is_a_payload_error():

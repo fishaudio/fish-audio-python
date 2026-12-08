@@ -508,6 +508,16 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 
 A voice agent sends requests to your server: [webhooks](https://docs.fish.audio/agents/monitor/webhooks) when a call ends or its analysis is ready, a request before an inbound call is answered, and [webhook-tool](https://docs.fish.audio/agents/build/webhook-tools) requests during a call. `fishaudio.webhooks` checks that a request comes from Fish Audio and gives you its content. It needs the signing secret of the endpoint or the tool, not an API key.
 
+Each kind of request has its own URL and signing secret:
+
+| Request | Where you set its URL | Where its secret comes from | Read it with |
+|---|---|---|---|
+| Webhooks: `call.ended`, `call.analyzed`, `phone_call.dial_finished` | `webhooks.post_call` in the agent's config | You choose it and set it as `secret` next to the URL | `unwrap()` |
+| Inbound call: `call.inbound` | `webhooks.conversation_init` in the agent's config | You choose it and set it as `secret` next to the URL | `unwrap()` |
+| Webhook tool | `url` of the tool | `client.agents.tools.rotate_signing_secret()` turns signing on and returns the secret, only this once | `verify()` |
+
+A change to the agent's config takes effect when you publish the agent. Without a secret the platform does not sign the request, and both functions refuse it. If you point all three at one route, pass all their secrets as a list, call `verify()` and look for `event` in the result: webhooks and inbound calls have it, and a tool's body has it only if you put it there.
+
 <!-- example: skip needs a web framework and a request from the platform -->
 ```python
 import os
@@ -586,8 +596,12 @@ def webhooks():
 - `unwrap()` returns an event: `payload` is the body as it was sent and `kind` its event name, `payload["event"]`: `call.ended`, `call.analyzed`, `phone_call.dial_finished`, `call.inbound`, or a name that is newer than your SDK version. Answer 2xx to events you do not handle.
 - `verify()` returns the body of a webhook-tool request: the parsed JSON, `None` when it is empty, or the text when its content type is not JSON. The signature covers the body only. Do not rely on a value in the URL of a tool, and prefer POST to GET.
 - `WebhookSignatureError` means that the request is not proven to come from Fish Audio, or is older than 5 minutes. `WebhookPayloadError` means that the signature is right and the body is not what the function reads. Both are a `WebhookError`.
-- While you rotate a secret, requests are signed with the old and the new one. Either works, so you can deploy the new secret at any time in that window.
-- The same webhook can arrive more than once. Store `payload["event_id"]` and skip the ones you have seen. (`call.inbound` has no `event_id`.)
+
+**Delivery.** Answer a webhook with 2xx within 10 seconds and do slow work afterwards. After a timeout, a network error, 408, 429 or 5xx, the platform sends it again, up to 6 times in about 18 hours. Any other answer, 401 included, ends the delivery. Each attempt is signed again with its own time, so a late one passes the 5-minute check. The same webhook can arrive more than once: store `payload["event_id"]` and skip the ones you have seen. The `X-Fish-Webhook-Id` header has the same id, but the signature does not cover headers.
+
+A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeout_seconds` in the config, at most 8) and then connects the call without your variables. It tries once more, at once, after a network error or an answer that is not 2xx, but not after a timeout. This request has no id.
+
+**Rotating a secret.** Accept both secrets, `secret=[new, old]`, from the change until a day after it; for webhooks and inbound calls, the change is when you publish the agent. The old secret alone is enough only while the platform still signs new calls with both: 24 hours by default for a tool (`previous_secret_expires_in_seconds`), and for webhooks and inbound calls only as long as you ask for (`keep_previous_secret_for_seconds`, counted from the config update). The new secret alone is not enough on the first day: a call that started before the change keeps using the old one only, for its tool requests and for its webhooks with all their retries.
 
 ## Tracing
 

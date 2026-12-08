@@ -16,7 +16,7 @@ import hmac
 import json
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, Union
 
@@ -86,19 +86,22 @@ class _Headers(Protocol):
     def items(self) -> Iterable[tuple[str, str]]: ...
 
 
-def unwrap(body: Union[bytes, str], headers: _Headers, *, secret: str) -> WebhookEvent:
+def unwrap(
+    body: Union[bytes, str], headers: _Headers, *, secret: Union[str, Sequence[str]]
+) -> WebhookEvent:
     """Verify a webhook or an inbound-call request and return its event.
 
     Args:
         body: The raw request body, before any JSON parsing.
         headers: The request's headers, as your framework gives them.
-        secret: The signing secret of this endpoint.
+        secret: The signing secret of this endpoint, or a list of secrets of which
+            one must match: the new and the old one while you rotate it.
 
     Raises:
         WebhookSignatureError: The request is not proven to come from Fish Audio.
         WebhookPayloadError: The signature is right, but the body is not an event.
         TypeError: ``body`` is not the raw body, or ``headers`` not the headers.
-        ValueError: ``secret`` is empty.
+        ValueError: ``secret`` is empty, or one in the list is.
     """
     raw = _verified(body, headers, secret)
     payload = _parse(raw)
@@ -111,7 +114,9 @@ def unwrap(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Webhoo
     return WebhookEvent(kind=event, payload=payload)
 
 
-def verify(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Any:
+def verify(
+    body: Union[bytes, str], headers: _Headers, *, secret: Union[str, Sequence[str]]
+) -> Any:
     """Verify a webhook-tool request and return its body.
 
     The signature covers the body only, not the URL or the method. A value that
@@ -121,7 +126,8 @@ def verify(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Any:
     Args:
         body: The raw request body, before any JSON parsing. Empty for GET.
         headers: The request's headers, as your framework gives them.
-        secret: The signing secret of the tool.
+        secret: The signing secret of the tool, or a list of secrets of which
+            one must match: the new and the old one while you rotate it.
 
     Returns:
         The parsed JSON; None for an empty body; the text if the request's
@@ -132,7 +138,7 @@ def verify(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Any:
         WebhookPayloadError: The signature is right, but the body is not the
             JSON its Content-Type says.
         TypeError: ``body`` is not the raw body, or ``headers`` not the headers.
-        ValueError: ``secret`` is empty.
+        ValueError: ``secret`` is empty, or one in the list is.
     """
     raw = _verified(body, headers, secret)
     if not raw:
@@ -143,12 +149,20 @@ def verify(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Any:
     return _text(raw)
 
 
-def _verified(body: Union[bytes, str], headers: _Headers, secret: str) -> bytes:
+def _verified(
+    body: Union[bytes, str], headers: _Headers, secret: Union[str, Sequence[str]]
+) -> bytes:
     """The body's bytes, once the signature is proven right."""
-    if not isinstance(secret, str) or not secret.strip():
+    secrets = [secret] if isinstance(secret, str) else secret
+    if (
+        not isinstance(secrets, Sequence)
+        or not secrets
+        or not all(isinstance(s, str) and s.strip() for s in secrets)
+    ):
         raise ValueError(
-            "secret is empty. Pass the signing secret of this endpoint or tool; "
-            "if it comes from an environment variable, check that it is set."
+            "secret is empty, or one in the list is. Pass the signing secret of this "
+            "endpoint or tool; if it comes from an environment variable, check that "
+            "it is set."
         )
     if isinstance(body, str):
         raw = body.encode()
@@ -188,8 +202,10 @@ def _verified(body: Union[bytes, str], headers: _Headers, secret: str) -> bytes:
         )
 
     signed = times[0].encode() + b"." + raw
-    expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
-    if not any(hmac.compare_digest(expected, value) for value in signatures):
+    expected = [
+        hmac.new(s.encode(), signed, hashlib.sha256).hexdigest() for s in secrets
+    ]
+    if not any(hmac.compare_digest(e, value) for e in expected for value in signatures):
         raise WebhookSignatureError(
             "The signature does not match. Check that secret is the one of this "
             "endpoint or tool, and that body is the raw request body, not JSON "

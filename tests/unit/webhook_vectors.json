@@ -1,5 +1,5 @@
 {
-  "about": "Requests as the Fish Audio platform sends them, and what the SDK must answer. The same file, byte for byte, in fish-audio-python (tests/unit/webhook_vectors.json) and fish-audio-typescript (tests/webhook-vectors.json); each repository's test pins its SHA-256. `now` is the receiver's clock. `body` is the raw body as UTF-8 text, or an object where the caller passed a parsed body by mistake. The vectors named \"captured\" were signed by the platform on 2026-12-08, with throwaway secrets; the others with `openssl dgst -sha256 -mac HMAC`.",
+  "about": "Requests as the Fish Audio platform sends them, and what the SDK must answer. The same file, byte for byte, in fish-audio-python (tests/unit/webhook_vectors.json) and fish-audio-typescript (tests/webhook-vectors.json); each repository's test pins its SHA-256. `now` is the receiver's clock. `secret` is what the caller passed: one secret or a list. `body` is the raw body as UTF-8 text, or an object where the caller passed a parsed body by mistake. The vectors named \"captured\" were signed by the platform on 2026-12-08, with throwaway secrets; the others with `openssl dgst -sha256 -mac HMAC`.",
   "vectors": [
     {
       "name": "valid call.ended",
@@ -580,6 +580,20 @@
       }
     },
     {
+      "name": "malformed header: a second t without a value",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35,t"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
       "name": "no signature header",
       "call": "unwrap",
       "now": 1796741400,
@@ -614,6 +628,164 @@
       "headers": {
         "Content-Type": "application/json",
         "X-Fish-Webhook-Signature": "t=1796741400,v1=0c3eee46e23b6e96864c02d02facb0e2aa547fd2e5e2734344b5212ccab81bd7"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "two secrets: signed with the old one only",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "two secrets: signed with the new one only",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=2a0a1c4bafcefb9cb893b38b227fe88a8868cef2e82e33cb69cab99a73e69d3b"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "two secrets: signed with both",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=2a0a1c4bafcefb9cb893b38b227fe88a8868cef2e82e33cb69cab99a73e69d3b,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "two secrets: signed with neither",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=f8ec855932b6913b1c58630ac0adae3bd85b2760e244e8bb5ddbf4c87a269d5a"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "no secret in the list",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "an empty secret in the list",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "endpoint-secret-for-tests",
+        ""
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "an unset secret in the list",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "endpoint-secret-for-tests",
+        null
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
       },
       "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
       "expect": {
