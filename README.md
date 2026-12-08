@@ -504,6 +504,91 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | `client.voices` | Voice management | `list()`, `get()`, `create()`, `update()`, `delete()` |
 | `client.account` | Account info | `get_credits()`, `get_package()` |
 
+## Webhooks
+
+A voice agent sends requests to your server: [webhooks](https://docs.fish.audio/agents/monitor/webhooks) when a call ends or its analysis is ready, a request before an inbound call is answered, and [webhook-tool](https://docs.fish.audio/agents/build/webhook-tools) requests during a call. `fishaudio.webhooks` checks that a request comes from Fish Audio and gives you its content. It needs the signing secret of the endpoint or the tool, not an API key.
+
+<!-- example: skip needs a web framework and a request from the platform -->
+```python
+import os
+
+from fastapi import FastAPI, Request, Response
+from fishaudio.webhooks import (
+    InboundCallResponse,
+    WebhookSignatureError,
+    unwrap,
+    verify,
+)
+
+app = FastAPI()
+customers = {"+15551234567": "Ada"}  # swap for your database
+
+
+@app.exception_handler(WebhookSignatureError)
+async def not_from_fish_audio(request: Request, error: WebhookSignatureError):
+    return Response(status_code=401)
+
+
+@app.post("/fish/webhooks")
+async def webhooks(request: Request):
+    # The raw body: the signature cannot be checked on `await request.json()`.
+    event = unwrap(
+        await request.body(), request.headers, secret=os.environ["FISH_WEBHOOK_SECRET"]
+    )
+    if event.kind == "call.ended":
+        print(event.payload["session"]["session_id"], event.payload["ended_reason"])
+    return Response(status_code=204)
+
+
+@app.post("/fish/inbound")
+async def inbound_call(request: Request) -> InboundCallResponse:
+    event = unwrap(
+        await request.body(), request.headers, secret=os.environ["FISH_INBOUND_SECRET"]
+    )
+    customer = customers.get(event.payload["call"]["caller_number"])
+    return {"dynamic_variables": {"customer_name": customer} if customer else {}}
+
+
+@app.post("/fish/tools/lookup-order")
+async def lookup_order(request: Request):
+    arguments = verify(
+        await request.body(), request.headers, secret=os.environ["FISH_TOOL_SECRET"]
+    )
+    return {"order": arguments["order_number"], "status": "shipped"}
+```
+
+In Flask the raw body is `request.get_data()`, in Django `request.body`:
+
+<!-- example: skip needs a web framework and a request from the platform -->
+```python
+import os
+
+from fishaudio.webhooks import WebhookSignatureError, unwrap
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/fish/webhooks")
+def webhooks():
+    try:
+        event = unwrap(
+            request.get_data(),
+            request.headers,
+            secret=os.environ["FISH_WEBHOOK_SECRET"],
+        )
+    except WebhookSignatureError:
+        return "", 401
+    print(event.kind)
+    return "", 204
+```
+
+- `unwrap()` returns an event: `kind` is its name (`call.ended`, `call.analyzed`, `call.llm_fallback`, `phone_call.dial_finished` or `call.inbound`) and `payload` the body as it was sent. An event that is newer than your SDK version has the kind `"unknown"` and does not raise.
+- `verify()` returns the body of a webhook-tool request: the parsed JSON, `None` when it is empty, or the text when its content type is not JSON. The signature covers the body only. Do not rely on a value in the URL of a tool, and prefer POST to GET.
+- `WebhookSignatureError` means that the request is not proven to come from Fish Audio, or is older than 5 minutes. `WebhookPayloadError` means that the signature is right and the body is not what the function reads. Both are a `WebhookError`.
+- While you rotate a secret, requests are signed with the old and the new one. Either works, so you can deploy the new secret at any time in that window.
+- The same webhook can arrive more than once. Store `payload["event_id"]` and skip the ones you have seen. (`call.inbound` has no `event_id`.)
+
 ## Tracing
 
 To continue your trace in the Fish Audio API, send a W3C `traceparent` header on each request. Use one of the ways below. A `traceparent` that the OpenTelemetry instrumentation sends replaces one you set yourself.

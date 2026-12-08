@@ -1,0 +1,232 @@
+"""Verify the requests Fish Audio sends to your server.
+
+Three kinds of request arrive from a voice agent, all signed the same way:
+
+- webhooks (``call.ended``, ``call.analyzed``, ...) and inbound-call requests
+  (``call.inbound``): pass them to ``unwrap()``;
+- webhook-tool requests, whose body is your own template: pass them to
+  ``verify()``.
+
+No client and no API key are needed, only the signing secret of the endpoint
+or the tool.
+"""
+
+import hashlib
+import hmac
+import json
+import re
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, Union, cast, get_args
+
+from typing_extensions import TypedDict
+
+from .exceptions import FishAudioError
+
+__all__ = [
+    "InboundCallResponse",
+    "WebhookError",
+    "WebhookEvent",
+    "WebhookKind",
+    "WebhookPayloadError",
+    "WebhookSignatureError",
+    "unwrap",
+    "verify",
+]
+
+_HEADER = "X-Fish-Webhook-Signature"
+_TOLERANCE_SECONDS = 300
+
+WebhookKind = Literal[
+    "call.ended",
+    "call.analyzed",
+    "call.llm_fallback",
+    "phone_call.dial_finished",
+    "call.inbound",
+    "unknown",
+]
+
+
+class WebhookError(FishAudioError):
+    """Base of the errors a received request can cause."""
+
+
+class WebhookSignatureError(WebhookError):
+    """The request is not proven to come from Fish Audio: the signature is
+    missing, malformed or wrong, or its time is more than 5 minutes off this
+    server's clock. Do not use the request; answer 401."""
+
+
+class WebhookPayloadError(WebhookError):
+    """The signature is right, but the body is not what the function reads:
+    not JSON, or for ``unwrap()`` not an event."""
+
+
+@dataclass(frozen=True)
+class WebhookEvent:
+    """A verified webhook or inbound-call request.
+
+    Attributes:
+        kind: The event's name, or ``"unknown"`` for an event this version of
+            the SDK does not know (its name is in ``payload["event"]``).
+        payload: The body, exactly as the platform sent it.
+    """
+
+    kind: WebhookKind
+    payload: dict[str, Any]
+
+
+class InboundCallResponse(TypedDict, total=False):
+    """What to answer to a ``call.inbound`` request, as JSON with status 200."""
+
+    dynamic_variables: dict[str, Union[str, int, float, bool]]
+    """Values for the ``{{placeholders}}`` in the agent's prompt."""
+
+
+class _Headers(Protocol):
+    """The headers object of any framework, or a dict."""
+
+    def items(self) -> Iterable[tuple[str, str]]: ...
+
+
+def unwrap(body: Union[bytes, str], headers: _Headers, *, secret: str) -> WebhookEvent:
+    """Verify a webhook or an inbound-call request and return its event.
+
+    Args:
+        body: The raw request body, before any JSON parsing.
+        headers: The request's headers, as your framework gives them.
+        secret: The signing secret of this endpoint.
+
+    Raises:
+        WebhookSignatureError: The request is not proven to come from Fish Audio.
+        WebhookPayloadError: The signature is right, but the body is not an event.
+        TypeError: ``body`` is not the raw body, or ``headers`` not the headers.
+        ValueError: ``secret`` is empty.
+    """
+    raw = _verified(body, headers, secret)
+    payload = _parse(raw)
+    event = payload.get("event") if isinstance(payload, dict) else None
+    if not isinstance(event, str):
+        raise WebhookPayloadError(
+            "The signature is right, but the body is not an event: it has no "
+            '"event" name. For a webhook-tool request, use verify().'
+        )
+    kind = cast("WebhookKind", event if event in get_args(WebhookKind) else "unknown")
+    return WebhookEvent(kind=kind, payload=payload)
+
+
+def verify(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Any:
+    """Verify a webhook-tool request and return its body.
+
+    The signature covers the body only, not the URL or the method. A value that
+    the tool puts in the URL is not protected by it, and a GET request has no
+    body at all.
+
+    Args:
+        body: The raw request body, before any JSON parsing. Empty for GET.
+        headers: The request's headers, as your framework gives them.
+        secret: The signing secret of the tool.
+
+    Returns:
+        The parsed JSON; None for an empty body; the text if the request's
+        Content-Type is not JSON.
+
+    Raises:
+        WebhookSignatureError: The request is not proven to come from Fish Audio.
+        WebhookPayloadError: The signature is right, but the body is not the
+            JSON its Content-Type says.
+        TypeError: ``body`` is not the raw body, or ``headers`` not the headers.
+        ValueError: ``secret`` is empty.
+    """
+    raw = _verified(body, headers, secret)
+    if not raw:
+        return None
+    media_type = _header(headers, "Content-Type").split(";")[0].strip().lower()
+    if media_type in ("", "application/json") or media_type.endswith("+json"):
+        return _parse(raw)
+    return _text(raw)
+
+
+def _verified(body: Union[bytes, str], headers: _Headers, secret: str) -> bytes:
+    """The body's bytes, once the signature is proven right."""
+    if not isinstance(secret, str) or not secret.strip():
+        raise ValueError(
+            "secret is empty. Pass the signing secret of this endpoint or tool; "
+            "if it comes from an environment variable, check that it is set."
+        )
+    if isinstance(body, str):
+        raw = body.encode()
+    elif isinstance(body, (bytes, bytearray, memoryview)):
+        raw = bytes(body)
+    else:
+        raise TypeError(
+            "body must be the raw request body (bytes), not "
+            f"{type(body).__name__}: the signature covers the exact bytes that "
+            "were sent, so it cannot be checked on parsed JSON. Use `await "
+            "request.body()` in FastAPI and Starlette, `request.get_data()` in "
+            "Flask, `request.body` in Django."
+        )
+    if not hasattr(headers, "items"):
+        raise TypeError(
+            "headers must be the request's headers (request.headers, or a dict), "
+            f"not {type(headers).__name__}."
+        )
+
+    header = _header(headers, _HEADER)
+    if not header:
+        raise WebhookSignatureError(
+            f"The request has no {_HEADER} header. Fish Audio signs a request only "
+            "when the endpoint or tool has a signing secret."
+        )
+    elements = [element.strip().partition("=") for element in header.split(",")]
+    times = [value for name, _, value in elements if name == "t"]
+    # One per active secret: there are two while a secret is being rotated.
+    signatures = [
+        value
+        for name, _, value in elements
+        if name == "v1" and re.fullmatch("[0-9a-f]{64}", value)
+    ]
+    if len(times) != 1 or not re.fullmatch("[0-9]{1,12}", times[0]) or not signatures:
+        raise WebhookSignatureError(
+            f"The {_HEADER} header is malformed: expected t=<unix time>,v1=<hex>."
+        )
+
+    signed = times[0].encode() + b"." + raw
+    expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(expected, value) for value in signatures):
+        raise WebhookSignatureError(
+            "The signature does not match. Check that secret is the one of this "
+            "endpoint or tool, and that body is the raw request body, not JSON "
+            "that was parsed and serialized again."
+        )
+    if abs(time.time() - int(times[0])) > _TOLERANCE_SECONDS:
+        raise WebhookSignatureError(
+            "The request was signed more than 5 minutes from this server's time: "
+            "it is a replay, or the server's clock is wrong."
+        )
+    return raw
+
+
+def _header(headers: _Headers, name: str) -> str:
+    # Frameworks differ in the case of names, and a plain dict is case-sensitive.
+    return ",".join(v for k, v in headers.items() if k.lower() == name.lower())
+
+
+def _text(raw: bytes) -> str:
+    try:
+        return raw.decode()
+    except UnicodeDecodeError as e:
+        raise WebhookPayloadError(
+            "The signature is right, but the body is not UTF-8 text."
+        ) from e
+
+
+def _parse(raw: bytes) -> Any:
+    try:
+        return json.loads(_text(raw))
+    except ValueError as e:
+        raise WebhookPayloadError(
+            "The signature is right, but the body is not JSON. For a webhook tool, "
+            "check its body template and content type."
+        ) from e
