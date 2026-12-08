@@ -35,7 +35,7 @@ class _Poll:
             raise BatchTimeoutError(
                 f"Test batch {batch.batch_id} is still running after "
                 f"{self._timeout:g} seconds: {batch.queued} runs queued, "
-                f"{batch.running} running",
+                f"{batch.running} running. It goes on; wait() can be called again",
                 batch,
             )
         return min(self._interval, left)
@@ -48,27 +48,26 @@ class BatchWait:
         batch_id: str,
         *,
         timeout: float = 1800,
-        poll_interval: float = 5,
+        poll_interval: float = 3,
         request_options: Optional[RequestOptions] = None,
     ) -> "AgentTestBatch":
         """
         Wait until every run of a test batch has finished, and return the batch
-        with its counts. A completed batch is not a passed one: compare
-        ``passed`` with ``run_count``.
-
-        Its ``runs`` are left out. Read those that did not pass with
-        ``client.agents.tests.runs.list(batch_id=batch_id, status="failed")``.
+        with its counts and its runs. A completed batch is not a passed one:
+        compare ``passed`` with ``run_count``.
 
         Args:
             agent_id: The agent the batch belongs to
             batch_id: The batch, from ``batches.create``
-            timeout: Seconds to wait at most
+            timeout: Seconds after which it stops asking. A request under way is
+                not cut off; ``request_options`` has the timeout of each
             poll_interval: Seconds between two requests
             request_options: Request-level overrides for each request
 
         Raises:
             BatchTimeoutError: If the batch is still running after ``timeout``.
-                It goes on running; ``batches.cancel`` stops it
+                It goes on running: call ``wait`` again, or ``batches.cancel``
+                to drop the runs that have not started
         """
         poll = _Poll(timeout, poll_interval)
         while True:
@@ -79,7 +78,7 @@ class BatchWait:
                 request_options=request_options,
             )
             if batch.completed:
-                return batch
+                return self.get(agent_id, batch_id, request_options=request_options)
             time.sleep(poll.pause(batch))
 
 
@@ -90,27 +89,26 @@ class AsyncBatchWait:
         batch_id: str,
         *,
         timeout: float = 1800,
-        poll_interval: float = 5,
+        poll_interval: float = 3,
         request_options: Optional[RequestOptions] = None,
     ) -> "AgentTestBatch":
         """
         Wait until every run of a test batch has finished, and return the batch
-        with its counts. A completed batch is not a passed one: compare
-        ``passed`` with ``run_count``.
-
-        Its ``runs`` are left out. Read those that did not pass with
-        ``client.agents.tests.runs.list(batch_id=batch_id, status="failed")``.
+        with its counts and its runs. A completed batch is not a passed one:
+        compare ``passed`` with ``run_count``.
 
         Args:
             agent_id: The agent the batch belongs to
             batch_id: The batch, from ``batches.create``
-            timeout: Seconds to wait at most
+            timeout: Seconds after which it stops asking. A request under way is
+                not cut off; ``request_options`` has the timeout of each
             poll_interval: Seconds between two requests
             request_options: Request-level overrides for each request
 
         Raises:
             BatchTimeoutError: If the batch is still running after ``timeout``.
-                It goes on running; ``batches.cancel`` stops it
+                It goes on running: call ``wait`` again, or ``batches.cancel``
+                to drop the runs that have not started
         """
         poll = _Poll(timeout, poll_interval)
         while True:
@@ -121,5 +119,7 @@ class AsyncBatchWait:
                 request_options=request_options,
             )
             if batch.completed:
-                return batch
+                return await self.get(
+                    agent_id, batch_id, request_options=request_options
+                )
             await anyio.sleep(poll.pause(batch))
