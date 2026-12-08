@@ -52,6 +52,7 @@ def mock_client_wrapper(mock_api_key):
     wrapper.api_key = mock_api_key
     # Mock the underlying httpx.Client
     wrapper._client = Mock()
+    wrapper.url = lambda path: path
     # Mock get_headers to return a dict with the additional headers merged
     wrapper.get_headers = lambda additional=None: {
         "Authorization": f"Bearer {mock_api_key}",
@@ -68,6 +69,7 @@ def async_mock_client_wrapper(mock_api_key):
     wrapper.api_key = mock_api_key
     # Mock the underlying httpx.AsyncClient
     wrapper._client = Mock()
+    wrapper.url = lambda path: path
     # Mock get_headers to return a dict with the additional headers merged
     wrapper.get_headers = lambda additional=None: {
         "Authorization": f"Bearer {mock_api_key}",

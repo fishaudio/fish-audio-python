@@ -26,7 +26,7 @@ from fishaudio.types.agents import AgentSessionMessageItem
 
 class API:
     """Answers each request with the next of ``answers``: a status, a (status,
-    body) or (status, body, headers) tuple, or an exception."""
+    body) or (status, body, headers) tuple, a response, or an exception."""
 
     def __init__(self, *answers):
         self.answers = list(answers)
@@ -45,6 +45,8 @@ class API:
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, httpx.Response):
+            return answer
         status, body, headers = (
             (*answer, {})[:3] if isinstance(answer, tuple) else (answer, None, {})
         )
@@ -236,6 +238,20 @@ class TestSending:
         with pytest.raises(ValueError, match="path"):
             API().client().request("GET", path)
 
+    @pytest.mark.parametrize("key", ["sec\r\nret", "sec\u2026ret"])
+    def test_a_key_that_cannot_be_sent_is_not_shown(self, key):
+        api = API()
+        options = RequestOptions(additional_headers={"Authorization": f"Bearer {key}"})
+        for call in (
+            lambda: FishAudio(api_key=key),
+            lambda: api.client().request("GET", "/model", request_options=options),
+        ):
+            with pytest.raises(ValueError, match="line break") as error:
+                call()
+            assert "sec" not in str(error.value)
+            assert error.value.__cause__ is error.value.__context__ is None
+        assert not api.requests
+
 
 class TestReceiving:
     def test_what_the_sdk_does_not_know_survives(self):
@@ -286,6 +302,22 @@ class TestReceiving:
         with pytest.raises(APIError) as error:
             client.agents.sessions.get("s")
         assert error.value.body == "<html>Sign in</html>"
+
+    async def test_a_delete_answered_by_a_sign_in_page_is_an_api_error(self):
+        page = "<p>Sign in</p>"
+        api = API(
+            httpx.Response(200, html=page),
+            httpx.Response(200, html=page),
+            httpx.Response(204),
+            (200, {"ok": True}),
+        )
+        with pytest.raises(APIError) as error:
+            api.client().agents.delete("a")
+        assert (error.value.status, error.value.body) == (200, page)
+        with pytest.raises(APIError):
+            await api.async_client().agents.delete("a")
+        assert api.client().agents.delete("a") is None
+        assert api.client().agents.delete("a") is None
 
     def test_the_fields_of_an_error(self):
         body = {

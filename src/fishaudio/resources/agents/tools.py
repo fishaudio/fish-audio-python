@@ -11,6 +11,7 @@ from fishaudio.core import (
     ClientWrapper,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import (
@@ -350,13 +351,14 @@ class AgentsToolsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/tools/{tool_id}",
             path_params={"tool_id": tool_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     def test(
         self,
@@ -835,13 +837,14 @@ class AsyncAgentsToolsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/tools/{tool_id}",
             path_params={"tool_id": tool_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     async def test(
         self,

@@ -11,6 +11,7 @@ from fishaudio.core import (
     FileInput,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import (
@@ -210,13 +211,14 @@ class AgentsKnowledgeSourcesClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/knowledge-sources/{source_id}",
             path_params={"source_id": source_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     def list_agents(
         self,
@@ -431,13 +433,14 @@ class AsyncAgentsKnowledgeSourcesClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/knowledge-sources/{source_id}",
             path_params={"source_id": source_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     def list_agents(
         self,

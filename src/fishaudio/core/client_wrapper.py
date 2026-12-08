@@ -2,6 +2,7 @@
 
 import codecs
 import contextlib
+import copy
 import os
 import platform
 import re
@@ -790,6 +791,20 @@ def _caller_user_agent(
     return value
 
 
+_HEADER_VALUE = re.compile(r"(?:[!-~](?:[\t -~]*[!-~])?)?")
+
+
+def _check_headers(headers: Mapping[str, Any]) -> None:
+    """Refuse a value that cannot be sent. The errors of httpx and h11 quote
+    it, and it may be the API key."""
+    for name, value in headers.items():
+        if isinstance(value, str) and not _HEADER_VALUE.fullmatch(value):
+            raise ValueError(
+                f"The value of the {name} header cannot be sent: it has a line "
+                "break, a space at an end, or a character that is not ASCII"
+            )
+
+
 class BaseClientWrapper:
     """Base wrapper with shared logic for sync/async clients."""
 
@@ -807,7 +822,23 @@ class BaseClientWrapper:
             raise ValueError(
                 "API key must be provided either as argument or via FISH_API_KEY environment variable"
             )
+        if not _HEADER_VALUE.fullmatch(self.api_key):
+            raise ValueError(
+                "The API key has a line break or a character that is not ASCII. "
+                "Copy it again from https://fish.audio/app/api-keys"
+            )
         self.base_url = base_url
+
+    @property
+    def client(self) -> Union[httpx.Client, httpx.AsyncClient]:
+        raise NotImplementedError
+
+    def url(self, path: str) -> str:
+        """``path`` as the httpx client takes it: with ``base_url`` in front if
+        the client is a supplied one that has no base URL of its own."""
+        if self.client.base_url.host:
+            return path
+        return self.base_url.rstrip("/") + path
 
     def get_headers(
         self, additional_headers: Optional[dict[str, str]] = None
@@ -842,12 +873,16 @@ class BaseClientWrapper:
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
         headers.update(extra)
         headers["User-Agent"] = user_agent(caller)
+        _check_headers(headers)
         return headers
 
     def _prepare_request_kwargs(
-        self, request_options: Optional[RequestOptions], kwargs: dict[str, Any]
+        self,
+        request_options: Optional[RequestOptions],
+        kwargs: dict[str, Any],
+        method: str = "",
     ) -> None:
-        """Prepare request kwargs by merging headers, timeout, and query params."""
+        """Merge the request options into the arguments of httpx."""
         # Merge headers
         headers = self.get_headers(
             request_options.additional_headers if request_options else None
@@ -855,6 +890,7 @@ class BaseClientWrapper:
         # Headers set by the calling method win, whatever the case of the name:
         # {"Model": ...} from request options must not travel next to {"model": ...}.
         explicit = kwargs.get("headers", {})
+        _check_headers(explicit)
         explicit_names = {name.lower() for name in explicit}
         kwargs["headers"] = {
             **{k: v for k, v in headers.items() if k.lower() not in explicit_names},
@@ -873,13 +909,24 @@ class BaseClientWrapper:
                 kwargs["params"] = params
 
         if request_options and request_options.additional_body_params:
-            if "content" in kwargs:
+            if "content" in kwargs or method.upper() == "GET":
                 raise TypeError("This call does not take additional_body_params")
+            extra = request_options.additional_body_params
             part = "data" if "data" in kwargs or "files" in kwargs else "json"
-            kwargs[part] = {
-                **(kwargs.get(part) or {}),
-                **request_options.additional_body_params,
-            }
+            kwargs[part] = {**(kwargs.get(part) or {}), **extra}
+            if part == "data":
+                kwargs[part] = _given(kwargs[part], none=False)
+            if isinstance(kwargs.get("files"), dict):
+                kwargs["files"] = {
+                    name: file
+                    for name, file in kwargs["files"].items()
+                    if name not in extra
+                }
+
+        if kwargs.get("files") == {}:
+            # Without a file httpx would send the form urlencoded, so its fields
+            # become parts without a file name, which is the same multipart form.
+            kwargs["files"] = _field_parts(kwargs.pop("data", {}))
 
     def _prepare_send(
         self,
@@ -907,15 +954,9 @@ class BaseClientWrapper:
             # A form has no null: None is not sent.
             kwargs["data"] = _given(form, none=False)
         if files is not None:
-            parts = {
+            kwargs["files"] = {
                 name: _file_part(file)
                 for name, file in _given(files, none=False).items()
-            }
-            # Without a file httpx would send the form urlencoded, so its fields
-            # become parts without a file name, which is the same multipart form.
-            kwargs["files"] = parts or {
-                name: (None, str(value))
-                for name, value in kwargs.pop("data", {}).items()
             }
         if retry == "idempotency":
             kwargs["headers"] = {
@@ -923,11 +964,9 @@ class BaseClientWrapper:
             }
         if timeout is not None:
             # For an operation slower than the client's default; never shorter.
-            read = default_timeout.read
-            if read is not None and read < timeout:
-                kwargs["timeout"] = httpx.Timeout(
-                    timeout, connect=default_timeout.connect
-                )
+            limits = default_timeout.as_dict()
+            if limits["read"] is not None and limits["read"] < timeout:
+                kwargs["timeout"] = httpx.Timeout(**{**limits, "read": timeout})
         return _fill_path(path, path_params or {}), kwargs
 
 
@@ -938,6 +977,15 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
         for name, value in (values or {}).items()
         if value is not OMIT and (none or value is not None)
     }
+
+
+def _field_parts(fields: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """Form fields as httpx takes files, with the text httpx gives a field."""
+    return [
+        (name, (None, str(item).lower() if isinstance(item, bool) else str(item)))
+        for name, value in fields.items()
+        for item in (value if isinstance(value, (list, tuple)) else [value])
+    ]
 
 
 def _file_part(file: FileInput) -> Any:
@@ -995,17 +1043,34 @@ def _max_retries(request_options: Optional[RequestOptions]) -> int:
     return DEFAULT_MAX_RETRIES
 
 
-def _page_query(query: Optional[Mapping[str, Any]], cursor: Optional[str]) -> dict:
+def _list_options(
+    query: Optional[Mapping[str, Any]], request_options: Optional[RequestOptions]
+) -> tuple[dict[str, Any], Optional[RequestOptions]]:
+    """``query`` with a ``cursor`` or ``page`` of the additional query
+    parameters, and the options without it: it says where a list starts, and
+    must not be sent again for every page."""
+    start = dict(query or {})
+    if request_options is None:
+        return start, None
+    options = copy.copy(request_options)
+    options.additional_query_params = dict(options.additional_query_params)
+    for name in ("cursor", "page"):
+        if name in options.additional_query_params:
+            start[name] = options.additional_query_params.pop(name)
+    return start, options
+
+
+def _page_query(query: Mapping[str, Any], cursor: Optional[str]) -> dict[str, Any]:
     """``query`` for the first page, or for the page at ``cursor``, which
     excludes ``page``."""
     if cursor is None:
-        return dict(query or {})
-    return {**(query or {}), "cursor": cursor, "page": OMIT}
+        return dict(query)
+    return {**query, "cursor": cursor, "page": OMIT}
 
 
-def _first_cursor(query: Optional[Mapping[str, Any]]) -> Optional[str]:
-    cursor = (query or {}).get("cursor")
-    return None if cursor is OMIT else cursor
+def _first_cursor(query: Mapping[str, Any]) -> Optional[str]:
+    cursor = query.get("cursor")
+    return None if cursor is None or cursor is OMIT else str(cursor)
 
 
 def _handshake_headers(
@@ -1082,13 +1147,14 @@ class ClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs)
+        self._prepare_request_kwargs(request_options, kwargs, method)
+        url = self.url(path)
 
         try:
             if stream:
                 timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
                 http_request = self._client.build_request(
-                    method, path, timeout=timeout, **kwargs
+                    method, url, timeout=timeout, **kwargs
                 )
                 response = self._client.send(http_request, stream=True)
                 if not response.is_success:
@@ -1100,7 +1166,7 @@ class ClientWrapper(BaseClientWrapper):
                 return response
 
             # Make the request
-            response = self._client.request(method, path, **kwargs)
+            response = self._client.request(method, url, **kwargs)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
@@ -1182,22 +1248,23 @@ class ClientWrapper(BaseClientWrapper):
     ) -> Page[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
+        start, options = _list_options(query, request_options)
 
         def fetch(cursor: Optional[str]) -> Page[M]:
             response = self.send(
                 "GET",
                 path,
                 path_params=path_params,
-                query=_page_query(query, cursor),
+                query=_page_query(start, cursor),
                 retry="read",
-                request_options=request_options,
+                request_options=options,
             )
             data = json_object(response)
             return Page(
                 data,
                 items=parse_items(data.get(items), model),
                 items_key=items,
-                cursor=cursor or _first_cursor(query),
+                cursor=cursor or _first_cursor(start),
                 fetch=fetch,
             )
 
@@ -1270,13 +1337,14 @@ class AsyncClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs)
+        self._prepare_request_kwargs(request_options, kwargs, method)
+        url = self.url(path)
 
         try:
             if stream:
                 timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
                 http_request = self._client.build_request(
-                    method, path, timeout=timeout, **kwargs
+                    method, url, timeout=timeout, **kwargs
                 )
                 response = await self._client.send(http_request, stream=True)
                 if not response.is_success:
@@ -1288,7 +1356,7 @@ class AsyncClientWrapper(BaseClientWrapper):
                 return response
 
             # Make the request
-            response = await self._client.request(method, path, **kwargs)
+            response = await self._client.request(method, url, **kwargs)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
@@ -1370,22 +1438,23 @@ class AsyncClientWrapper(BaseClientWrapper):
     ) -> AsyncPager[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
+        start, options = _list_options(query, request_options)
 
         async def fetch(cursor: Optional[str]) -> AsyncPage[M]:
             response = await self.send(
                 "GET",
                 path,
                 path_params=path_params,
-                query=_page_query(query, cursor),
+                query=_page_query(start, cursor),
                 retry="read",
-                request_options=request_options,
+                request_options=options,
             )
             data = json_object(response)
             return AsyncPage(
                 data,
                 items=parse_items(data.get(items), model),
                 items_key=items,
-                cursor=cursor or _first_cursor(query),
+                cursor=cursor or _first_cursor(start),
                 fetch=fetch,
             )
 

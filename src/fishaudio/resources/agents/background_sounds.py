@@ -10,6 +10,7 @@ from fishaudio.core import (
     FileInput,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import AgentBackgroundSound
@@ -79,13 +80,14 @@ class AgentsBackgroundSoundsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/background-sounds/{asset_id}",
             path_params={"asset_id": asset_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
 
 class AsyncAgentsBackgroundSoundsClient:
@@ -152,10 +154,11 @@ class AsyncAgentsBackgroundSoundsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/background-sounds/{asset_id}",
             path_params={"asset_id": asset_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)

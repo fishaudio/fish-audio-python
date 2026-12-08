@@ -10,6 +10,7 @@ from fishaudio.core import (
     ClientWrapper,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import WhatsAppAccount
@@ -160,13 +161,14 @@ class AgentsWhatsappAccountsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/whatsapp-accounts/{account_id}",
             path_params={"account_id": account_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
 
 class AsyncAgentsWhatsappAccountsClient:
@@ -314,10 +316,11 @@ class AsyncAgentsWhatsappAccountsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/whatsapp-accounts/{account_id}",
             path_params={"account_id": account_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)

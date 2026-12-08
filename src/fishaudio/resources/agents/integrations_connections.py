@@ -11,6 +11,7 @@ from fishaudio.core import (
     ClientWrapper,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import (
@@ -179,13 +180,14 @@ class AgentsIntegrationsConnectionsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/integration-connections/{connection_id}",
             path_params={"connection_id": connection_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     def attach(
         self,
@@ -258,13 +260,14 @@ class AgentsIntegrationsConnectionsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/integration-connections/{connection_id}/agents/{agent_id}",
             path_params={"connection_id": connection_id, "agent_id": agent_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     def update_credentials(
         self,
@@ -458,13 +461,14 @@ class AsyncAgentsIntegrationsConnectionsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/integration-connections/{connection_id}",
             path_params={"connection_id": connection_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     async def attach(
         self,
@@ -537,13 +541,14 @@ class AsyncAgentsIntegrationsConnectionsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/integration-connections/{connection_id}/agents/{agent_id}",
             path_params={"connection_id": connection_id, "agent_id": agent_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     async def update_credentials(
         self,

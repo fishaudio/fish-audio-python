@@ -11,6 +11,7 @@ from fishaudio.core import (
     ClientWrapper,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import (
@@ -271,13 +272,14 @@ class AgentsTestsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/tests/{test_id}",
             path_params={"test_id": test_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     def attach(
         self,
@@ -294,13 +296,14 @@ class AgentsTestsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "PUT",
             "/v1/agent/agents/{agent_id}/tests/{test_id}",
             path_params={"agent_id": agent_id, "test_id": test_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     def detach(
         self,
@@ -316,13 +319,14 @@ class AgentsTestsClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/agents/{agent_id}/tests/{test_id}",
             path_params={"agent_id": agent_id, "test_id": test_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
 
 class AsyncAgentsTestsClient:
@@ -566,13 +570,14 @@ class AsyncAgentsTestsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/tests/{test_id}",
             path_params={"test_id": test_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     async def attach(
         self,
@@ -589,13 +594,14 @@ class AsyncAgentsTestsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "PUT",
             "/v1/agent/agents/{agent_id}/tests/{test_id}",
             path_params={"agent_id": agent_id, "test_id": test_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
     async def detach(
         self,
@@ -611,10 +617,11 @@ class AsyncAgentsTestsClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/agents/{agent_id}/tests/{test_id}",
             path_params={"agent_id": agent_id, "test_id": test_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)

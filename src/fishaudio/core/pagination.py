@@ -36,6 +36,7 @@ class _BasePage(Generic[T]):
         self.next_cursor = body.get("next_cursor")
         self.total = body.get("total")
         self._body = body
+        self._fields = copy.deepcopy({k: v for k, v in body.items() if k != items_key})
         self._items_key = items_key
         self._cursor = cursor
         self._fetch = fetch
@@ -48,6 +49,8 @@ class _BasePage(Generic[T]):
         """The cursor of the next page, or None to stop: on the last page, and
         on a cursor that comes back, which would repeat pages for ever."""
         cursor = self.next_cursor
+        if isinstance(cursor, int) and not isinstance(cursor, bool):
+            cursor = str(cursor)
         if not self.has_more or not cursor or not isinstance(cursor, str):
             return None
         if cursor in seen:
@@ -60,8 +63,8 @@ class _BasePage(Generic[T]):
         if not name.startswith("_"):
             if name == self._items_key:
                 raise AttributeError(f"Use 'items' to read the {name} of this page")
-            if name in self._body:
-                return self._body[name]
+            if name in self._fields:
+                return self._fields[name]
         raise AttributeError(
             f"{type(self).__name__!r} object has no attribute {name!r}"
         )

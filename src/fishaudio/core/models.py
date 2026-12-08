@@ -60,11 +60,22 @@ class APIModel(BaseModel):
         try:
             parsed = handler(value)
         except ValidationError:
+            if isinstance(value, list) and len(value) > 1:
+                # One unexpected item does not change the others.
+                return [cls._one(item, handler) for item in value]
             return value
         # pydantic would turn "12" and True into the numbers 12 and 1.
         if isinstance(parsed, (str, int, float)) and type(parsed) is not type(value):
             return value
         return parsed
+
+    @staticmethod
+    def _one(item: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        """``item`` of a list field, parsed if it is what the field declares."""
+        try:
+            return handler([item])[0]
+        except ValidationError:
+            return item
 
 
 M = TypeVar("M", bound=APIModel)
@@ -84,6 +95,16 @@ def one_of(key: str, models: Mapping[str, type[APIModel]]) -> PlainValidator:
     return PlainValidator(choose)
 
 
+def _unexpected(response: httpx.Response) -> APIError:
+    return APIError(
+        response.status_code,
+        "The API did not answer with a JSON object. Check the client's "
+        "base_url and any proxy in between; the answer is in `body`.",
+        response.text,
+        response.headers,
+    )
+
+
 def json_object(response: httpx.Response) -> dict[str, Any]:
     """The response's JSON object. Raises ``APIError`` for any other body."""
     try:
@@ -91,14 +112,19 @@ def json_object(response: httpx.Response) -> dict[str, Any]:
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        raise APIError(
-            response.status_code,
-            "The API did not answer with a JSON object. Check the client's "
-            "base_url and any proxy in between; the answer is in `body`.",
-            response.text,
-            response.headers,
-        )
+        raise _unexpected(response)
     return data
+
+
+def no_content(response: httpx.Response) -> None:
+    """Check the answer of an operation without a result: no body, or JSON.
+    Anything else, such as a proxy's sign-in page, is not the API's answer
+    and raises ``APIError``."""
+    if response.content.strip():
+        try:
+            response.json()
+        except ValueError:
+            raise _unexpected(response) from None
 
 
 def parse_items(items: Any, model: type[M]) -> list[M]:

@@ -64,8 +64,10 @@ class FishAudio:
         Args:
             api_key: API key (can also use FISH_API_KEY env var)
             base_url: API base URL
-            timeout: Request timeout in seconds
-            httpx_client: Optional custom HTTP client
+            timeout: Seconds to wait for a connection, or for the next bytes of
+                a response
+            httpx_client: Optional custom HTTP client. It keeps its own timeout,
+                and its own base URL if it has one
         """
         self._client_wrapper = ClientWrapper(
             api_key=api_key,
@@ -217,8 +219,10 @@ class AsyncFishAudio:
         Args:
             api_key: API key (can also use FISH_API_KEY env var)
             base_url: API base URL
-            timeout: Request timeout in seconds
-            httpx_client: Optional custom async HTTP client
+            timeout: Seconds to wait for a connection, or for the next bytes of
+                a response
+            httpx_client: Optional custom async HTTP client. It keeps its own
+                timeout, and its own base URL if it has one
         """
         self._client_wrapper = AsyncClientWrapper(
             api_key=api_key,

@@ -10,6 +10,7 @@ from fishaudio.core import (
     ClientWrapper,
     Page,
     RequestOptions,
+    no_content,
     parse,
 )
 from fishaudio.types.agents import TestFolder
@@ -123,13 +124,14 @@ class AgentsTestsFoldersClient:
         Args:
             request_options: Request-level overrides
         """
-        self._client.send(
+        response = self._client.send(
             "DELETE",
             "/v1/agent/test-folders/{folder_id}",
             path_params={"folder_id": folder_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
 
 
 class AsyncAgentsTestsFoldersClient:
@@ -240,10 +242,11 @@ class AsyncAgentsTestsFoldersClient:
         Args:
             request_options: Request-level overrides
         """
-        await self._client.send(
+        response = await self._client.send(
             "DELETE",
             "/v1/agent/test-folders/{folder_id}",
             path_params={"folder_id": folder_id},
             retry="never",
             request_options=request_options,
         )
+        no_content(response)
