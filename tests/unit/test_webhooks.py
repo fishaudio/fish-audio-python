@@ -1,6 +1,7 @@
 """The verifier against the vectors shared with fish-audio-typescript."""
 
 import hashlib
+import hmac
 import json
 import time
 from pathlib import Path
@@ -51,3 +52,21 @@ def test_vector(vector, monkeypatch):
 def test_parsed_body_error_names_the_fix():
     with pytest.raises(TypeError, match=r"not dict.*await request\.body\(\)"):
         webhooks.unwrap({"event": "call.ended"}, {}, secret="secret")
+
+
+def signed(raw):
+    t = str(int(time.time()))
+    mac = hmac.new(b"secret", t.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    return {"X-Fish-Webhook-Signature": f"t={t},v1={mac}"}
+
+
+def test_raw_body_as_text():
+    """AWS Lambda gives the raw body as a str."""
+    raw = '{"name": "Zoë ☕"}'
+    headers = signed(raw.encode())
+    assert webhooks.verify(raw, headers, secret="secret") == {"name": "Zoë ☕"}
+
+
+def test_signed_body_that_is_not_utf8_is_a_payload_error():
+    with pytest.raises(webhooks.WebhookPayloadError):
+        webhooks.verify(b"\xff", signed(b"\xff"), secret="secret")
