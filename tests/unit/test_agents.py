@@ -1,0 +1,295 @@
+"""What every method of ``client.agents`` relies on, on the generated methods."""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from fishaudio import (
+    APIError,
+    APITimeoutError,
+    AsyncFishAudio,
+    ConflictError,
+    FishAudio,
+    RequestOptions,
+    ServerError,
+    UnprocessableEntityError,
+)
+from fishaudio.core import APIModel
+from fishaudio.types.agents import AgentSessionMessageItem
+
+
+class API:
+    """Answers each request with the next of ``answers``: a status, a (status,
+    body) or (status, body, headers) tuple, or an exception."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        request.read()
+        return self.answer(request)
+
+    async def async_call(self, request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        return self.answer(request)
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        status, body, headers = (
+            (*answer, {})[:3] if isinstance(answer, tuple) else (answer, None, {})
+        )
+        return httpx.Response(status, json=body, headers=headers)
+
+    def client(self) -> FishAudio:
+        return FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test", transport=httpx.MockTransport(self)
+            ),
+        )
+
+    def async_client(self) -> AsyncFishAudio:
+        return AsyncFishAudio(
+            api_key="key",
+            httpx_client=httpx.AsyncClient(
+                base_url="https://api.test",
+                transport=httpx.MockTransport(self.async_call),
+            ),
+        )
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch):
+    """The waits before a resend, which take no time here."""
+    seconds: list[float] = []
+
+    async def sleep(delay):
+        seconds.append(delay)
+
+    monkeypatch.setattr("fishaudio.core.client_wrapper.time.sleep", seconds.append)
+    monkeypatch.setattr("fishaudio.core.client_wrapper.anyio.sleep", sleep)
+    return seconds
+
+
+CALL = {"agent_id": "a", "phone_number_id": "p", "to_number": "+14155550123"}
+QUEUED = (201, {"session_id": "s", "status": "queued"})
+IN_FLIGHT = (409, {"reason": "idempotency_key_conflict", "message": "in flight"})
+
+
+class TestResending:
+    def test_a_write_is_sent_once(self, waits):
+        api = API(503)
+        with pytest.raises(ServerError):
+            api.client().agents.sessions.create(
+                agent_id="a", request_options=RequestOptions(max_retries=5)
+            )
+        assert len(api.requests) == 1
+        assert waits == []
+
+    def test_a_read_is_resent_and_waits_as_told(self, waits):
+        api = API(
+            (429, {"retry_after": 9}, {"Retry-After": "3"}),
+            httpx.ConnectError("refused"),
+            (200, {"session_id": "s"}),
+        )
+        assert api.client().agents.sessions.get("s").session_id == "s"
+        assert waits[0] == 3
+        assert 0.75 <= waits[1] <= 1
+
+    def test_a_long_retry_after_is_left_to_the_caller(self, waits):
+        api = API((503, None, {"Retry-After": "61"}))
+        with pytest.raises(ServerError) as error:
+            api.client().agents.sessions.get("s")
+        assert error.value.retry_after == 61
+        assert waits == []
+
+    def test_the_attempts_are_limited(self):
+        api = API(500, 500, 500, 500)
+        with pytest.raises(ServerError):
+            api.client().agents.sessions.get("s")
+        assert len(api.requests) == 3
+
+        api = API(500, 500)
+        with pytest.raises(ServerError):
+            api.client().agents.sessions.get(
+                "s", request_options=RequestOptions(max_retries=0)
+            )
+        assert len(api.requests) == 1
+
+    def test_a_dial_keeps_its_key(self):
+        api = API(503, IN_FLIGHT, QUEUED, QUEUED)
+        client = api.client()
+        assert client.agents.calls.create(**CALL).status == "queued"
+        client.agents.calls.create(**CALL)
+        first, second, third, other = (
+            request.headers["Idempotency-Key"] for request in api.requests
+        )
+        assert first == second == third != other
+
+    async def test_an_async_dial_keeps_the_callers_key(self):
+        api = API(IN_FLIGHT, QUEUED)
+        await api.async_client().agents.calls.create(**CALL, idempotency_key="mine")
+        assert [r.headers["Idempotency-Key"] for r in api.requests] == ["mine"] * 2
+
+    @pytest.mark.parametrize(
+        ("answer", "error"),
+        [
+            ((409, {"reason": "draft_changed"}), ConflictError),
+            ((422, {"reason": "idempotency_key_reuse"}), UnprocessableEntityError),
+            (httpx.ReadTimeout("slow"), APITimeoutError),
+        ],
+    )
+    def test_a_dial_is_not_resent_after(self, answer, error):
+        api = API(answer)
+        with pytest.raises(error):
+            api.client().agents.calls.create(**CALL)
+        assert len(api.requests) == 1
+
+    def test_a_blank_key_is_refused(self):
+        api = API()
+        with pytest.raises(ValueError, match="idempotency_key"):
+            api.client().agents.calls.create(**CALL, idempotency_key=" ")
+
+
+class TestSending:
+    def test_none_is_null_and_what_is_not_given_is_not_sent(self):
+        api = API((200, {}))
+        api.client().agents.config.update(
+            "a",
+            webhooks={"post_call": None},
+            voice=None,
+            request_options=RequestOptions(additional_body_params={"new": 1}),
+        )
+        assert json.loads(api.requests[0].content) == {
+            "webhooks": {"post_call": None},
+            "voice": None,
+            "new": 1,
+        }
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            lambda path: path,
+            lambda path: path.open("rb"),
+            lambda path: (path.name, path.read_bytes()),
+        ],
+        ids=["path", "open file", "name and content"],
+    )
+    def test_an_upload(self, tmp_path: Path, source):
+        path = tmp_path / "hours.md"
+        path.write_text("Open 9-5")
+        api = API((201, {}))
+        api.client().agents.knowledge.sources.create(source=source(path), name="Hours")
+        request = api.requests[0]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="source"; filename="hours.md"' in request.content
+        assert b"Content-Type: text/markdown" in request.content
+        assert b"Open 9-5" in request.content
+        assert b'name="name"\r\n\r\nHours' in request.content
+        assert b"folder_id" not in request.content
+
+    @pytest.mark.parametrize("agent_id", ["", " ", "..", None])
+    def test_an_empty_id_is_refused(self, agent_id):
+        with pytest.raises(ValueError, match="agent_id"):
+            API().client().agents.delete(agent_id)
+
+    def test_an_id_stays_one_path_segment(self):
+        api = API(204)
+        assert api.client().agents.delete("a/b?c") is None
+        assert api.requests[0].url.raw_path == b"/v1/agent/agents/a%2Fb%3Fc"
+
+    @pytest.mark.parametrize("path", ["https://evil.test/x", "//evil.test/x", "x"])
+    def test_a_raw_request_stays_on_the_api(self, path):
+        with pytest.raises(ValueError, match="path"):
+            API().client().request("GET", path)
+
+
+class TestReceiving:
+    def test_what_the_sdk_does_not_know_survives(self):
+        body = {
+            "session_id": "s",
+            "status": "paused",  # a new value
+            "mood": {"score": 1},  # a new field
+            "agent_name": 5,  # another type
+            "items": [
+                {"type": "message", "role": "user", "content": "Hi"},
+                {"type": "hologram", "size": 3},  # a new kind
+            ],
+        }  # and required fields are missing
+        session = API((200, body)).client().agents.sessions.get("s")
+
+        assert session.status == "paused"
+        assert session.mood == {"score": 1}  # ty: ignore[unresolved-attribute]
+        assert session.agent_name == 5
+        assert session.agent_id is None
+        message, unknown = session.items or []
+        assert isinstance(message, AgentSessionMessageItem)
+        assert isinstance(unknown, APIModel)
+        assert unknown.to_dict() == {"type": "hologram", "size": 3}
+        assert session.to_dict() == body
+
+    def test_a_page_that_is_no_json_is_an_api_error(self):
+        client = FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test",
+                transport=httpx.MockTransport(
+                    lambda _: httpx.Response(200, text="<html>Sign in</html>")
+                ),
+            ),
+        )
+        with pytest.raises(APIError) as error:
+            client.agents.sessions.get("s")
+        assert error.value.body == "<html>Sign in</html>"
+
+    def test_the_fields_of_an_error(self):
+        body = {
+            "status": 422,
+            "message": "Validation failed",
+            "errors": [
+                {"field": "to_number", "in": "body", "code": "bad", "message": "No"}
+            ],
+        }
+        with pytest.raises(UnprocessableEntityError) as caught:
+            API((422, body)).client().agents.calls.create(**CALL)
+        (error,) = caught.value.errors
+        assert (error.field, error.in_, error.code, error.message) == (
+            "to_number",
+            "body",
+            "bad",
+            "No",
+        )
+        assert caught.value.data == body
+        assert caught.value.reason is None
+
+
+def page(*ids, after=None):
+    sessions = [{"session_id": i} for i in ids]
+    return 200, {"sessions": sessions, "has_more": bool(after), "next_cursor": after}
+
+
+class TestPages:
+    def test_a_loop_gets_every_page(self):
+        api = API(page("1", "2", after="b"), page("3"))
+        sessions = api.client().agents.sessions.list(page=1, agent_id="a")
+        assert [s.session_id for s in sessions.items] == ["1", "2"]
+        assert len(api.requests) == 1
+        assert [s.session_id for s in sessions] == ["1", "2", "3"]
+        assert dict(api.requests[1].url.params) == {"agent_id": "a", "cursor": "b"}
+
+    def test_a_cursor_that_comes_back_ends_the_loop(self):
+        api = API(page("1", after="b"), page("2", after="a"))
+        sessions = api.client().agents.sessions.list(cursor="a")
+        assert [s.session_id for s in sessions] == ["1", "2"]
+
+    async def test_an_async_list_is_awaited_or_looped_over(self):
+        api = API(page("1", after="b"), page("1", after="b"), page("2"))
+        sessions = api.async_client().agents.sessions
+        assert (await sessions.list()).next_cursor == "b"
+        assert [s.session_id async for s in sessions.list()] == ["1", "2"]

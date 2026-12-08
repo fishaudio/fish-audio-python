@@ -6,9 +6,14 @@ import os
 import platform
 import re
 import sys
-from collections.abc import AsyncIterator, Iterable, Iterator
-from typing import Any, Optional, TypeVar, Union
+import time
+import uuid
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from pathlib import Path
+from typing import IO, Any, Optional, TypeVar, Union
+from urllib.parse import quote
 
+import anyio
 import httpx
 
 from fishaudio._version import __version__
@@ -18,6 +23,7 @@ from fishaudio.exceptions import (
     APITimeoutError,
     AuthenticationError,
     BadRequestError,
+    ConflictError,
     FishAudioError,
     NotFoundError,
     PaymentRequiredError,
@@ -28,8 +34,22 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
+from .models import M, json_object
+from .omit import OMIT
+from .pagination import AsyncPage, AsyncPager, Page
 from .request_options import RequestOptions
+from .retry import DEFAULT_MAX_RETRIES, Retry, retry_delay
 from .websocket_options import WebSocketOptions
+
+FileInput = Union[
+    "os.PathLike[str]",
+    bytes,
+    IO[bytes],
+    tuple[str, Union[bytes, IO[bytes]]],
+    tuple[str, Union[bytes, IO[bytes]], str],
+]
+"""A file to upload: a path, the content, an open binary file, or a tuple of
+file name, content and optionally content type."""
 
 _STATUS_ERRORS: dict[int, type[APIError]] = {
     400: BadRequestError,
@@ -37,6 +57,7 @@ _STATUS_ERRORS: dict[int, type[APIError]] = {
     402: PaymentRequiredError,
     403: PermissionError,
     404: NotFoundError,
+    409: ConflictError,
     422: UnprocessableEntityError,
     429: RateLimitError,
 }
@@ -851,6 +872,131 @@ class BaseClientWrapper:
                 params.update(request_options.additional_query_params)
                 kwargs["params"] = params
 
+        if request_options and request_options.additional_body_params:
+            if "content" in kwargs:
+                raise TypeError("This call does not take additional_body_params")
+            part = "data" if "data" in kwargs or "files" in kwargs else "json"
+            kwargs[part] = {
+                **(kwargs.get(part) or {}),
+                **request_options.additional_body_params,
+            }
+
+    def _prepare_send(
+        self,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]],
+        query: Optional[Mapping[str, Any]],
+        body: Any,
+        form: Optional[Mapping[str, Any]],
+        files: Optional[Mapping[str, Any]],
+        retry: Retry,
+        idempotency_key: Optional[str],
+        timeout: Optional[float],
+        default_timeout: httpx.Timeout,
+        request_options: Optional[RequestOptions],
+    ) -> tuple[str, dict[str, Any]]:
+        """The path and the ``request`` arguments of every attempt of a
+        ``send``."""
+        kwargs: dict[str, Any] = {"params": _given(query, none=False)}
+        if body is not None:
+            kwargs["json"] = _given(body) if isinstance(body, dict) else body
+        if form is not None:
+            # A form has no null: None is not sent.
+            kwargs["data"] = _given(form, none=False)
+        if files is not None:
+            kwargs["files"] = {
+                name: _file_part(file)
+                for name, file in _given(files, none=False).items()
+            }
+        if retry == "idempotency":
+            kwargs["headers"] = {
+                "Idempotency-Key": _idempotency_key(idempotency_key, request_options)
+            }
+        if timeout is not None:
+            # For an operation slower than the client's default; never shorter.
+            read = default_timeout.read
+            if read is not None and read < timeout:
+                kwargs["timeout"] = httpx.Timeout(
+                    timeout, connect=default_timeout.connect
+                )
+        return _fill_path(path, path_params or {}), kwargs
+
+
+def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[str, Any]:
+    """``values`` without those not given, and without None unless ``none``."""
+    return {
+        name: value
+        for name, value in (values or {}).items()
+        if value is not OMIT and (none or value is not None)
+    }
+
+
+def _file_part(file: FileInput) -> Any:
+    """``file`` as httpx takes it, with its content type if httpx would not
+    know it: Python learned about Markdown in 3.14, and the API refuses a
+    Markdown file that is sent as ``application/octet-stream``."""
+    if isinstance(file, os.PathLike):
+        path = Path(file)
+        file = (path.name, path.read_bytes())
+    if isinstance(file, tuple):
+        name, content, *content_type = file
+    else:
+        name, content, content_type = getattr(file, "name", None), file, []
+    if (
+        not content_type
+        and isinstance(name, str)
+        and name.lower().endswith((".md", ".markdown"))
+    ):
+        return Path(name).name, content, "text/markdown"
+    return file
+
+
+def _fill_path(path: str, params: Mapping[str, Union[str, int]]) -> str:
+    """``path`` with each ``{name}`` replaced by its percent-encoded value. An
+    empty id would address another resource (the whole collection)."""
+    for name, value in params.items():
+        text = str(value) if isinstance(value, (str, int)) else ""
+        if text.strip() in ("", ".", ".."):
+            raise ValueError(f"{name} must be an id, not {value!r}")
+        path = path.replace(f"{{{name}}}", quote(text, safe=""))
+    return path
+
+
+def _idempotency_key(
+    key: Optional[str], request_options: Optional[RequestOptions]
+) -> str:
+    """The caller's key, as an argument or a header, or else a new one."""
+    if key is None and request_options:
+        for name, value in request_options.additional_headers.items():
+            if name.lower() == "idempotency-key":
+                key = value
+    if key is None:
+        return str(uuid.uuid4())
+    if not key.strip():
+        # The API takes a blank key for none, and a resend would act twice.
+        raise ValueError("idempotency_key must not be empty; omit it to get a new one")
+    return key
+
+
+def _max_retries(request_options: Optional[RequestOptions]) -> int:
+    if request_options and request_options.max_retries is not None:
+        return request_options.max_retries
+    return DEFAULT_MAX_RETRIES
+
+
+def _page_query(query: Optional[Mapping[str, Any]], cursor: Optional[str]) -> dict:
+    """``query`` for the first page, or for the page at ``cursor``, which
+    excludes ``page``."""
+    if cursor is None:
+        return dict(query or {})
+    return {**(query or {}), "cursor": cursor, "page": OMIT}
+
+
+def _first_cursor(query: Optional[Mapping[str, Any]]) -> Optional[str]:
+    cursor = (query or {}).get("cursor")
+    return None if cursor is OMIT else cursor
+
 
 def _handshake_headers(
     client_wrapper: BaseClientWrapper,
@@ -954,6 +1100,99 @@ class ClientWrapper(BaseClientWrapper):
 
         return response
 
+    def send(
+        self,
+        method: str,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        retry: Retry = "never",
+        idempotency_key: Optional[str] = None,
+        timeout: Optional[float] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> httpx.Response:
+        """
+        Send one operation of the API, again if ``retry`` allows it.
+
+        Args:
+            method: HTTP method
+            path: Path, with its ids as ``{name}``
+            path_params: The ids, by name
+            query: Query parameters. OMIT and None are not sent
+            body: JSON body. At its top level OMIT is not sent; None is null
+            form: Form fields. OMIT and None are not sent
+            files: Files of a multipart form
+            retry: When the request is sent again
+            idempotency_key: The caller's key, for ``retry="idempotency"``
+            timeout: Seconds, for an operation slower than the client's default
+            request_options: Request-level overrides
+
+        Raises:
+            APIError, APIConnectionError: As ``request``, for the last attempt
+        """
+        path, kwargs = self._prepare_send(
+            path,
+            path_params=path_params,
+            query=query,
+            body=body,
+            form=form,
+            files=files,
+            retry=retry,
+            idempotency_key=idempotency_key,
+            timeout=timeout,
+            default_timeout=self._client.timeout,
+            request_options=request_options,
+        )
+        resent = 0
+        while True:
+            try:
+                return self.request(
+                    method, path, request_options=request_options, **kwargs
+                )
+            except (APIError, APIConnectionError) as error:
+                delay = retry_delay(error, retry, resent)
+                if delay is None or resent >= _max_retries(request_options):
+                    raise
+            time.sleep(delay)
+            resent += 1
+
+    def send_list(
+        self,
+        path: str,
+        *,
+        items: str,
+        model: type[M],
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Page[M]:
+        """GET a list. ``items`` is the field of the response that holds the
+        items, each a ``model``."""
+
+        def fetch(cursor: Optional[str]) -> Page[M]:
+            response = self.send(
+                "GET",
+                path,
+                path_params=path_params,
+                query=_page_query(query, cursor),
+                retry="read",
+                request_options=request_options,
+            )
+            data = json_object(response)
+            return Page(
+                data,
+                items=[model.model_validate(item) for item in data.get(items) or []],
+                items_key=items,
+                cursor=cursor or _first_cursor(query),
+                fetch=fetch,
+            )
+
+        return fetch(None)
+
     @property
     def client(self) -> httpx.Client:
         """Get underlying httpx.Client for advanced usage (e.g., WebSockets)."""
@@ -1048,6 +1287,99 @@ class AsyncClientWrapper(BaseClientWrapper):
             _raise_for_status(response)
 
         return response
+
+    async def send(
+        self,
+        method: str,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        retry: Retry = "never",
+        idempotency_key: Optional[str] = None,
+        timeout: Optional[float] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> httpx.Response:
+        """
+        Send one operation of the API, again if ``retry`` allows it.
+
+        Args:
+            method: HTTP method
+            path: Path, with its ids as ``{name}``
+            path_params: The ids, by name
+            query: Query parameters. OMIT and None are not sent
+            body: JSON body. At its top level OMIT is not sent; None is null
+            form: Form fields. OMIT and None are not sent
+            files: Files of a multipart form
+            retry: When the request is sent again
+            idempotency_key: The caller's key, for ``retry="idempotency"``
+            timeout: Seconds, for an operation slower than the client's default
+            request_options: Request-level overrides
+
+        Raises:
+            APIError, APIConnectionError: As ``request``, for the last attempt
+        """
+        path, kwargs = self._prepare_send(
+            path,
+            path_params=path_params,
+            query=query,
+            body=body,
+            form=form,
+            files=files,
+            retry=retry,
+            idempotency_key=idempotency_key,
+            timeout=timeout,
+            default_timeout=self._client.timeout,
+            request_options=request_options,
+        )
+        resent = 0
+        while True:
+            try:
+                return await self.request(
+                    method, path, request_options=request_options, **kwargs
+                )
+            except (APIError, APIConnectionError) as error:
+                delay = retry_delay(error, retry, resent)
+                if delay is None or resent >= _max_retries(request_options):
+                    raise
+            await anyio.sleep(delay)
+            resent += 1
+
+    def send_list(
+        self,
+        path: str,
+        *,
+        items: str,
+        model: type[M],
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AsyncPager[M]:
+        """GET a list. ``items`` is the field of the response that holds the
+        items, each a ``model``."""
+
+        async def fetch(cursor: Optional[str]) -> AsyncPage[M]:
+            response = await self.send(
+                "GET",
+                path,
+                path_params=path_params,
+                query=_page_query(query, cursor),
+                retry="read",
+                request_options=request_options,
+            )
+            data = json_object(response)
+            return AsyncPage(
+                data,
+                items=[model.model_validate(item) for item in data.get(items) or []],
+                items_key=items,
+                cursor=cursor or _first_cursor(query),
+                fetch=fetch,
+            )
+
+        return AsyncPager(lambda: fetch(None))
 
     @property
     def client(self) -> httpx.AsyncClient:

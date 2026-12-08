@@ -1,0 +1,101 @@
+"""Response models that accept whatever the API sends."""
+
+import copy
+from collections.abc import Mapping
+from typing import Any, Optional, TypeVar
+
+import httpx
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    PlainValidator,
+    PrivateAttr,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
+from typing_extensions import Self
+
+from fishaudio.exceptions import APIError
+
+
+class APIModel(BaseModel):
+    """A response object of the API.
+
+    The API can add fields and values at any time, so nothing it sends is
+    refused: a field this version of the SDK does not know is an attribute
+    too, a value of another type than declared is kept as it was sent, and a
+    missing field is None.
+    """
+
+    model_config = ConfigDict(
+        extra="allow", populate_by_name=True, protected_namespaces=()
+    )
+
+    _body: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON object exactly as the API sent it, as a new dict."""
+        return copy.deepcopy(self._body)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _keep_body(cls, data: Any, handler: ValidatorFunctionWrapHandler) -> Self:
+        if not isinstance(data, dict):
+            return handler(data)
+        missing: dict[str, Any] = {
+            field.alias or name: None
+            for name, field in cls.model_fields.items()
+            if field.is_required() and name not in data and field.alias not in data
+        }
+        model = handler({**missing, **data})
+        model._body = data
+        return model
+
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _keep_unexpected(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        try:
+            return handler(value)
+        except ValidationError:
+            return value
+
+
+M = TypeVar("M", bound=APIModel)
+
+
+def one_of(key: str, models: Mapping[str, type[APIModel]]) -> PlainValidator:
+    """Validate an object as the model that its ``key`` field names. An object
+    of a kind this version does not know becomes a plain ``APIModel``."""
+
+    def choose(value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        kind = value.get(key)
+        model = models.get(kind) if isinstance(kind, str) else None
+        return (model or APIModel).model_validate(value)
+
+    return PlainValidator(choose)
+
+
+def json_object(response: httpx.Response) -> dict[str, Any]:
+    """The response's JSON object. Raises ``APIError`` for any other body."""
+    try:
+        data: Optional[Any] = response.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise APIError(
+            response.status_code,
+            "The API did not answer with a JSON object. Check the client's "
+            "base_url and any proxy in between; the answer is in `body`.",
+            response.text,
+            response.headers,
+        )
+    return data
+
+
+def parse(response: httpx.Response, model: type[M]) -> M:
+    """The response's JSON object as ``model``."""
+    return model.model_validate(json_object(response))
