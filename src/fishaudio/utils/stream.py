@@ -1,5 +1,6 @@
 """Audio streaming utility."""
 
+import contextlib
 import shutil
 import subprocess
 from collections.abc import Iterable
@@ -61,17 +62,19 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
     )
 
     # Stream chunks to mpv while accumulating
-    audio_buffer = b""
+    chunks: list[bytes] = []
     try:
         for chunk in audio_stream:
             if chunk and mpv_process.stdin:
                 mpv_process.stdin.write(chunk)
                 mpv_process.stdin.flush()
-                audio_buffer += chunk
+                chunks.append(chunk)
     finally:
-        # Cleanup
+        # Cleanup: always reap mpv even if closing stdin fails (e.g. BrokenPipeError
+        # when mpv exited early), and do not mask an exception from the try block.
         if mpv_process.stdin:
-            mpv_process.stdin.close()
+            with contextlib.suppress(OSError):
+                mpv_process.stdin.close()
         mpv_process.wait()
 
-    return audio_buffer
+    return b"".join(chunks)
