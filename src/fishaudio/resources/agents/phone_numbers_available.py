@@ -1,7 +1,7 @@
 # Generated from the Fish Audio API reference. Do not edit: the next run overwrites it.
 """``client.agents.phone_numbers.available``."""
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from fishaudio.core import (
     OMIT,
@@ -25,7 +25,7 @@ class AgentsPhoneNumbersAvailableClient:
         *,
         country_code: str = OMIT,
         area_code: str = OMIT,
-        number_type: Literal["local", "toll_free"] = OMIT,
+        number_type: Union[Literal["local", "toll_free"], str] = OMIT,
         provider: Literal["twilio"] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> Page[APIModel]:
@@ -69,7 +69,7 @@ class AsyncAgentsPhoneNumbersAvailableClient:
         *,
         country_code: str = OMIT,
         area_code: str = OMIT,
-        number_type: Literal["local", "toll_free"] = OMIT,
+        number_type: Union[Literal["local", "toll_free"], str] = OMIT,
         provider: Literal["twilio"] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncPager[APIModel]:

@@ -4897,3 +4897,20 @@ class WhatsAppAccount(APIModel):
     phone_numbers: list[PhoneNumberSummary]
     """The account's connected numbers, newest first."""
     created_at: str
+
+
+WebhookPayload = Annotated[
+    Union[
+        CallEndedEvent, CallAnalyzedEvent, PhoneCallDialFinishedEvent, CallInboundEvent
+    ],
+    one_of(
+        "event",
+        {
+            "call.ended": CallEndedEvent,
+            "call.analyzed": CallAnalyzedEvent,
+            "phone_call.dial_finished": PhoneCallDialFinishedEvent,
+            "call.inbound": CallInboundEvent,
+        },
+    ),
+]
+"""The payload of a webhook. Compare `event` to find out which one it is."""

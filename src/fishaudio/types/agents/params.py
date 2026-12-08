@@ -121,10 +121,10 @@ class AgentPromptPatchParam(TypedDict, total=False):
     `google/gemma-4-26b-a4b-it`; keeping it under 2000 tokens is recommended for latency
     and cost.
     """
-    first_message_mode: Optional[Literal["off", "fixed", "prompt"]]
+    first_message_mode: Optional[Union[Literal["off", "fixed", "prompt"], str]]
     first_message: Optional[str]
     first_message_prompt: Optional[str]
-    first_message_start: Optional[Literal["agent_first", "wait_for_caller"]]
+    first_message_start: Optional[Union[Literal["agent_first", "wait_for_caller"], str]]
     """
     When the opener plays. `agent_first` (default): the agent speaks as soon as the call
     connects. `wait_for_caller`: the agent waits for the caller to speak first and plays
@@ -157,16 +157,19 @@ class AgentBackgroundSoundParam(TypedDict, total=False):
     silently falling back.
     """
 
-    preset: Literal[
-        "off",
-        "office",
-        "call_center",
-        "restaurant",
-        "cafe",
-        "city_street",
-        "phone_line",
-        "phone_line_digital",
-        "custom",
+    preset: Union[
+        Literal[
+            "off",
+            "office",
+            "call_center",
+            "restaurant",
+            "cafe",
+            "city_street",
+            "phone_line",
+            "phone_line_digital",
+            "custom",
+        ],
+        str,
     ]
     volume: float
     custom_asset_id: Optional[str]
@@ -183,65 +186,68 @@ class AgentVoicePatchParam(TypedDict, total=False):
     speech model unavailable), it speaks a Voice Library counterpart of that voice.
     """
     speaking_language: Optional[
-        Literal[
-            "en",
-            "ja",
-            "zh",
-            "ko",
-            "es",
-            "fr",
-            "de",
-            "pt",
-            "it",
-            "nl",
-            "ar",
-            "hi",
-            "id",
-            "tr",
-            "ru",
-            "bg",
-            "sr",
-            "hr",
-            "cs",
-            "sk",
-            "pl",
-            "uk",
-            "ro",
-            "hu",
-            "el",
-            "sv",
-            "da",
-            "no",
-            "fi",
-            "et",
-            "lv",
-            "lt",
-            "ca",
-            "he",
-            "fa",
-            "ur",
-            "kk",
-            "ka",
-            "hy",
-            "bn",
-            "ta",
-            "te",
-            "kn",
-            "mr",
-            "gu",
-            "pa",
-            "ne",
-            "th",
-            "vi",
-            "ms",
-            "tl",
-            "af",
+        Union[
+            Literal[
+                "en",
+                "ja",
+                "zh",
+                "ko",
+                "es",
+                "fr",
+                "de",
+                "pt",
+                "it",
+                "nl",
+                "ar",
+                "hi",
+                "id",
+                "tr",
+                "ru",
+                "bg",
+                "sr",
+                "hr",
+                "cs",
+                "sk",
+                "pl",
+                "uk",
+                "ro",
+                "hu",
+                "el",
+                "sv",
+                "da",
+                "no",
+                "fi",
+                "et",
+                "lv",
+                "lt",
+                "ca",
+                "he",
+                "fa",
+                "ur",
+                "kk",
+                "ka",
+                "hy",
+                "bn",
+                "ta",
+                "te",
+                "kn",
+                "mr",
+                "gu",
+                "pa",
+                "ne",
+                "th",
+                "vi",
+                "ms",
+                "tl",
+                "af",
+            ],
+            str,
         ]
     ]
     expressive: Optional[bool]
     speed: Optional[float]
-    tts_model: Optional[Literal["s2.1-pro", "drama-3", "s3-pro"]]
-    engine: Optional[Literal["fish_tts", "live3"]]
+    tts_model: Optional[Union[Literal["s2.1-pro", "drama-3", "s3-pro"], str]]
+    engine: Optional[Union[Literal["fish_tts", "live3"], str]]
     """
     Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech
     model on the call: it listens while it speaks and takes turns on its own. It speaks
@@ -262,7 +268,7 @@ class AgentVoicePatchParam(TypedDict, total=False):
     live3 only. The situation the speech model speaks in: P2 (phone support), DT
     (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
     """
-    effect: Optional[Literal["none", "phone", "intercom"]]
+    effect: Optional[Union[Literal["none", "phone", "intercom"], str]]
     """
     How the agent's voice sounds on web calls (the console test call, the widget, the
     SDK). none (default): the clean voice. phone: a handset line, the 300 to 3400 Hz
@@ -682,7 +688,9 @@ class PressKeysPatchParam(TypedDict, total=False):
 
 class SystemToolsPatchParam(TypedDict, total=False):
     hang_up_call: Optional[bool]
-    hang_up_call_farewell_mode: Optional[Literal["generated", "fixed", "off"]]
+    hang_up_call_farewell_mode: Optional[
+        Union[Literal["generated", "fixed", "off"], str]
+    ]
     hang_up_call_farewell_message: Optional[str]
     hang_up_call_refuse_questions: Optional[bool]
     press_keys: Optional[PressKeysPatchParam]
@@ -966,7 +974,7 @@ class AgentLLMPatchParam(TypedDict, total=False):
 
 class AgentVariablesPatchParam(TypedDict, total=False):
     defaults: Optional[Mapping[str, Union[str, int, float, bool]]]
-    on_missing: Optional[Literal["keep", "empty", "reject"]]
+    on_missing: Optional[Union[Literal["keep", "empty", "reject"], str]]
 
 
 class AgentConfigPatchParam(TypedDict, total=False):
@@ -1010,59 +1018,62 @@ class AgentCreateTemplateParam(TypedDict, total=False):
     supported later.
     """
     language: Optional[
-        Literal[
-            "en",
-            "ja",
-            "zh",
-            "ko",
-            "es",
-            "fr",
-            "de",
-            "pt",
-            "it",
-            "nl",
-            "ar",
-            "hi",
-            "id",
-            "tr",
-            "ru",
-            "bg",
-            "sr",
-            "hr",
-            "cs",
-            "sk",
-            "pl",
-            "uk",
-            "ro",
-            "hu",
-            "el",
-            "sv",
-            "da",
-            "no",
-            "fi",
-            "et",
-            "lv",
-            "lt",
-            "ca",
-            "he",
-            "fa",
-            "ur",
-            "kk",
-            "ka",
-            "hy",
-            "bn",
-            "ta",
-            "te",
-            "kn",
-            "mr",
-            "gu",
-            "pa",
-            "ne",
-            "th",
-            "vi",
-            "ms",
-            "tl",
-            "af",
+        Union[
+            Literal[
+                "en",
+                "ja",
+                "zh",
+                "ko",
+                "es",
+                "fr",
+                "de",
+                "pt",
+                "it",
+                "nl",
+                "ar",
+                "hi",
+                "id",
+                "tr",
+                "ru",
+                "bg",
+                "sr",
+                "hr",
+                "cs",
+                "sk",
+                "pl",
+                "uk",
+                "ro",
+                "hu",
+                "el",
+                "sv",
+                "da",
+                "no",
+                "fi",
+                "et",
+                "lv",
+                "lt",
+                "ca",
+                "he",
+                "fa",
+                "ur",
+                "kk",
+                "ka",
+                "hy",
+                "bn",
+                "ta",
+                "te",
+                "kn",
+                "mr",
+                "gu",
+                "pa",
+                "ne",
+                "th",
+                "vi",
+                "ms",
+                "tl",
+                "af",
+            ],
+            str,
         ]
     ]
     """
@@ -1095,7 +1106,7 @@ class AgentIntegrationPreToolSpeechParam(TypedDict, total=False):
     same options. No `static`: there is no line to say.
     """
 
-    mode: Required[Literal["auto", "off"]]
+    mode: Required[Union[Literal["auto", "off"], str]]
 
 
 class AgentOrbAvatarParam(TypedDict, total=False):
@@ -1365,7 +1376,9 @@ class AgentTestJudgeParam(TypedDict, total=False):
 
     model: Required[str]
     """One of the models `GET /v1/agent/llm-models` lists with `test_judge`."""
-    reasoning_level: Optional[Literal["off", "low", "medium", "high", "very_high"]]
+    reasoning_level: Optional[
+        Union[Literal["off", "low", "medium", "high", "very_high"], str]
+    ]
     """
     One of the levels `test_judge.reasoning_levels` lists for the model. Null reasons at
     the model's default level.
@@ -1373,7 +1386,7 @@ class AgentTestJudgeParam(TypedDict, total=False):
 
 
 class AgentTestMessageParam(TypedDict, total=False):
-    role: Required[Literal["agent", "user"]]
+    role: Required[Union[Literal["agent", "user"], str]]
     text: Required[str]
 
 
@@ -1388,7 +1401,7 @@ class AgentTestReferencedToolParam(TypedDict, total=False):
 
     id: Required[str]
     name: Required[str]
-    type: Literal["webhook", "client", "integration", "system"]
+    type: Union[Literal["webhook", "client", "integration", "system"], str]
     description: str
 
 
@@ -1407,7 +1420,7 @@ class AgentTestParamMatcherParam(TypedDict, total=False):
     scoring.
     """
 
-    type: Literal["exact", "regex", "any"]
+    type: Union[Literal["exact", "regex", "any"], str]
     value: Optional[str]
 
 
@@ -1428,7 +1441,7 @@ class AgentTestSimulationAssertionsParam(TypedDict, total=False):
 
     tool_calls: Sequence[AgentTestToolCallAssertionParam]
     forbidden_tools: Sequence[AgentTestReferencedToolParam]
-    ended_by: Optional[Literal["agent", "user", "transfer", "any"]]
+    ended_by: Optional[Union[Literal["agent", "user", "transfer", "any"], str]]
 
 
 class AgentTestToolMockParam(TypedDict, total=False):
@@ -1451,8 +1464,8 @@ class AgentTestToolMocksParam(TypedDict, total=False):
     its real endpoint.
     """
 
-    strategy: Literal["all", "selected", "none"]
-    fallback: Literal["error", "real"]
+    strategy: Union[Literal["all", "selected", "none"], str]
+    fallback: Union[Literal["error", "real"], str]
     tools: Sequence[AgentTestToolMockParam]
     real_tools: Sequence[AgentTestReferencedToolParam]
 
@@ -1474,18 +1487,20 @@ class AgentTestSimulationConfigParam(TypedDict, total=False):
     tool_mocks: AgentTestToolMocksParam
     simulated_user_model: Optional[str]
     repeat_count: int
-    channel: Optional[Literal["web_voice", "phone_inbound", "phone_outbound"]]
+    channel: Optional[
+        Union[Literal["web_voice", "phone_inbound", "phone_outbound"], str]
+    ]
     context: AgentTestSimulationContextParam
 
 
 class AgentTestToolParameterParam(TypedDict, total=False):
     name: Required[str]
     value: Required[Union[str, int, float, bool]]
-    type: Optional[Literal["string", "number", "boolean"]]
+    type: Optional[Union[Literal["string", "number", "boolean"], str]]
 
 
 class AgentToolPreToolSpeechParam(TypedDict, total=False):
-    mode: Required[Literal["auto", "off", "static"]]
+    mode: Required[Union[Literal["auto", "off", "static"], str]]
     message: str
     """What to say. Required, and only used, when `mode` is `static`."""
 
@@ -1498,7 +1513,7 @@ class AgentWebhookArgumentParam(TypedDict, total=False):
 class AgentWebhookHeaderParam(TypedDict, total=False):
     name: Required[str]
     value: Required[str]
-    kind: Literal["custom", "authorization_bearer", "authorization_basic"]
+    kind: Union[Literal["custom", "authorization_bearer", "authorization_basic"], str]
 
 
 class AgentWebhookMockResponseParam(TypedDict, total=False):
@@ -1528,7 +1543,7 @@ class ToolHeaderInputParam(TypedDict, total=False):
     header, when the same name appears twice alongside a null, or when no stored header
     has that name and kind.
     """
-    kind: Literal["custom", "authorization_bearer", "authorization_basic"]
+    kind: Union[Literal["custom", "authorization_bearer", "authorization_basic"], str]
 
 
 class WhatsAppSettingsParam(TypedDict, total=False):

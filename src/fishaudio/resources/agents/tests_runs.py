@@ -1,7 +1,7 @@
 # Generated from the Fish Audio API reference. Do not edit: the next run overwrites it.
 """``client.agents.tests.runs``."""
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from fishaudio.core import (
     OMIT,
@@ -27,10 +27,10 @@ class AgentsTestsRunsClient:
         agent_id: str = OMIT,
         test_id: str = OMIT,
         batch_id: str = OMIT,
-        status: Literal[
-            "queued", "running", "passed", "failed", "error", "cancelled"
+        status: Union[
+            Literal["queued", "running", "passed", "failed", "error", "cancelled"], str
         ] = OMIT,
-        test_type: Literal["next_reply", "tool", "simulation"] = OMIT,
+        test_type: Union[Literal["next_reply", "tool", "simulation"], str] = OMIT,
         cursor: str = OMIT,
         page: int = OMIT,
         include_total: bool = OMIT,
@@ -105,10 +105,10 @@ class AsyncAgentsTestsRunsClient:
         agent_id: str = OMIT,
         test_id: str = OMIT,
         batch_id: str = OMIT,
-        status: Literal[
-            "queued", "running", "passed", "failed", "error", "cancelled"
+        status: Union[
+            Literal["queued", "running", "passed", "failed", "error", "cancelled"], str
         ] = OMIT,
-        test_type: Literal["next_reply", "tool", "simulation"] = OMIT,
+        test_type: Union[Literal["next_reply", "tool", "simulation"], str] = OMIT,
         cursor: str = OMIT,
         page: int = OMIT,
         include_total: bool = OMIT,

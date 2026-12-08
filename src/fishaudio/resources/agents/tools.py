@@ -2,7 +2,7 @@
 """``client.agents.tools``."""
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
 from fishaudio.core import (
     OMIT,
@@ -77,20 +77,22 @@ class AgentsToolsClient:
         *,
         name: str,
         description: str = OMIT,
-        tool_type: Literal["webhook", "client"] = OMIT,
+        tool_type: Union[Literal["webhook", "client"], str] = OMIT,
         arguments: Sequence[AgentWebhookArgumentParam] = OMIT,
         parameters: Optional[Mapping[str, Any]] = OMIT,
-        parameter_mode: Optional[Literal["legacy", "strict"]] = OMIT,
-        method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = OMIT,
+        parameter_mode: Optional[Union[Literal["legacy", "strict"], str]] = OMIT,
+        method: Union[Literal["GET", "POST", "PUT", "PATCH", "DELETE"], str] = OMIT,
         url: str = OMIT,
         content_type: str = OMIT,
         body_template: str = OMIT,
         headers: Sequence[AgentWebhookHeaderParam] = OMIT,
         timeout_seconds: int = OMIT,
-        error_handling: Literal["passthrough", "hide"] = OMIT,
+        error_handling: Union[Literal["passthrough", "hide"], str] = OMIT,
         mock_responses: Sequence[AgentWebhookMockResponseParam] = OMIT,
         expects_response: bool = OMIT,
-        execution_mode: Literal["blocking", "fire_and_forget", "background"] = OMIT,
+        execution_mode: Union[
+            Literal["blocking", "fire_and_forget", "background"], str
+        ] = OMIT,
         pre_tool_speech: Optional[AgentToolPreToolSpeechParam] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> AgentTool:
@@ -219,18 +221,20 @@ class AgentsToolsClient:
         description: Optional[str] = OMIT,
         arguments: Optional[Sequence[AgentWebhookArgumentParam]] = OMIT,
         parameters: Optional[Mapping[str, Any]] = OMIT,
-        parameter_mode: Optional[Literal["legacy", "strict"]] = OMIT,
-        method: Optional[Literal["GET", "POST", "PUT", "PATCH", "DELETE"]] = OMIT,
+        parameter_mode: Optional[Union[Literal["legacy", "strict"], str]] = OMIT,
+        method: Optional[
+            Union[Literal["GET", "POST", "PUT", "PATCH", "DELETE"], str]
+        ] = OMIT,
         url: Optional[str] = OMIT,
         content_type: Optional[str] = OMIT,
         body_template: Optional[str] = OMIT,
         headers: Optional[Sequence[ToolHeaderInputParam]] = OMIT,
         timeout_seconds: Optional[int] = OMIT,
-        error_handling: Optional[Literal["passthrough", "hide"]] = OMIT,
+        error_handling: Optional[Union[Literal["passthrough", "hide"], str]] = OMIT,
         mock_responses: Optional[Sequence[AgentWebhookMockResponseParam]] = OMIT,
         expects_response: Optional[bool] = OMIT,
         execution_mode: Optional[
-            Literal["blocking", "fire_and_forget", "background"]
+            Union[Literal["blocking", "fire_and_forget", "background"], str]
         ] = OMIT,
         pre_tool_speech: Optional[AgentToolPreToolSpeechParam] = OMIT,
         request_options: Optional[RequestOptions] = None,
@@ -558,20 +562,22 @@ class AsyncAgentsToolsClient:
         *,
         name: str,
         description: str = OMIT,
-        tool_type: Literal["webhook", "client"] = OMIT,
+        tool_type: Union[Literal["webhook", "client"], str] = OMIT,
         arguments: Sequence[AgentWebhookArgumentParam] = OMIT,
         parameters: Optional[Mapping[str, Any]] = OMIT,
-        parameter_mode: Optional[Literal["legacy", "strict"]] = OMIT,
-        method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = OMIT,
+        parameter_mode: Optional[Union[Literal["legacy", "strict"], str]] = OMIT,
+        method: Union[Literal["GET", "POST", "PUT", "PATCH", "DELETE"], str] = OMIT,
         url: str = OMIT,
         content_type: str = OMIT,
         body_template: str = OMIT,
         headers: Sequence[AgentWebhookHeaderParam] = OMIT,
         timeout_seconds: int = OMIT,
-        error_handling: Literal["passthrough", "hide"] = OMIT,
+        error_handling: Union[Literal["passthrough", "hide"], str] = OMIT,
         mock_responses: Sequence[AgentWebhookMockResponseParam] = OMIT,
         expects_response: bool = OMIT,
-        execution_mode: Literal["blocking", "fire_and_forget", "background"] = OMIT,
+        execution_mode: Union[
+            Literal["blocking", "fire_and_forget", "background"], str
+        ] = OMIT,
         pre_tool_speech: Optional[AgentToolPreToolSpeechParam] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> AgentTool:
@@ -700,18 +706,20 @@ class AsyncAgentsToolsClient:
         description: Optional[str] = OMIT,
         arguments: Optional[Sequence[AgentWebhookArgumentParam]] = OMIT,
         parameters: Optional[Mapping[str, Any]] = OMIT,
-        parameter_mode: Optional[Literal["legacy", "strict"]] = OMIT,
-        method: Optional[Literal["GET", "POST", "PUT", "PATCH", "DELETE"]] = OMIT,
+        parameter_mode: Optional[Union[Literal["legacy", "strict"], str]] = OMIT,
+        method: Optional[
+            Union[Literal["GET", "POST", "PUT", "PATCH", "DELETE"], str]
+        ] = OMIT,
         url: Optional[str] = OMIT,
         content_type: Optional[str] = OMIT,
         body_template: Optional[str] = OMIT,
         headers: Optional[Sequence[ToolHeaderInputParam]] = OMIT,
         timeout_seconds: Optional[int] = OMIT,
-        error_handling: Optional[Literal["passthrough", "hide"]] = OMIT,
+        error_handling: Optional[Union[Literal["passthrough", "hide"], str]] = OMIT,
         mock_responses: Optional[Sequence[AgentWebhookMockResponseParam]] = OMIT,
         expects_response: Optional[bool] = OMIT,
         execution_mode: Optional[
-            Literal["blocking", "fire_and_forget", "background"]
+            Union[Literal["blocking", "fire_and_forget", "background"], str]
         ] = OMIT,
         pre_tool_speech: Optional[AgentToolPreToolSpeechParam] = OMIT,
         request_options: Optional[RequestOptions] = None,

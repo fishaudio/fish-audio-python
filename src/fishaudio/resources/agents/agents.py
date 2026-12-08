@@ -71,7 +71,7 @@ class AgentsClient:
         *,
         search: str = OMIT,
         include_archived: bool = OMIT,
-        publication_state: Literal["all", "live", "draft"] = OMIT,
+        publication_state: Union[Literal["all", "live", "draft"], str] = OMIT,
         cursor: str = OMIT,
         page: int = OMIT,
         include_total: bool = OMIT,
@@ -225,19 +225,22 @@ class AgentsClient:
         *,
         name: Optional[str] = OMIT,
         description: Optional[str] = OMIT,
-        status: Optional[Literal["active", "archived"]] = OMIT,
+        status: Optional[Union[Literal["active", "archived"], str]] = OMIT,
         public_enabled: Optional[bool] = OMIT,
         allowed_origins: Optional[Sequence[str]] = OMIT,
         restrict_origins: Optional[bool] = OMIT,
         overrides_allowed: Optional[
             Sequence[
-                Literal[
-                    "first_message",
-                    "system_prompt",
-                    "voice_id",
-                    "language",
-                    "asr.model",
-                    "llm.fallback",
+                Union[
+                    Literal[
+                        "first_message",
+                        "system_prompt",
+                        "voice_id",
+                        "language",
+                        "asr.model",
+                        "llm.fallback",
+                    ],
+                    str,
                 ]
             ]
         ] = OMIT,
@@ -505,7 +508,7 @@ class AsyncAgentsClient:
         *,
         search: str = OMIT,
         include_archived: bool = OMIT,
-        publication_state: Literal["all", "live", "draft"] = OMIT,
+        publication_state: Union[Literal["all", "live", "draft"], str] = OMIT,
         cursor: str = OMIT,
         page: int = OMIT,
         include_total: bool = OMIT,
@@ -659,19 +662,22 @@ class AsyncAgentsClient:
         *,
         name: Optional[str] = OMIT,
         description: Optional[str] = OMIT,
-        status: Optional[Literal["active", "archived"]] = OMIT,
+        status: Optional[Union[Literal["active", "archived"], str]] = OMIT,
         public_enabled: Optional[bool] = OMIT,
         allowed_origins: Optional[Sequence[str]] = OMIT,
         restrict_origins: Optional[bool] = OMIT,
         overrides_allowed: Optional[
             Sequence[
-                Literal[
-                    "first_message",
-                    "system_prompt",
-                    "voice_id",
-                    "language",
-                    "asr.model",
-                    "llm.fallback",
+                Union[
+                    Literal[
+                        "first_message",
+                        "system_prompt",
+                        "voice_id",
+                        "language",
+                        "asr.model",
+                        "llm.fallback",
+                    ],
+                    str,
                 ]
             ]
         ] = OMIT,

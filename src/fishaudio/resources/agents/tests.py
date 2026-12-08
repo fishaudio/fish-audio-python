@@ -47,7 +47,7 @@ class AgentsTestsClient:
         search: str = OMIT,
         agent_id: str = OMIT,
         folder_id: str = OMIT,
-        test_type: Literal["next_reply", "tool", "simulation"] = OMIT,
+        test_type: Union[Literal["next_reply", "tool", "simulation"], str] = OMIT,
         cursor: str = OMIT,
         page: int = OMIT,
         include_total: bool = OMIT,
@@ -90,7 +90,7 @@ class AgentsTestsClient:
         self,
         *,
         name: str,
-        test_type: Literal["next_reply", "tool", "simulation"] = OMIT,
+        test_type: Union[Literal["next_reply", "tool", "simulation"], str] = OMIT,
         folder_id: Optional[str] = OMIT,
         conversation: Sequence[AgentTestMessageParam] = OMIT,
         expectation: str = OMIT,
@@ -101,7 +101,7 @@ class AgentsTestsClient:
         verify_absence: bool = OMIT,
         simulation: Optional[AgentTestSimulationConfigParam] = OMIT,
         channel: Optional[
-            Literal["web_voice", "phone_inbound", "phone_outbound"]
+            Union[Literal["web_voice", "phone_inbound", "phone_outbound"], str]
         ] = OMIT,
         dynamic_variables: Mapping[str, Union[str, int, float, bool]] = OMIT,
         judge: Optional[AgentTestJudgeParam] = OMIT,
@@ -195,7 +195,9 @@ class AgentsTestsClient:
         test_id: str,
         *,
         name: Optional[str] = OMIT,
-        test_type: Optional[Literal["next_reply", "tool", "simulation"]] = OMIT,
+        test_type: Optional[
+            Union[Literal["next_reply", "tool", "simulation"], str]
+        ] = OMIT,
         folder_id: Optional[str] = OMIT,
         conversation: Optional[Sequence[AgentTestMessageParam]] = OMIT,
         expectation: Optional[str] = OMIT,
@@ -206,7 +208,7 @@ class AgentsTestsClient:
         verify_absence: Optional[bool] = OMIT,
         simulation: Optional[AgentTestSimulationConfigParam] = OMIT,
         channel: Optional[
-            Literal["web_voice", "phone_inbound", "phone_outbound"]
+            Union[Literal["web_voice", "phone_inbound", "phone_outbound"], str]
         ] = OMIT,
         dynamic_variables: Optional[Mapping[str, Union[str, int, float, bool]]] = OMIT,
         judge: Optional[AgentTestJudgeParam] = OMIT,
@@ -340,7 +342,7 @@ class AsyncAgentsTestsClient:
         search: str = OMIT,
         agent_id: str = OMIT,
         folder_id: str = OMIT,
-        test_type: Literal["next_reply", "tool", "simulation"] = OMIT,
+        test_type: Union[Literal["next_reply", "tool", "simulation"], str] = OMIT,
         cursor: str = OMIT,
         page: int = OMIT,
         include_total: bool = OMIT,
@@ -383,7 +385,7 @@ class AsyncAgentsTestsClient:
         self,
         *,
         name: str,
-        test_type: Literal["next_reply", "tool", "simulation"] = OMIT,
+        test_type: Union[Literal["next_reply", "tool", "simulation"], str] = OMIT,
         folder_id: Optional[str] = OMIT,
         conversation: Sequence[AgentTestMessageParam] = OMIT,
         expectation: str = OMIT,
@@ -394,7 +396,7 @@ class AsyncAgentsTestsClient:
         verify_absence: bool = OMIT,
         simulation: Optional[AgentTestSimulationConfigParam] = OMIT,
         channel: Optional[
-            Literal["web_voice", "phone_inbound", "phone_outbound"]
+            Union[Literal["web_voice", "phone_inbound", "phone_outbound"], str]
         ] = OMIT,
         dynamic_variables: Mapping[str, Union[str, int, float, bool]] = OMIT,
         judge: Optional[AgentTestJudgeParam] = OMIT,
@@ -488,7 +490,9 @@ class AsyncAgentsTestsClient:
         test_id: str,
         *,
         name: Optional[str] = OMIT,
-        test_type: Optional[Literal["next_reply", "tool", "simulation"]] = OMIT,
+        test_type: Optional[
+            Union[Literal["next_reply", "tool", "simulation"], str]
+        ] = OMIT,
         folder_id: Optional[str] = OMIT,
         conversation: Optional[Sequence[AgentTestMessageParam]] = OMIT,
         expectation: Optional[str] = OMIT,
@@ -499,7 +503,7 @@ class AsyncAgentsTestsClient:
         verify_absence: Optional[bool] = OMIT,
         simulation: Optional[AgentTestSimulationConfigParam] = OMIT,
         channel: Optional[
-            Literal["web_voice", "phone_inbound", "phone_outbound"]
+            Union[Literal["web_voice", "phone_inbound", "phone_outbound"], str]
         ] = OMIT,
         dynamic_variables: Optional[Mapping[str, Union[str, int, float, bool]]] = OMIT,
         judge: Optional[AgentTestJudgeParam] = OMIT,

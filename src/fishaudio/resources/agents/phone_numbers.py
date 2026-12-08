@@ -2,7 +2,7 @@
 """``client.agents.phone_numbers``."""
 
 from collections.abc import Mapping, Sequence
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from fishaudio.core import (
     OMIT,
@@ -82,7 +82,7 @@ class AgentsPhoneNumbersClient:
         inbound_auth_password: str = OMIT,
         inbound_allowed_addresses: Sequence[str] = OMIT,
         termination_uri: str = OMIT,
-        termination_transport: Literal["auto", "udp", "tcp", "tls"] = OMIT,
+        termination_transport: Union[Literal["auto", "udp", "tcp", "tls"], str] = OMIT,
         termination_auth_username: str = OMIT,
         termination_auth_password: str = OMIT,
         termination_headers: Mapping[str, str] = OMIT,
@@ -164,7 +164,9 @@ class AgentsPhoneNumbersClient:
         *,
         label: Optional[str] = OMIT,
         agent_id: Optional[str] = OMIT,
-        transfer_caller_id: Optional[Literal["agent_number", "original_caller"]] = OMIT,
+        transfer_caller_id: Optional[
+            Union[Literal["agent_number", "original_caller"], str]
+        ] = OMIT,
         retry_caller_id_sync: bool = OMIT,
         whatsapp_settings: Optional[WhatsAppSettingsParam] = OMIT,
         request_options: Optional[RequestOptions] = None,
@@ -266,7 +268,7 @@ class AgentsPhoneNumbersClient:
         inbound_auth_password: str = OMIT,
         inbound_allowed_addresses: Sequence[str] = OMIT,
         termination_uri: str = OMIT,
-        termination_transport: Literal["auto", "udp", "tcp", "tls"] = OMIT,
+        termination_transport: Union[Literal["auto", "udp", "tcp", "tls"], str] = OMIT,
         termination_auth_username: str = OMIT,
         termination_auth_password: str = OMIT,
         termination_headers: Mapping[str, str] = OMIT,
@@ -360,7 +362,7 @@ class AsyncAgentsPhoneNumbersClient:
         inbound_auth_password: str = OMIT,
         inbound_allowed_addresses: Sequence[str] = OMIT,
         termination_uri: str = OMIT,
-        termination_transport: Literal["auto", "udp", "tcp", "tls"] = OMIT,
+        termination_transport: Union[Literal["auto", "udp", "tcp", "tls"], str] = OMIT,
         termination_auth_username: str = OMIT,
         termination_auth_password: str = OMIT,
         termination_headers: Mapping[str, str] = OMIT,
@@ -442,7 +444,9 @@ class AsyncAgentsPhoneNumbersClient:
         *,
         label: Optional[str] = OMIT,
         agent_id: Optional[str] = OMIT,
-        transfer_caller_id: Optional[Literal["agent_number", "original_caller"]] = OMIT,
+        transfer_caller_id: Optional[
+            Union[Literal["agent_number", "original_caller"], str]
+        ] = OMIT,
         retry_caller_id_sync: bool = OMIT,
         whatsapp_settings: Optional[WhatsAppSettingsParam] = OMIT,
         request_options: Optional[RequestOptions] = None,
@@ -544,7 +548,7 @@ class AsyncAgentsPhoneNumbersClient:
         inbound_auth_password: str = OMIT,
         inbound_allowed_addresses: Sequence[str] = OMIT,
         termination_uri: str = OMIT,
-        termination_transport: Literal["auto", "udp", "tcp", "tls"] = OMIT,
+        termination_transport: Union[Literal["auto", "udp", "tcp", "tls"], str] = OMIT,
         termination_auth_username: str = OMIT,
         termination_auth_password: str = OMIT,
         termination_headers: Mapping[str, str] = OMIT,
