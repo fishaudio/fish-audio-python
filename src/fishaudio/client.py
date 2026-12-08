@@ -169,7 +169,7 @@ class FishAudio:
         )
 
     def close(self) -> None:
-        """Close the HTTP client."""
+        """Close the HTTP client. One you passed in stays open: close it yourself."""
         self._client_wrapper.close()
 
     def __enter__(self):
@@ -324,7 +324,7 @@ class AsyncFishAudio:
         )
 
     async def close(self) -> None:
-        """Close the HTTP client."""
+        """Close the HTTP client. One you passed in stays open: close it yourself."""
         await self._client_wrapper.close()
 
     async def __aenter__(self):
