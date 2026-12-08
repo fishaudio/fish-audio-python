@@ -122,7 +122,7 @@
       },
       "body": "{\"event\":\"call.not_invented_yet\",\"event_id\":\"evt_5\",\"anything\":[1,null]}",
       "expect": {
-        "kind": "unknown",
+        "kind": "call.not_invented_yet",
         "payload": {
           "event": "call.not_invented_yet",
           "event_id": "evt_5",

@@ -18,7 +18,7 @@ import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, Union, cast, get_args
+from typing import Any, Literal, Protocol, Union
 
 from typing_extensions import TypedDict
 
@@ -38,12 +38,9 @@ __all__ = [
 _HEADER = "X-Fish-Webhook-Signature"
 _TOLERANCE_SECONDS = 300
 
-WebhookKind = Literal[
-    "call.ended",
-    "call.analyzed",
-    "phone_call.dial_finished",
-    "call.inbound",
-    "unknown",
+WebhookKind = Union[
+    Literal["call.ended", "call.analyzed", "phone_call.dial_finished", "call.inbound"],
+    str,
 ]
 
 
@@ -67,8 +64,8 @@ class WebhookEvent:
     """A verified webhook or inbound-call request.
 
     Attributes:
-        kind: The event's name, or ``"unknown"`` for an event this version of
-            the SDK does not know (its name is in ``payload["event"]``).
+        kind: The event's name, ``payload["event"]``. The platform can add
+            events: ignore the ones you do not handle.
         payload: The body, exactly as the platform sent it.
     """
 
@@ -111,8 +108,7 @@ def unwrap(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Webhoo
             "The signature is right, but the body is not an event: it has no "
             '"event" name. For a webhook-tool request, use verify().'
         )
-    kind = cast("WebhookKind", event if event in get_args(WebhookKind) else "unknown")
-    return WebhookEvent(kind=kind, payload=payload)
+    return WebhookEvent(kind=event, payload=payload)
 
 
 def verify(body: Union[bytes, str], headers: _Headers, *, secret: str) -> Any:

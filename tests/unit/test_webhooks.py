@@ -13,7 +13,7 @@ from fishaudio import webhooks
 VECTORS = Path(__file__).with_name("webhook_vectors.json")
 # tests/webhook-vectors.test.ts in fish-audio-typescript pins the same value.
 # Change the file and the value in both repositories.
-VECTORS_SHA256 = "d8d178f1d264f6efcc1c23dca762d91018df198dc68a8f83d6cd1e68ab0b5bc7"
+VECTORS_SHA256 = "ee683b8c3217076302686a5ddc56070f40d9c02f545532d7f8e0ef3a51869561"
 
 ERRORS = {
     "signature": webhooks.WebhookSignatureError,
