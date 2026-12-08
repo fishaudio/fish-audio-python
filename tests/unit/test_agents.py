@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from fishaudio import (
+    APIConnectionError,
     APIError,
     APITimeoutError,
     AsyncFishAudio,
@@ -167,6 +168,36 @@ class TestResending:
         api = API()
         with pytest.raises(ValueError, match="idempotency_key"):
             api.client().agents.calls.create(**CALL, idempotency_key=" ")
+
+    def test_a_lost_write_says_that_it_may_have_been_done(self):
+        lost, refused = httpx.ReadTimeout("slow"), httpx.ConnectError("refused")
+        api = API(lost, refused, lost)
+        agents = api.client().agents
+        with pytest.raises(APITimeoutError, match="check before you send it again"):
+            agents.delete("a")
+        for call in (lambda: agents.delete("a"), lambda: agents.sessions.get("s")):
+            with pytest.raises(APIConnectionError) as error:
+                call()
+            assert "processed" not in str(error.value)
+
+
+class TestASuppliedClient:
+    async def test_it_gets_the_base_url_and_stays_open(self):
+        api = API((200, {}), (200, {}))
+        http = httpx.Client(transport=httpx.MockTransport(api))
+        with FishAudio(
+            api_key="key", base_url="https://b.test/v", httpx_client=http
+        ) as c:
+            c.request("GET", "/model")
+        async_http = httpx.AsyncClient(transport=httpx.MockTransport(api.async_call))
+        async with AsyncFishAudio(api_key="key", httpx_client=async_http) as c:
+            await c.request("GET", "/model")
+        assert [str(r.url) for r in api.requests] == [
+            "https://b.test/v/model",
+            "https://api.fish.audio/model",
+        ]
+        assert not http.is_closed
+        assert not async_http.is_closed
 
 
 class TestSending:
