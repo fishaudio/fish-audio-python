@@ -1,8 +1,10 @@
 """Tests for utility functions."""
 
 import importlib
+import signal
 import subprocess
 import sys
+import threading
 import time
 from unittest.mock import Mock, patch
 
@@ -216,6 +218,300 @@ class TestStream:
             stream(chunks())
 
         assert started[0].returncode == 0
+
+
+# Stand-ins for mpv. Each reports "ready" on stdout once it is set up, so a
+# test never races the child's startup.
+_PLAYS_THEN_EXITS = (
+    "import sys, time\n"
+    "print('ready', flush=True)\n"
+    "data = sys.stdin.buffer.read()\n"
+    "time.sleep(0.3)\n"
+    "sys.exit(0 if len(data) == 3000 else 1)\n"
+)
+_KEEPS_PLAYING = (
+    "import sys, time\n"
+    "print('ready', flush=True)\n"
+    "sys.stdin.buffer.read()\n"
+    "time.sleep(60)\n"
+)
+_IGNORES_SIGTERM = (
+    "import signal, sys, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "print('ready', flush=True)\n"
+    "sys.stdin.buffer.read()\n"
+    "time.sleep(60)\n"
+)
+_NEVER_READS = "import time\nprint('ready', flush=True)\ntime.sleep(60)\n"
+_EXITS_AT_ONCE = "print('ready', flush=True)\n"
+# Starts a helper that inherits stdin and never reads it. The helper notices
+# the player's death (its own pipe from the player closes) and then lingers
+# 3 s more, holding the stdin pipe open after the player is gone.
+_STARTS_A_HELPER = (
+    "import os, subprocess, sys, time\n"
+    "r, w = os.pipe()\n"
+    "subprocess.Popen([sys.executable, '-c',"
+    " 'import os, sys, time; os.read(int(sys.argv[1]), 1); time.sleep(3)', str(r)],"
+    " stdin=sys.stdin, stdout=subprocess.DEVNULL, pass_fds=(r,))\n"
+    "os.close(r)\n"
+    "print('ready', flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+# The grace period is 1 s; leave room for slow CI machines.
+_PROMPT = 5.0
+
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="needs SIGTERM and pthread_kill"
+)
+
+
+@pytest.fixture
+def fake_mpv():
+    """Patch Popen so stream() starts a real Python child running ``code``."""
+    started: list[subprocess.Popen] = []
+    real_popen = subprocess.Popen
+
+    def install(code: str):
+        def popen(_args, **kwargs):
+            kwargs["stdout"] = subprocess.PIPE
+            process = real_popen([sys.executable, "-c", code], **kwargs)
+            started.append(process)
+            return process
+
+        return patch("subprocess.Popen", side_effect=popen)
+
+    def wait_ready() -> subprocess.Popen:
+        process = started[0]
+        assert process.stdout is not None
+        # strip(): a Windows child writes "\r\n" to its binary stdout pipe.
+        assert process.stdout.readline().strip() == b"ready"
+        return process
+
+    install.started = started
+    install.wait_ready = wait_ready
+    yield install
+    for process in started:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if process.stdout:
+            process.stdout.close()
+
+
+def _ctrl_c_after(seconds: float) -> threading.Timer:
+    """Deliver SIGINT to the main thread later, as a Ctrl-C would."""
+    main = threading.main_thread().ident
+    assert main is not None
+    timer = threading.Timer(seconds, signal.pthread_kill, (main, signal.SIGINT))
+    timer.start()
+    return timer
+
+
+@patch("shutil.which", return_value="/usr/bin/mpv")
+class TestStreamStopsPlayer:
+    """stream() plays to the end on success and stops the player on any error."""
+
+    def test_normal_end_waits_for_the_player_to_finish(self, _which, fake_mpv):
+        def chunks():
+            fake_mpv.wait_ready()
+            for _ in range(3):
+                yield b"x" * 1000
+
+        start = time.monotonic()
+        with fake_mpv(_PLAYS_THEN_EXITS):
+            result = stream(chunks())
+
+        assert result == b"x" * 3000
+        # Waited for the child to exit on its own after EOF, with all the bytes.
+        assert fake_mpv.started[0].returncode == 0
+        assert time.monotonic() - start >= 0.3
+
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("source failed"), KeyboardInterrupt("ctrl-c")]
+    )
+    def test_error_from_source_stops_the_player(self, _which, fake_mpv, error):
+        def chunks():
+            fake_mpv.wait_ready()
+            yield b"x" * 100
+            raise error
+
+        start = time.monotonic()
+        with fake_mpv(_KEEPS_PLAYING), pytest.raises(type(error)) as exc_info:
+            stream(chunks())
+
+        assert time.monotonic() - start < _PROMPT
+        assert exc_info.value is error
+        assert exc_info.value.__context__ is None
+        # Reaped: returncode is set only once wait() has collected the child.
+        assert fake_mpv.started[0].returncode is not None
+
+    @posix_only
+    def test_player_that_ignores_sigterm_is_killed(self, _which, fake_mpv):
+        def chunks():
+            fake_mpv.wait_ready()
+            yield b"x" * 100
+            raise RuntimeError("source failed")
+
+        start = time.monotonic()
+        with fake_mpv(_IGNORES_SIGTERM), pytest.raises(RuntimeError, match="source"):
+            stream(chunks())
+
+        assert time.monotonic() - start < _PROMPT
+        assert fake_mpv.started[0].returncode == -signal.SIGKILL
+
+    @posix_only
+    def test_ctrl_c_while_waiting_for_the_end_stops_the_player(self, _which, fake_mpv):
+        def chunks():
+            fake_mpv.wait_ready()
+            yield b"x" * 100
+
+        start = time.monotonic()
+        with fake_mpv(_KEEPS_PLAYING), pytest.raises(KeyboardInterrupt):
+            timer = _ctrl_c_after(0.3)
+            try:
+                stream(chunks())
+            finally:
+                timer.join()
+
+        assert time.monotonic() - start < _PROMPT
+        assert fake_mpv.started[0].returncode == -signal.SIGTERM
+
+    @posix_only
+    def test_ctrl_c_while_blocked_on_a_full_pipe_stops_the_player(
+        self, _which, fake_mpv
+    ):
+        """Ctrl-C while a write is blocked because the player reads nothing."""
+
+        def chunks():
+            fake_mpv.wait_ready()
+            while True:
+                yield b"x" * 1_000_000
+
+        start = time.monotonic()
+        with fake_mpv(_NEVER_READS), pytest.raises(KeyboardInterrupt):
+            timer = _ctrl_c_after(0.3)
+            try:
+                stream(chunks())
+            finally:
+                timer.join()
+
+        assert time.monotonic() - start < _PROMPT
+        assert fake_mpv.started[0].returncode == -signal.SIGTERM
+
+    @posix_only
+    def test_ctrl_c_does_not_block_on_a_pipe_a_helper_still_holds(
+        self, _which, fake_mpv
+    ):
+        """Data left in stdin's buffer is dropped, not flushed.
+
+        Here the player started a helper that inherited its stdin and never
+        reads it, so the pipe stays open after the player is gone. Flushing
+        the buffer on close would block until the helper exits.
+        """
+
+        def chunks():
+            fake_mpv.wait_ready()
+            while True:
+                # Small chunks stay in stdin's buffer when the write is cut off.
+                yield b"x" * 512
+
+        start = time.monotonic()
+        with fake_mpv(_STARTS_A_HELPER), pytest.raises(KeyboardInterrupt):
+            timer = _ctrl_c_after(0.3)
+            try:
+                stream(chunks())
+            finally:
+                timer.join()
+
+        # Flushing into the held pipe would have blocked until the helper left.
+        assert time.monotonic() - start < 2.0
+        assert fake_mpv.started[0].returncode == -signal.SIGTERM
+
+    @posix_only
+    def test_second_ctrl_c_during_cleanup_keeps_the_original_error(
+        self, _which, fake_mpv
+    ):
+        """A second Ctrl-C only skips the grace period; it does not replace the error."""
+        timers = []
+        raised_at = []
+
+        def chunks():
+            fake_mpv.wait_ready()
+            yield b"x" * 100
+            timers.append(_ctrl_c_after(0.3))
+            raised_at.append(time.monotonic())
+            raise RuntimeError("source failed")
+
+        with fake_mpv(_IGNORES_SIGTERM), pytest.raises(RuntimeError) as exc_info:
+            try:
+                stream(chunks())
+            finally:
+                timers[0].join()
+
+        # Well inside the 1 s grace period: the Ctrl-C cut it short.
+        assert time.monotonic() - raised_at[0] < 0.9
+        assert str(exc_info.value) == "source failed"
+        assert fake_mpv.started[0].returncode == -signal.SIGKILL
+
+    @posix_only
+    def test_exception_from_a_signal_handler_during_cleanup_keeps_the_error(
+        self, _which, fake_mpv
+    ):
+        """Any exception raised during cleanup is dropped, not only Ctrl-C."""
+
+        def leave(_signum, _frame):
+            raise SystemExit("from a signal handler")
+
+        def chunks():
+            fake_mpv.wait_ready()
+            yield b"x" * 100
+            signal.setitimer(signal.ITIMER_REAL, 0.3)
+            raise RuntimeError("source failed")
+
+        previous = signal.signal(signal.SIGALRM, leave)
+        try:
+            with (
+                fake_mpv(_IGNORES_SIGTERM),
+                pytest.raises(RuntimeError, match="source failed"),
+            ):
+                stream(chunks())
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+        assert fake_mpv.started[0].returncode == -signal.SIGKILL
+
+    def test_player_already_dead_is_reaped_and_error_kept(self, _which, fake_mpv):
+        def chunks():
+            process = fake_mpv.wait_ready()
+            assert process.stdout is not None
+            # End of the child's stdout: it has exited but is not reaped yet.
+            assert process.stdout.read() == b""
+            yield b""  # skipped by stream(); nothing is written to the dead child
+            raise RuntimeError("source failed")
+
+        with fake_mpv(_EXITS_AT_ONCE), pytest.raises(RuntimeError, match="source"):
+            stream(chunks())
+
+        assert fake_mpv.started[0].returncode == 0
+
+    @patch("subprocess.Popen")
+    def test_no_stdin_still_stops_the_player(self, mock_popen, _which):
+        process = Mock(stdin=None)
+        process.wait.side_effect = [subprocess.TimeoutExpired("mpv", 1.0), 0]
+        process.poll.return_value = None
+        mock_popen.return_value = process
+
+        def chunks():
+            yield b"x"
+            raise RuntimeError("source failed")
+
+        with pytest.raises(RuntimeError, match="source failed"):
+            stream(chunks())
+
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()
 
 
 class TestIsInstalled:
