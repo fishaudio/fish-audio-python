@@ -12,6 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check that no generated file was edited by hand
+        run: sha256sum --check --quiet generated.sha256
+
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 

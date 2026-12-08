@@ -907,9 +907,15 @@ class BaseClientWrapper:
             # A form has no null: None is not sent.
             kwargs["data"] = _given(form, none=False)
         if files is not None:
-            kwargs["files"] = {
+            parts = {
                 name: _file_part(file)
                 for name, file in _given(files, none=False).items()
+            }
+            # Without a file httpx would send the form urlencoded, so its fields
+            # become parts without a file name, which is the same multipart form.
+            kwargs["files"] = parts or {
+                name: (None, str(value))
+                for name, value in kwargs.pop("data", {}).items()
             }
         if retry == "idempotency":
             kwargs["headers"] = {

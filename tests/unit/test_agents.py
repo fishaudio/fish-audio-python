@@ -1,6 +1,8 @@
 """What every method of ``client.agents`` relies on, on the generated methods."""
 
 import json
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from pathlib import Path
 
 import httpx
@@ -109,6 +111,14 @@ class TestResending:
         assert error.value.retry_after == 61
         assert waits == []
 
+    def test_retry_after_can_be_a_date(self, waits):
+        date = format_datetime(
+            datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True
+        )
+        api = API((503, None, {"Retry-After": date}), (200, {}))
+        api.client().agents.sessions.get("s")
+        assert 25 < waits[0] <= 30
+
     def test_the_attempts_are_limited(self):
         api = API(500, 500, 500, 500)
         with pytest.raises(ServerError):
@@ -198,6 +208,15 @@ class TestSending:
     def test_an_empty_id_is_refused(self, agent_id):
         with pytest.raises(ValueError, match="agent_id"):
             API().client().agents.delete(agent_id)
+
+    def test_a_form_without_its_file_is_still_multipart(self):
+        api = API(200)
+        api.client().request(
+            "PATCH", "/x", form={"name": "Hours"}, files={"source": None}
+        )
+        request = api.requests[0]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="name"\r\n\r\nHours' in request.content
 
     def test_a_path_as_text_is_not_uploaded_as_content(self):
         with pytest.raises(TypeError, match="Path"):
@@ -300,6 +319,14 @@ class TestPages:
         assert len(api.requests) == 1
         assert [s.session_id for s in sessions] == ["1", "2", "3"]
         assert dict(api.requests[1].url.params) == {"agent_id": "a", "cursor": "b"}
+
+    def test_other_fields_of_a_page_are_attributes(self):
+        body = {"sessions": [], "region": "us"}
+        sessions = API((200, body)).client().agents.sessions.list()
+        assert sessions.region == "us"
+        assert sessions.to_dict() == body
+        with pytest.raises(AttributeError, match="items"):
+            sessions.sessions  # noqa: B018
 
     def test_a_cursor_that_comes_back_ends_the_loop(self):
         api = API(page("1", after="b"), page("2", after="a"))
