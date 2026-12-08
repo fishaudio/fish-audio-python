@@ -54,6 +54,8 @@ class TestVoicesClient:
         [
             ({}, "task_count"),
             ({"title": "narrator"}, "score"),
+            ({"title": "narrator", "self_only": True}, "task_count"),
+            ({"title": "narrator", "author_id": "a"}, "task_count"),
             ({"title": "narrator", "sort_by": "task_count"}, "task_count"),
             ({"sort_by": "created_at"}, "created_at"),
         ],

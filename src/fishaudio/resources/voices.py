@@ -12,10 +12,15 @@ def _filter_none(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None and v is not OMIT}
 
 
-def _default_sort(title: Optional[str]) -> str:
-    # A title search also matches descriptions and tags. Sorted by use, the most
-    # used voices come first, however weakly they match.
-    return "score" if title else "task_count"
+def _default_sort(
+    title: Optional[str], self_only: bool, author_id: Optional[str]
+) -> str:
+    # A title search of the public library also matches descriptions and tags.
+    # Sorted by use, the most used voices come first, however weakly they match.
+    # The API does not rank a search of one's own or one author's voices.
+    if title and not self_only and not author_id:
+        return "score"
+    return "task_count"
 
 
 class VoicesClient:
@@ -51,9 +56,11 @@ class VoicesClient:
             author_id: Filter by author ID
             language: Filter by language(s)
             title_language: Filter by title language(s)
-            sort_by: "score" (best match first), "task_count" (most used first) or
-                "created_at" (newest first). Default: "score" when ``title`` is
-                given, else "task_count"
+            sort_by: "score" (best match first in a title search of the public
+                library, which then gives at most 200 matches), "task_count" (most
+                used first) or "created_at" (newest first). Default: "score" when
+                ``title`` is given without ``self_only`` or ``author_id``, else
+                "task_count"
             request_options: Request-level overrides
 
         Returns:
@@ -87,7 +94,11 @@ class VoicesClient:
                 "author_id": author_id,
                 "language": language,
                 "title_language": title_language,
-                "sort_by": _default_sort(title) if sort_by is OMIT else sort_by,
+                "sort_by": (
+                    _default_sort(title, self_only, author_id)
+                    if sort_by is OMIT
+                    else sort_by
+                ),
             }
         )
 
@@ -322,7 +333,11 @@ class AsyncVoicesClient:
                 "author_id": author_id,
                 "language": language,
                 "title_language": title_language,
-                "sort_by": _default_sort(title) if sort_by is OMIT else sort_by,
+                "sort_by": (
+                    _default_sort(title, self_only, author_id)
+                    if sort_by is OMIT
+                    else sort_by
+                ),
             }
         )
 
