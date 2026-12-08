@@ -916,9 +916,8 @@ class BaseClientWrapper:
             extra = request_options.additional_body_params
             part = "data" if "data" in kwargs or "files" in kwargs else "json"
             kwargs[part] = {**(kwargs.get(part) or {}), **extra}
-            if part == "data":
-                kwargs[part] = _given(kwargs[part], none=False)
             if isinstance(kwargs.get("files"), dict):
+                kwargs["data"] = _given(kwargs["data"], none=False)
                 kwargs["files"] = {
                     name: file
                     for name, file in kwargs["files"].items()
@@ -981,10 +980,16 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
     }
 
 
+def _field_text(value: Any) -> Union[str, bytes]:
+    if isinstance(value, bytes):
+        return value
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
 def _field_parts(fields: Mapping[str, Any]) -> list[tuple[str, Any]]:
     """Form fields as httpx takes files, with the text httpx gives a field."""
     return [
-        (name, (None, str(item).lower() if isinstance(item, bool) else str(item)))
+        (name, (None, _field_text(item)))
         for name, value in fields.items()
         for item in (value if isinstance(value, (list, tuple)) else [value])
     ]
