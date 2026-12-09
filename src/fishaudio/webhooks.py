@@ -22,7 +22,14 @@ from typing import Any, Literal, Protocol, Union
 
 from typing_extensions import TypedDict
 
+from .core.models import APIModel
 from .exceptions import FishAudioError
+from .types.agents import (
+    CallAnalyzedEvent,
+    CallEndedEvent,
+    CallInboundEvent,
+    PhoneCallDialFinishedEvent,
+)
 
 __all__ = [
     "InboundCallResponse",
@@ -64,13 +71,34 @@ class WebhookEvent:
     """A verified webhook or inbound-call request.
 
     Attributes:
-        kind: The event's name, ``payload["event"]``. The platform can add
+        kind: The event's name, ``payload.event``. The platform can add
             events: ignore the ones you do not handle.
-        payload: The body, exactly as the platform sent it.
+        payload: The body as the model of its event: ``CallEndedEvent``,
+            ``CallAnalyzedEvent``, ``PhoneCallDialFinishedEvent`` or
+            ``CallInboundEvent``. An event this version of the SDK has no model
+            for is a plain ``APIModel``. Check the type with ``isinstance()``.
+            A field the model does not know is an attribute too, and
+            ``payload.to_dict()`` is the body exactly as it was sent.
     """
 
     kind: WebhookKind
-    payload: dict[str, Any]
+    payload: Union[
+        CallEndedEvent,
+        CallAnalyzedEvent,
+        PhoneCallDialFinishedEvent,
+        CallInboundEvent,
+        APIModel,
+    ]
+
+
+# The events of the API reference. Hand-written, so that an event without a
+# model here still arrives, as a plain APIModel.
+_MODELS: dict[str, type[APIModel]] = {
+    "call.ended": CallEndedEvent,
+    "call.analyzed": CallAnalyzedEvent,
+    "phone_call.dial_finished": PhoneCallDialFinishedEvent,
+    "call.inbound": CallInboundEvent,
+}
 
 
 class InboundCallResponse(TypedDict, total=False):
@@ -111,7 +139,8 @@ def unwrap(
             "The signature is right, but the body is not an event: it has no "
             '"event" name. For a webhook-tool request, use verify().'
         )
-    return WebhookEvent(kind=event, payload=payload)
+    model = _MODELS.get(event, APIModel)
+    return WebhookEvent(kind=event, payload=model.model_validate(payload))
 
 
 def verify(

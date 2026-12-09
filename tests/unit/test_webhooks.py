@@ -9,6 +9,13 @@ from pathlib import Path
 import pytest
 
 from fishaudio import webhooks
+from fishaudio.core.models import APIModel
+from fishaudio.types.agents import (
+    CallAnalyzedEvent,
+    CallEndedEvent,
+    CallInboundEvent,
+    PhoneCallDialFinishedEvent,
+)
 
 VECTORS = Path(__file__).with_name("webhook_vectors.json")
 # tests/webhook-vectors.test.ts in fish-audio-typescript pins the same value.
@@ -43,10 +50,51 @@ def test_vector(vector, monkeypatch):
         return
     result = call(raw, vector["headers"], secret=vector["secret"])
     if vector["call"] == "unwrap":
-        result = {"kind": result.kind, "payload": result.payload}
+        result = {"kind": result.kind, "payload": result.payload.to_dict()}
     else:
         result = {"body": result}
     assert result == expect
+
+
+MODELS = {
+    "call.ended": CallEndedEvent,
+    "call.analyzed": CallAnalyzedEvent,
+    "phone_call.dial_finished": PhoneCallDialFinishedEvent,
+    "call.inbound": CallInboundEvent,
+}
+
+
+@pytest.mark.parametrize("kind", MODELS)
+def test_each_event_is_its_model(kind):
+    raw = json.dumps({"event": kind, "event_id": "evt_1"}).encode()
+    event = webhooks.unwrap(raw, signed(raw), secret="secret")
+    assert type(event.payload) is MODELS[kind]
+    assert event.payload.event == kind
+
+
+def test_an_event_without_a_model_arrives_as_it_was_sent():
+    body = {"event": "sms.received", "message": {"text": "Hi"}}
+    raw = json.dumps(body).encode()
+    event = webhooks.unwrap(raw, signed(raw), secret="secret")
+    assert event.kind == "sms.received"
+    assert type(event.payload) is APIModel
+    assert event.payload.message == {"text": "Hi"}
+    assert event.payload.to_dict() == body
+
+
+def test_a_new_field_and_a_new_value_are_kept():
+    body = {
+        "event": "call.ended",
+        "event_id": "evt_1",
+        "ended_reason": "a_reason_from_next_year",
+        "new_field": [1, 2],
+    }
+    raw = json.dumps(body).encode()
+    event = webhooks.unwrap(raw, signed(raw), secret="secret")
+    assert isinstance(event.payload, CallEndedEvent)
+    assert event.payload.ended_reason == "a_reason_from_next_year"
+    assert event.payload.new_field == [1, 2]
+    assert event.payload.to_dict() == body
 
 
 def test_parsed_body_error_names_the_fix():

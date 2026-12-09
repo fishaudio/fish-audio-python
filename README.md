@@ -751,6 +751,7 @@ A change to the agent's config takes effect when you publish the agent. Without 
 import os
 
 from fastapi import FastAPI, Request, Response
+from fishaudio.types.agents import CallAnalyzedEvent, CallEndedEvent, CallInboundEvent
 from fishaudio.webhooks import (
     InboundCallResponse,
     WebhookSignatureError,
@@ -773,8 +774,13 @@ async def webhooks(request: Request):
     event = unwrap(
         await request.body(), request.headers, secret=os.environ["FISH_WEBHOOK_SECRET"]
     )
-    if event.kind == "call.ended":
-        print(event.payload["session"]["session_id"], event.payload["ended_reason"])
+    # payload is the model of its event: isinstance() tells which one.
+    if isinstance(event.payload, CallEndedEvent):
+        print(event.payload.session.session_id, event.payload.ended_reason)
+    elif isinstance(event.payload, CallAnalyzedEvent):
+        print(event.payload.session.session_id, event.payload.analysis.summary)
+    else:
+        print("not handled:", event.kind)  # also an event newer than this SDK
     return Response(status_code=204)
 
 
@@ -783,7 +789,9 @@ async def inbound_call(request: Request) -> InboundCallResponse:
     event = unwrap(
         await request.body(), request.headers, secret=os.environ["FISH_INBOUND_SECRET"]
     )
-    customer = customers.get(event.payload["call"]["caller_number"])
+    if not isinstance(event.payload, CallInboundEvent):
+        return {}
+    customer = customers.get(event.payload.call.caller_number)
     return {"dynamic_variables": {"customer_name": customer} if customer else {}}
 
 
@@ -821,7 +829,7 @@ def webhooks():
     return "", 204
 ```
 
-- `unwrap()` returns an event: `payload` is the body as it was sent and `kind` its event name, `payload["event"]`: `call.ended`, `call.analyzed`, `phone_call.dial_finished`, `call.inbound`, or a name that is newer than your SDK version. Answer 2xx to events you do not handle.
+- `unwrap()` returns an event: `kind` is its name, `payload.event`, and `payload` the body as the model of that event: `CallEndedEvent`, `CallAnalyzedEvent`, `PhoneCallDialFinishedEvent` or `CallInboundEvent`, from `fishaudio.types.agents`. An event that is newer than your SDK version arrives as a plain `APIModel` with its name in `kind`; answer 2xx to events you do not handle. A field or a value that is newer than the model is kept, and `payload.to_dict()` is the body exactly as it was sent.
 - `verify()` returns the body of a webhook-tool request: the parsed JSON, `None` when it is empty, or the text when its content type is not JSON. The signature covers the body only. Do not rely on a value in the URL of a tool, and prefer POST to GET.
 - `WebhookSignatureError` means that the request is not proven to come from Fish Audio, or is older than 5 minutes. `WebhookPayloadError` means that the signature is right and the body is not what the function reads. Both are a `WebhookError`.
 
