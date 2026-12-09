@@ -39,6 +39,24 @@ class TestVoice:
         voice = Voice.model_validate(sample_voice_response)
         assert voice.id == sample_voice_response["_id"]
 
+    def test_voice_with_only_the_fields_the_api_requires(self, sample_voice_response):
+        # The API reference gives these a default and allows train_mode "full".
+        for field in (
+            "description",
+            "cover_image",
+            "samples",
+            "languages",
+            "lock_visibility",
+        ):
+            del sample_voice_response[field]
+        sample_voice_response["train_mode"] = "full"
+
+        voice = Voice.model_validate(sample_voice_response)
+
+        assert voice.train_mode == "full"
+        assert voice.description == ""
+        assert voice.samples == []
+
 
 class TestPaginatedResponse:
     """Test PaginatedResponse model."""
@@ -167,7 +185,7 @@ class TestTTSTypes:
         # Existing defaults
         assert config.format == "mp3"
         assert config.mp3_bitrate == 128
-        assert config.opus_bitrate == 32
+        assert config.opus_bitrate == -1000
         assert config.normalize is True
         assert config.chunk_length == 200
         assert config.latency == "balanced"
@@ -253,7 +271,8 @@ class TestVoiceVisibility:
 
 
 def test_tts_request_sends_opus_bitrate_in_bps():
-    assert TTSRequest(text="hi", format="opus").model_dump()["opus_bitrate"] == 32000
+    assert TTSRequest(text="hi", format="opus").model_dump()["opus_bitrate"] == -1000
+    assert TTSRequest(text="hi", opus_bitrate=32).model_dump()["opus_bitrate"] == 32000
     assert TTSRequest(text="hi", opus_bitrate=64).model_dump()["opus_bitrate"] == 64000
     assert (
         TTSRequest(text="hi", opus_bitrate=-1000).model_dump()["opus_bitrate"] == -1000
