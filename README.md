@@ -775,7 +775,7 @@ Each kind of request has its own URL and signing secret:
 
 A change to the agent's config takes effect when you publish the agent. Without a secret the platform does not sign the request, and both functions refuse it.
 
-All three can share one route. Give the tool a secret of its own. Call `unwrap()` with the other secrets first; if it raises `WebhookSignatureError`, call `verify()` with the tool's secret. Tell the requests apart by the secret that matched, not by the body: a tool's body can hold anything.
+All three can share one route. Give the tool a secret of its own. Call `unwrap()` with the other secrets first; if it raises `WebhookSignatureError`, call `verify()` with the tool's secret. Tell a tool request from the others by the secret that matched, not by its body: a tool's body can hold anything. Among the others, `kind` tells a webhook from an inbound call.
 
 <!-- example: skip needs a web framework and a request from the platform -->
 ```python
@@ -861,12 +861,12 @@ def webhooks():
 ```
 
 - `unwrap()` returns an event: `kind` is its name, `payload.event`, and `payload` the body as the model of that event: `CallEndedEvent`, `CallAnalyzedEvent`, `PhoneCallDialFinishedEvent` or `CallInboundEvent`, from `fishaudio.types.agents`. An event that is newer than your SDK version arrives as a plain `APIModel` with its name in `kind`; answer 2xx to events you do not handle. A field or a value that is newer than the model is kept, and `payload.to_dict()` is the body exactly as it was sent.
-- `verify()` returns the body of a webhook-tool request: the parsed JSON, `None` when it is empty, or the text when its content type is not JSON. The signature covers the body only. Do not rely on a value in the URL of a tool, and prefer POST to GET.
+- `verify()` returns the body of a webhook-tool request: the parsed JSON, `None` when it is empty, or the text when its content type is not JSON. A request without a content type is read as JSON. The signature covers the body only. Do not rely on a value in the URL of a tool, and prefer POST to GET.
 - `WebhookSignatureError` means that the request is not proven to come from Fish Audio, or is older than 5 minutes. `WebhookPayloadError` means that the signature is right and the body is not what the function reads. Both are a `WebhookError`.
 
 **Delivery.** Store a webhook, answer 2xx within 10 seconds and do slow work afterwards. After a timeout, a failed connection, 408, 429 or 5xx, the platform sends it again, up to 6 times in about 18 hours. Any other answer, 401 included, ends the delivery, and so does a host name that does not resolve. Each attempt is signed again with its own time, so a late one passes the 5-minute check. The same webhook can arrive more than once: store `payload.event_id` and skip the ones you have seen. The `X-Fish-Webhook-Id` header has the same id, but the signature does not cover headers.
 
-A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeout_seconds` in the config, at most 8) and then connects the call without your variables. It tries once more, at once, after a failed connection or an answer that is not 2xx, but not after a timeout. This request has no `event_id`.
+A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeout_seconds` in the config, at most 8) and then connects the call without your variables. With `variables.on_missing` set to `reject` in the agent's config, a placeholder left with no value and no default refuses the call instead, so give those placeholders a default. It tries once more, at once, after a failed connection or an answer that is not 2xx, but not after a timeout. This request has no `event_id`.
 
 **Rotating a secret.**
 
@@ -874,7 +874,7 @@ A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeou
 2. Let your server accept both: `secret=[new, old]`.
 3. For webhooks and inbound calls, set the new secret in the agent's config and publish the agent. To have the platform sign with both for a while, set `keep_previous_secret_for_seconds` (counted from the config update).
 4. Keep accepting both for two days after the change. A call that started before it keeps signing with the old secret only, for its tool requests and for its webhooks with all their retries.
-5. Then accept only the new one: `secret=new`. One exception has no time limit: when you run the analysis of a call from before the change again, its `call.analyzed` is signed with the old secret. Keep `secret=[new, old]` while you may still do that, or that delivery fails.
+5. Then accept only the new one: `secret=new`. One exception has no time limit: when you run the analysis of a call from before the change again, its `call.analyzed` is signed with the old secret. Keep `secret=[new, old]` while you may still do that, or that delivery fails. Rolling the agent back to a version from before the change also brings back its old webhook and inbound secrets: accept both again before you roll back.
 
 ## Tracing
 
