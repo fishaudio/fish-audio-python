@@ -1,4 +1,4 @@
-"""The README's HTML comments must not reach the docs site as they are."""
+"""The guide's HTML comments (docs/guide.md) must not reach the docs site as they are."""
 
 import importlib.util
 from pathlib import Path

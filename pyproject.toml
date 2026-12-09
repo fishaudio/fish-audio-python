@@ -77,7 +77,7 @@ packages = ["fishaudio", "fish_audio_sdk"]
 [tool.pydoc-markdown.renderer]
 type = "mkdocs"
 pages = [
-    {title = "Fish Audio SDK", name="index", source = "README.md"},
+    {title = "Fish Audio SDK", name="index", source = "docs/guide.md"},
     {title = "Client", name="fishaudio/client", contents = ["fishaudio.client.*"] },
     {title = "Resources", name="fishaudio/resources", contents = ["fishaudio.resources.*"] },
     {title = "Types", name="fishaudio/types", contents = ["fishaudio.types.*"] },

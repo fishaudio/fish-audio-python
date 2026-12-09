@@ -47,7 +47,7 @@ def html_comments_to_mdx(content: str) -> str:
     Rewrite HTML comments as MDX comments.
 
     MDX does not accept ``<!-- ... -->``: a page that contains one does not
-    build. The README carries such comments (the markers of the docs
+    build. The guide (docs/guide.md) carries such comments (the markers of the docs
     repository's examples check), so they are rewritten as ``{/* ... */}``,
     which MDX accepts and that check reads the same way.
 

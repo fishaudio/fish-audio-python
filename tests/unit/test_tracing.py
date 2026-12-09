@@ -1,4 +1,4 @@
-"""What the README's Tracing section promises, checked through the real transport.
+"""What the guide's Tracing section (docs/guide.md) promises, checked through the real transport.
 
 With opentelemetry-instrumentation-httpx enabled, every HTTP call and WebSocket
 handshake carries the active trace. Without it, a custom httpx client with a
@@ -130,7 +130,7 @@ def test_stream_iterated_after_the_span_ends_is_not_in_its_trace(tracer, path):
 
 
 def _hooked_client(url, is_async):
-    """The README's alternative: a client whose request hook adds a header."""
+    """The guide's alternative: a client whose request hook adds a header."""
     if is_async:
 
         async def ahook(request):

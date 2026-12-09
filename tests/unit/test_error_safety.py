@@ -730,7 +730,7 @@ def _undecodable(conn: Connection) -> None:
 
 @pytest.mark.parametrize("is_async", [False, True])
 def test_an_undecodable_tts_message_raises_the_decoders_error(is_async):
-    """Left as it was (README): not a FishAudioError, not a lost connection."""
+    """Left as it was (docs/guide.md): not a FishAudioError, not a lost connection."""
     import ormsgpack
 
     server = RealtimeServer(_undecodable)

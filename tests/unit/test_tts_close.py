@@ -1,6 +1,6 @@
 """Closing a realtime TTS stream from another thread (sync) or task (async).
 
-The promise (README, "Real-time Streaming"): ``close()`` returns at once from
+The promise (docs/guide.md, "Real-time Streaming"): ``close()`` returns at once from
 any thread and ``aclose()`` from another task returns once the connection is
 closed; the waiting loop then ends without an error, closes the connection,
 and hands out no audio that arrived after the call. Once the stream has been
