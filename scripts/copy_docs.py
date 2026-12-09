@@ -114,7 +114,9 @@ def _escape_text(text: str) -> str:
                 continue
             tag = _HTML_TAG.match(text, i)
             if link:
-                out.append(f"[{link.group(1)}](<{link.group(1)}>)")
+                url = link.group(1)
+                label = url.replace("{", "\\{").replace("}", "\\}")
+                out.append(f"[{label}](<{url}>)")
                 i = link.end()
             elif tag:
                 out.append(tag.group(0))

@@ -89,3 +89,9 @@ def test_code_span_on_one_line_is_no_fence():
     assert copy_docs.escape_mdx("```x``` is {a}\n\nAfter {b}") == (
         "```x``` is \\{a\\}\n\nAfter \\{b\\}"
     )
+
+
+def test_braces_in_a_converted_link_label_are_escaped():
+    assert copy_docs.escape_mdx("<https://example.com/{agent_id}>") == (
+        "[https://example.com/\\{agent_id\\}](<https://example.com/{agent_id}>)"
+    )
