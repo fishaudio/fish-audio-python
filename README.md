@@ -13,9 +13,9 @@
 
 The official Python library for the Fish Audio API
 
-**Documentation:** [Python SDK Guide](https://docs.fish.audio/developer-guide/sdk-guide/python/) | [API Reference](https://docs.fish.audio/api-reference/sdk/python/)
-> [!IMPORTANT]
-> ## Changes to PyPI Versioning
+**Documentation:** [Python SDK Guide](https://docs.fish.audio/api-reference/sdk/python/overview) | [API Reference](https://docs.fish.audio/api-reference/sdk/python/client)
+
+> **Important: changes to PyPI versioning**
 >
 > For existing users on Fish Audio Python SDK, please note that the starting version is now `1.0.0`. The last version before this was `2025.6.3`. You may need to adjust your version constraints accordingly.
 >
@@ -227,7 +227,7 @@ Text without words (only punctuation, or a sound tag such as `[sigh]`) still pro
 
 `s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s3-pro` and `transcribe-2-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. A file transcription (`asr.transcribe()`) that names no model runs on the API's default model (`transcribe-1` until it is retired, `transcribe-2-pro` after) and emits a `FutureWarning`, shown as the deprecation warnings above are; pass a model (the `model` argument or a `model` header) to silence it. Write the model ID exactly, for example `transcribe-2-pro`: the API runs a name it does not know on its default model, and the SDK does not check names. A model that only an httpx request hook or auth flow adds is not seen, so such a request still gets the warning; if you also turn warnings into errors, pass `model` in the call. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
 
-[Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/text-to-speech)
+[Learn more](https://docs.fish.audio/features/text-to-speech)
 
 ### Speech-to-Text
 
@@ -265,7 +265,7 @@ print(plain.text)
 
 The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (speaker-count hints), and `transcribe-2-pro` takes `text_format="spoken"` (numbers in words), `verbatim=False` (asks the model to leave out fillers and false starts) and `keyterms=["Fish Audio", ...]` (terms to spell as listed). Options left as `None` are not sent; the API ignores those a model does not use.
 
-[Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/speech-to-text)
+[Learn more](https://docs.fish.audio/features/speech-to-text)
 
 **Realtime:** stream live audio and get the transcript turn by turn, with `transcribe-stream-2` (the default) or `transcribe-stream-1`. Send 16-bit mono PCM in 20–40 ms chunks as you capture it:
 
@@ -463,7 +463,7 @@ for chunk in client.tts.stream_websocket(reply()):
     ...
 ```
 
-[Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/websocket)
+[Learn more](https://docs.fish.audio/features/text-to-speech/realtime)
 
 ### Voice Cloning
 
@@ -493,7 +493,7 @@ with open("voice_sample.wav", "rb") as f:
 audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 ```
 
-[Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/voice-cloning)
+[Learn more](https://docs.fish.audio/features/voice-cloning)
 
 ### Agents
 
@@ -1031,10 +1031,10 @@ The same `headers` attribute is on the streams of `tts.stream_with_timestamps()`
 
 ## Resources
 
-- **Documentation:** [SDK Guide](https://docs.fish.audio/developer-guide/sdk-guide/python/) | [API Reference](https://docs.fish.audio/api-reference/sdk/python/)
+- **Documentation:** [SDK Guide](https://docs.fish.audio/api-reference/sdk/python/overview) | [API Reference](https://docs.fish.audio/api-reference/sdk/python/client)
 - **Package:** [PyPI](https://pypi.org/project/fish-audio-sdk/) | [GitHub](https://github.com/fishaudio/fish-audio-python)
 - **Legacy SDK:** [Documentation](https://docs.fish.audio/archive/python-sdk-legacy) | [Migration Guide](https://docs.fish.audio/archive/python-sdk-legacy/migration-guide)
 
 ## License
 
-This project is licensed under the Apache-2.0 License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the Apache-2.0 License - see the [LICENSE](https://github.com/fishaudio/fish-audio-python/blob/main/LICENSE) file for details.
