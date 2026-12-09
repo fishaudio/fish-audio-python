@@ -513,6 +513,26 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 
 What the docs call a conversation is a `session` here. `sessions.create` returns the token that the browser SDK takes.
 
+#### Quick start
+
+Make an agent, put it live, and start a conversation with it:
+
+```python
+from fishaudio import FishAudio
+
+agents = FishAudio().agents
+
+agent = agents.create(
+    name="Front desk",
+    config={"prompt": {"system_prompt": "You answer questions about Acme. Be brief."}},
+)
+agents.publish(agent.agent_id)  # only a published agent takes conversations
+session = agents.sessions.create(agent_id=agent.agent_id)
+print(session.livekit_url, session.token)  # what the browser SDK takes to join
+```
+
+The rest of this part goes step by step: test before you publish, let users talk to it from your server, read conversations, call a phone number.
+
 #### The life of an agent
 
 Changes to its `config` go to a draft. `publish` puts the draft live, and only a published agent takes conversations. This script tests the draft, publishes it, changes it, goes back, and deletes everything. If it stops halfway, what it made stays. Test runs are billed.
@@ -568,13 +588,13 @@ test = agents.tests.create(
 
 def test_and_publish(title):
     batch = agents.tests.batches.create(agent_id, all=True)
-    # Returns when every run has finished. A failed test does not raise: check the counts.
+    # Returns when every run has finished. A failed test does not raise.
     batch = agents.tests.batches.wait(agent_id, batch.batch_id)
     if batch.run_count == 0 or batch.passed != batch.run_count:
         for run in batch.runs:
             print(run.status, run.agent_reply, run.judge_reasoning or run.error)
         raise SystemExit(f"Not published: {batch.passed} of {batch.run_count} passed")
-    # Publish the draft that was tested. If someone saved another since, the API refuses.
+    # Publish the draft that was tested. If another was saved since, the API refuses.
     try:
         return agents.publish(
             agent_id,
@@ -659,7 +679,8 @@ from fishaudio import FishAudio
 
 client = FishAudio()
 
-# All of this user's conversations, missed ones too. status="completed" leaves those out.
+# All of this user's conversations, missed ones too.
+# status="completed" leaves those out.
 for row in client.agents.sessions.list(end_user_id="user-42"):
     session = client.agents.sessions.get(row.session_id)
     summary = session.analysis.summary if session.analysis else None
@@ -730,7 +751,7 @@ except ConflictError as e:
 - **Types** are in `fishaudio.types.agents`. Settings are plain dicts; responses are objects, and `to_dict()` is the JSON as the API sent it. Where the API has a list of values, the type also takes any other string, so that new values work; a wrong one in a body is answered with a 422 that names the field (`e.errors`).
 - **An endpoint or field your version does not have yet**: `client.request("GET", "/v1/new/endpoint")`, and `additional_query_params` and `additional_body_params` in `RequestOptions`.
 
-[Learn more](https://docs.fish.audio/agents/overview)
+The [Agents guide](https://docs.fish.audio/agents/overview) on docs.fish.audio explains prompts, voices, tools, knowledge and phone numbers, with every option of the API.
 
 ## Resource Clients
 
