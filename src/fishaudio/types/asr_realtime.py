@@ -111,8 +111,8 @@ class ASRRealtimeConfig(BaseModel):
         context: Conversation history and custom vocabulary. Default: None
         language_hints: ``transcribe-stream-2`` only. The language you expect in
             the session, as a language code such as ``["en"]``, so accented speech
-            is transcribed in the right language. The server currently takes one
-            language: more, or a code it does not support, is an invalid_config
+            is transcribed in the right language. The server currently takes only
+            one language. More, or a code it does not support, is an invalid_config
             error that ends the session (ASRRealtimeError). It accepts some other
             spellings ("en-US", "english") and ``session_started.config`` shows
             the code in effect. ``transcribe-stream-1`` ignores the field without

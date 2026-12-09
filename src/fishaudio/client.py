@@ -142,8 +142,9 @@ class FishAudio:
             query: Query parameters
             body: JSON body. Not together with a form or files
             form: Form fields
-            files: Files to upload, by form field: a ``Path``, the content, an open
-                binary file, or a tuple of file name, content and content type
+            files: Files to upload, by form field: a ``Path``, an open binary
+                file, or a tuple of file name, content and optionally content type.
+                The API needs the file's name, so bare content raises TypeError
             request_options: Request-level overrides. A GET is sent again up to
                 ``max_retries`` times, anything else is sent once
 
@@ -297,8 +298,9 @@ class AsyncFishAudio:
             query: Query parameters
             body: JSON body. Not together with a form or files
             form: Form fields
-            files: Files to upload, by form field: a ``Path``, the content, an open
-                binary file, or a tuple of file name, content and content type
+            files: Files to upload, by form field: a ``Path``, an open binary
+                file, or a tuple of file name, content and optionally content type.
+                The API needs the file's name, so bare content raises TypeError
             request_options: Request-level overrides. A GET is sent again up to
                 ``max_retries`` times, anything else is sent once
 

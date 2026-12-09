@@ -148,8 +148,8 @@ class AgentsClient:
         message has the current one); only the latest version is supported for now, and
         earlier versions will be supported later.
 
-        The console adds a few rules of its own when it creates an agent from a
-        template: it sets `voice.speaking_language` and the summary language to the
+        The console adds a few rules of its own when it creates an agent from
+        a template: it sets `voice.speaking_language` and the summary language to the
         conversation language, switches `voice.engine` to `fish_tts` for a language Live
         3 does not support, picks a voice for the language when the template names none,
         sets `first_message_mode` to `fixed` when there is a first message and no mode,
@@ -343,17 +343,17 @@ class AgentsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> Agent:
         """
-        Copy an agent into a new draft agent in the same workspace. The body is
-        optional: `name` (1 to 120 characters, like Create Agent) names the copy; other
-        fields are rejected with 422. Without a name the copy is named `<name> copy`,
-        with the source name cut to 115 characters so the name stays within 120 and
-        still ends in ` copy`; if that would be identical to the source's own name, the
-        copy is named `<name> copy 2` (cut the same way). The copy keeps the source's
-        description. It takes the source's draft configuration (including secrets,
-        tools, integration connections and the data retention setting) and any workspace
-        knowledge sources. It starts unpublished: publish it before creating sessions
-        with it. Public access, allowed origins and session overrides start at their
-        defaults.
+        Copy an agent into a new draft agent in the same workspace. The body
+        is optional: `name` (1 to 120 characters, like Create Agent) names the copy;
+        other fields are rejected with 422. Without a name the copy is named `<name>
+        copy`, with the source name cut to 115 characters so the name stays within 120
+        and still ends in ` copy`; if that would be identical to the source's own name,
+        the copy is named `<name> copy 2` (cut the same way). The copy keeps the
+        source's description. It takes the source's draft configuration (including
+        secrets, tools, integration connections and the data retention setting) and any
+        workspace knowledge sources. It starts unpublished: publish it before creating
+        sessions with it. Public access, allowed origins and session overrides start at
+        their defaults.
 
         Not copied: the version history, agent-private knowledge sources, phone numbers
         and tests. An archived source agent is a 404. Rename the copy with `PATCH
@@ -586,8 +586,8 @@ class AsyncAgentsClient:
         message has the current one); only the latest version is supported for now, and
         earlier versions will be supported later.
 
-        The console adds a few rules of its own when it creates an agent from a
-        template: it sets `voice.speaking_language` and the summary language to the
+        The console adds a few rules of its own when it creates an agent from
+        a template: it sets `voice.speaking_language` and the summary language to the
         conversation language, switches `voice.engine` to `fish_tts` for a language Live
         3 does not support, picks a voice for the language when the template names none,
         sets `first_message_mode` to `fixed` when there is a first message and no mode,
@@ -781,17 +781,17 @@ class AsyncAgentsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> Agent:
         """
-        Copy an agent into a new draft agent in the same workspace. The body is
-        optional: `name` (1 to 120 characters, like Create Agent) names the copy; other
-        fields are rejected with 422. Without a name the copy is named `<name> copy`,
-        with the source name cut to 115 characters so the name stays within 120 and
-        still ends in ` copy`; if that would be identical to the source's own name, the
-        copy is named `<name> copy 2` (cut the same way). The copy keeps the source's
-        description. It takes the source's draft configuration (including secrets,
-        tools, integration connections and the data retention setting) and any workspace
-        knowledge sources. It starts unpublished: publish it before creating sessions
-        with it. Public access, allowed origins and session overrides start at their
-        defaults.
+        Copy an agent into a new draft agent in the same workspace. The body
+        is optional: `name` (1 to 120 characters, like Create Agent) names the copy;
+        other fields are rejected with 422. Without a name the copy is named `<name>
+        copy`, with the source name cut to 115 characters so the name stays within 120
+        and still ends in ` copy`; if that would be identical to the source's own name,
+        the copy is named `<name> copy 2` (cut the same way). The copy keeps the
+        source's description. It takes the source's draft configuration (including
+        secrets, tools, integration connections and the data retention setting) and any
+        workspace knowledge sources. It starts unpublished: publish it before creating
+        sessions with it. Public access, allowed origins and session overrides start at
+        their defaults.
 
         Not copied: the version history, agent-private knowledge sources, phone numbers
         and tests. An archived source agent is a 404. Rename the copy with `PATCH

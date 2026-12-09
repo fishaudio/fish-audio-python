@@ -33,12 +33,13 @@ class AgentsKnowledgeFoldersClient:
     ) -> Page[KnowledgeFolder]:
         """
         List your team's knowledge folders across all workspaces, newest first. Folder
-        names are unique per workspace, so two workspaces can each have a "Support"
-        folder: tell them apart by `workspace_id`. Paginate with `cursor` (follow
-        `next_cursor` while `has_more` is true) or with `page` for offset pagination
-        with a `total` count — the two are mutually exclusive. To list the sources in a
-        folder, call `GET /v1/agent/knowledge-sources?folder_id=<folder_id>`; pass
-        `include_total=true` there for a count.
+        names are unique per workspace, so two workspaces can each have a
+        "Support" folder: tell them apart by `workspace_id`. Paginate with `cursor`
+        (follow `next_cursor` while `has_more` is true) or with `page` for offset
+        pagination with a `total` count — the two are mutually exclusive. To list the
+        sources in a folder, call `GET
+        /v1/agent/knowledge-sources?folder_id=<folder_id>`; pass `include_total=true`
+        there for a count.
 
         Args:
             page: 1-based page number; mutually exclusive with cursor.
@@ -149,12 +150,13 @@ class AsyncAgentsKnowledgeFoldersClient:
     ) -> AsyncPager[KnowledgeFolder]:
         """
         List your team's knowledge folders across all workspaces, newest first. Folder
-        names are unique per workspace, so two workspaces can each have a "Support"
-        folder: tell them apart by `workspace_id`. Paginate with `cursor` (follow
-        `next_cursor` while `has_more` is true) or with `page` for offset pagination
-        with a `total` count — the two are mutually exclusive. To list the sources in a
-        folder, call `GET /v1/agent/knowledge-sources?folder_id=<folder_id>`; pass
-        `include_total=true` there for a count.
+        names are unique per workspace, so two workspaces can each have a
+        "Support" folder: tell them apart by `workspace_id`. Paginate with `cursor`
+        (follow `next_cursor` while `has_more` is true) or with `page` for offset
+        pagination with a `total` count — the two are mutually exclusive. To list the
+        sources in a folder, call `GET
+        /v1/agent/knowledge-sources?folder_id=<folder_id>`; pass `include_total=true`
+        there for a count.
 
         Args:
             page: 1-based page number; mutually exclusive with cursor.
