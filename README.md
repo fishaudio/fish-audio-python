@@ -528,7 +528,9 @@ agent_id = agents.create(
 ).agent_id
 agents.publish(agent_id)  # only a published agent takes conversations
 session = agents.sessions.create(agent_id=agent_id)
-print(session.session_id, session.token)  # the browser SDK joins with the token
+print(session.to_dict())  # give this to the browser SDK to join
+
+# When you are done:
 agents.sessions.end(session.session_id)
 agents.delete(agent_id)
 ```
@@ -634,7 +636,7 @@ agents.tools.delete(tool.tool_id)
 agents.knowledge.sources.delete(source.knowledge_source_id)
 ```
 
-Conversations and test runs stay; they cannot be deleted. Settings outside `config`, such as `public_enabled` in `agents.update()`, take effect at once.
+Deleting an agent does not delete its conversations or test runs. Settings outside `config`, such as `public_enabled` in `agents.update()`, take effect at once.
 
 #### Let a user talk to it
 
@@ -691,7 +693,7 @@ for row in client.agents.sessions.list(end_user_id="user-42"):
             print(f"  {item.role}: {item.content}")
 ```
 
-A recording has a `status`. Only a `complete` one has audio, in separate tracks for the agent and the user:
+A recording has a `status` and a track each for the agent and the user. A track that was saved has a `url`, also when the recording as a whole `failed`:
 
 <!-- example: skip needs a session with a recording -->
 ```python
@@ -699,19 +701,15 @@ import httpx
 
 session_id = "sess_..."  # from the list above
 recording = client.agents.sessions.get_recording(session_id)
-if recording.status == "complete":
-    for number, track in enumerate(recording.tracks):
-        if not track.url:
-            continue  # this track has no audio
-        audio = httpx.get(track.url).raise_for_status()  # the link expires
+print(recording.status, recording.error_code)  # "processing": ask again later
+for number, track in enumerate(recording.tracks):
+    if track.url:  # the link expires
+        audio = httpx.get(track.url).raise_for_status()
         with open(f"{session_id}-{number}-{track.role}.ogg", "wb") as f:
             f.write(audio.content)
-else:
-    # "processing": ask again later. "failed": no audio, for example as nobody joined.
-    print(recording.status, recording.error_code)
 ```
 
-With recording switched off in the agent (`conversation.record_audio`), the call raises `NotFoundError`.
+For a conversation that was not recorded (`conversation.record_audio` in the agent, or `record_audio` in `sessions.create`), the call raises `NotFoundError`.
 
 #### Call a phone number
 
@@ -748,7 +746,7 @@ except ConflictError as e:
 - **Reads are sent again** after a failed connection, 408, 429 or 5xx (`RequestOptions(max_retries=...)`, 2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`e.retry_after`).
 - **`timeout` bounds each wait**, to connect, to send and for the next bytes of the response, not the whole call: 240 s by default, longer for `tools.test`. Set it on the client, or for one call with `RequestOptions(timeout=...)`. The `timeout` of `tests.batches.wait` is another one: when it stops asking. The batch goes on.
 - **What you leave out is not sent. `None` is null in a JSON body**, and left out of a query or an upload. To pass on "not given" from a function of your own, use `fishaudio.OMIT` as the default. It works for arguments, not inside a dict of settings.
-- **Types** are in `fishaudio.types.agents`. Settings are plain dicts; responses are objects, and `to_dict()` is the JSON as the API sent it. Where the API has a list of values, the type also takes any other string, so that new values work; a wrong one in a body is answered with a 422 that names the field (`e.errors`).
+- **Types** are in `fishaudio.types.agents`. Settings are plain dicts; responses are objects, and `to_dict()` is the JSON as the API sent it. Where the API has a list of values, most types also take any other string, so that new values work; a wrong one in a body is answered with a 422 that names the field (`e.errors`).
 - **An endpoint or field your version does not have yet**: `client.request("GET", "/v1/new/endpoint")`, and `additional_query_params` and `additional_body_params` in `RequestOptions`.
 
 The [Agents guide](https://docs.fish.audio/agents/overview) on docs.fish.audio explains prompts, voices, tools, knowledge and phone numbers, with every option of the API.
