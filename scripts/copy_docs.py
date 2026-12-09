@@ -114,7 +114,7 @@ def _escape_text(text: str) -> str:
                 continue
             tag = _HTML_TAG.match(text, i)
             if link:
-                out.append(f"[{link.group(1)}]({link.group(1)})")
+                out.append(f"[{link.group(1)}](<{link.group(1)}>)")
                 i = link.end()
             elif tag:
                 out.append(tag.group(0))
@@ -168,7 +168,9 @@ def escape_mdx(content: str) -> str:
     for line in lines:
         m = _FENCE.match(line)
         if fence is None:
-            if m:
+            # A backtick fence cannot have a backtick after it on its line:
+            # ```x``` is a code span in a paragraph.
+            if m and not (m.group(1)[0] == "`" and "`" in line[m.end() :]):
                 flush()
                 fence = m.group(1)
                 out.append(line)

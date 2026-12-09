@@ -58,7 +58,7 @@ def test_html_the_pages_carry_stays_html():
 
 def test_autolink_becomes_markdown_link():
     assert copy_docs.escape_mdx("See <https://fish.audio/docs>.") == (
-        "See [https://fish.audio/docs](https://fish.audio/docs)."
+        "See [https://fish.audio/docs](<https://fish.audio/docs>)."
     )
 
 
@@ -76,4 +76,16 @@ def test_markdown_link_destination_is_kept():
     assert (
         copy_docs.escape_mdx(source)
         == "[SDK](<https://fish.audio/docs>) and \\<a-token>"
+    )
+
+
+def test_autolink_with_parentheses_keeps_its_destination():
+    assert copy_docs.escape_mdx("<https://example.com/a)b>") == (
+        "[https://example.com/a)b](<https://example.com/a)b>)"
+    )
+
+
+def test_code_span_on_one_line_is_no_fence():
+    assert copy_docs.escape_mdx("```x``` is {a}\n\nAfter {b}") == (
+        "```x``` is \\{a\\}\n\nAfter \\{b\\}"
     )
