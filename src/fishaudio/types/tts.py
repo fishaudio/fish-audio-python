@@ -33,7 +33,7 @@ class Prosody(BaseModel):
 
     Attributes:
         speed: Speech speed multiplier. Range: 0.5-2.0. Default: 1.0.
-            Examples: 1.5 = 50% faster, 0.8 = 20% slower
+            For example, 1.5 = 50% faster, 0.8 = 20% slower
         volume: Volume adjustment in decibels. Range: -20.0 to 20.0. Default: 0.0 (no change).
             Positive values increase volume, negative values decrease it.
     """
@@ -72,7 +72,7 @@ class TTSConfig(BaseModel):
         sample_rate: Audio sample rate in Hz. If None, uses format-specific default.
         mp3_bitrate: MP3 bitrate in kbps. Options: 64, 128, 192. Default: 128
         opus_bitrate: Opus bitrate in kbps. Options: -1000 (automatic), 24, 32, 48, 64.
-            Default: -1000, the same as the API
+            Defaults to -1000, the same as the API
         normalize: Whether to normalize/clean the input text. Default: True
         language: BCP-47 tag of the text's language, such as "en", "es-MX" or "zh-CN".
             Only changes how text normalization spells out numbers, dates, units
@@ -140,12 +140,12 @@ class TTSRequest(BaseModel):
         sample_rate: Audio sample rate in Hz. If None, uses format-specific default
         mp3_bitrate: MP3 bitrate in kbps. Options: 64, 128, 192. Default: 128
         opus_bitrate: Opus bitrate in kbps. Options: -1000 (automatic), 24, 32, 48, 64.
-            Default: -1000, the same as the API
+            Defaults to -1000, the same as the API
         references: List of reference audio samples for voice cloning. Default: []
         reference_id: Voice model ID for using a specific voice. Default: None
         normalize: Whether to normalize/clean the input text. Default: True
         language: BCP-47 tag of the text's language for text normalization.
-            Default: None, which leaves the field out of the request
+            Defaults to None, which leaves the field out of the request
         latency: Generation mode. Options: "normal", "balanced". Default: "balanced"
             "low" is also accepted; it gives earlier first audio on s3-pro.
         prosody: Speech speed and volume settings. Default: None
