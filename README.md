@@ -519,7 +519,7 @@ Changes to its `config` go to a draft. `publish` puts the draft live, and only a
 
 <!-- example: skip creates an agent and other resources, which stay when it stops halfway -->
 ```python
-from fishaudio import FishAudio
+from fishaudio import ConflictError, FishAudio
 
 agents = FishAudio().agents
 
@@ -574,7 +574,17 @@ def test_and_publish(title):
         for run in batch.runs:
             print(run.status, run.agent_reply, run.judge_reasoning or run.error)
         raise SystemExit(f"Not published: {batch.passed} of {batch.run_count} passed")
-    return agents.publish(agent_id, version_title=title)
+    # Publish the draft that was tested. If someone saved another since, the API refuses.
+    try:
+        return agents.publish(
+            agent_id,
+            version_title=title,
+            expected_config_hash=batch.runs[0].config_hash,
+        )
+    except ConflictError as e:
+        if e.reason == "draft_changed":
+            raise SystemExit("Not published: the draft changed during the tests") from e
+        raise
 
 
 first = test_and_publish("First version")

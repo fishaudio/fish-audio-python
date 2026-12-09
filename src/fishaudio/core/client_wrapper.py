@@ -44,13 +44,12 @@ from .websocket_options import WebSocketOptions
 
 FileInput = Union[
     os.PathLike[str],
-    bytes,
     IO[bytes],
     tuple[str, Union[bytes, IO[bytes]]],
     tuple[str, Union[bytes, IO[bytes]], str],
 ]
-"""A file to upload: a ``Path``, the content, an open binary file, or a tuple of
-file name, content and optionally content type."""
+"""A file to upload: a ``Path``, an open binary file, or a tuple of file name,
+content and optionally content type. The API needs the file's name."""
 
 _STATUS_ERRORS: dict[int, type[APIError]] = {
     400: BadRequestError,
@@ -633,8 +632,8 @@ def _compose_message(
 def _raise_for_status(response: httpx.Response) -> None:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
-    Errors while the body is being received, such as a transport error or a body
-    that fails to decompress, happen before this is called and propagate.
+    A body that is cut short is read as none, so the status still counts. A body
+    that fails to decompress raises before this is called.
 
     The message is ``_error_message``: one bounded line, from the API's own
     message, its validation entries' ``loc`` and ``msg``, the text of a
@@ -928,6 +927,23 @@ class BaseClientWrapper:
             # Without a file httpx would send the form urlencoded, so its fields
             # become parts without a file name, which is the same multipart form.
             kwargs["files"] = _field_parts(kwargs.pop("data", {}))
+        if kwargs.get("files") is not None:
+            # Named here, so that a Content-Type of a supplied client does not
+            # label the form; httpx takes the boundary from it.
+            boundary = uuid.uuid4().hex
+            kwargs["headers"] = {
+                **{
+                    k: v
+                    for k, v in kwargs["headers"].items()
+                    if k.lower() != "content-type"
+                },
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            }
+            if not kwargs["files"] and not kwargs.get("data"):
+                # httpx sends no body for a form without parts.
+                del kwargs["files"]
+                kwargs.pop("data", None)
+                kwargs["content"] = f"--{boundary}--\r\n".encode()
 
     def _prepare_send(
         self,
@@ -960,9 +976,12 @@ class BaseClientWrapper:
                 for name, file in _given(files, none=False).items()
             }
         if retry == "idempotency":
-            kwargs["headers"] = {
-                "Idempotency-Key": _idempotency_key(idempotency_key, request_options)
-            }
+            key = _idempotency_key(
+                idempotency_key,
+                request_options,
+                self.client.headers.get("Idempotency-Key"),
+            )
+            kwargs["headers"] = {"Idempotency-Key": key}
         if timeout is not None:
             # For an operation slower than the client's default; never shorter.
             limits = default_timeout.as_dict()
@@ -1008,6 +1027,10 @@ def _file_part(file: FileInput) -> Any:
         name, content, *content_type = file
     else:
         name, content, content_type = getattr(file, "name", None), file, []
+    if not isinstance(name, str):
+        raise TypeError(
+            'A file needs its name, which the API checks: pass ("faq.md", content)'
+        )
     if (
         not content_type
         and isinstance(name, str)
@@ -1029,15 +1052,20 @@ def _fill_path(path: str, params: Mapping[str, Union[str, int]]) -> str:
 
 
 def _idempotency_key(
-    key: Optional[str], request_options: Optional[RequestOptions]
+    key: Optional[str],
+    request_options: Optional[RequestOptions],
+    client_key: Optional[str],
 ) -> str:
-    """The caller's key, as an argument or a header, or else a new one."""
+    """The caller's key, as an argument, a header of the call or of the client,
+    or else a new one."""
     if key is OMIT:
         key = None
     if key is None and request_options:
         for name, value in request_options.additional_headers.items():
             if name.lower() == "idempotency-key":
                 key = value
+    if key is None:
+        key = client_key
     if key is None:
         return str(uuid.uuid4())
     if not key.strip():
@@ -1060,12 +1088,30 @@ _NOT_SENT = (
 )
 
 
-def _warn_if_processed(error: FishAudioError, resent: int) -> None:
+def _without_body(response: httpx.Response) -> httpx.Response:
+    """``response`` with its status and headers, and no body."""
+    return httpx.Response(
+        response.status_code,
+        headers=[
+            (name, value)
+            for name, value in response.headers.multi_items()
+            if name.lower() not in ("content-encoding", "content-length")
+        ],
+        request=response.request,
+    )
+
+
+def _reached(error: FishAudioError) -> bool:
+    """Whether the attempt that failed with ``error`` may have reached the API."""
+    return not (
+        isinstance(error, APIConnectionError) and isinstance(error.__cause__, _NOT_SENT)
+    )
+
+
+def _warn_if_processed(error: FishAudioError, reached: bool) -> None:
     """Add to the message of a lost connection that the write may have been
-    done, unless its only attempt did not reach the API."""
-    if isinstance(error, APIConnectionError) and (
-        resent or not isinstance(error.__cause__, _NOT_SENT)
-    ):
+    done, unless no attempt reached the API."""
+    if isinstance(error, APIConnectionError) and reached:
         advice = (
             "The API may have processed the request: check before you send it again."
         )
@@ -1180,28 +1226,25 @@ class ClientWrapper(BaseClientWrapper):
         self._prepare_request_kwargs(request_options, kwargs, method)
         url = self.url(path)
 
+        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
-            if stream:
-                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-                http_request = self._client.build_request(
-                    method, url, timeout=timeout, **kwargs
-                )
-                response = self._client.send(http_request, stream=True)
-                if not response.is_success:
-                    try:
-                        response.read()
-                    finally:
-                        response.close()
-                    _raise_for_status(response)
-                return response
-
-            # Make the request
-            response = self._client.request(method, url, **kwargs)
+            http_request = self._client.build_request(
+                method, url, timeout=timeout, **kwargs
+            )
+            response = self._client.send(http_request, stream=True)
+            if response.is_success and not stream:
+                response.read()
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
-        # Handle errors
         if not response.is_success:
+            # The status counts, also when the body is cut short.
+            try:
+                response.read()
+            except httpx.TransportError:
+                response = _without_body(response)
+            finally:
+                response.close()
             _raise_for_status(response)
 
         return response
@@ -1254,16 +1297,18 @@ class ClientWrapper(BaseClientWrapper):
             request_options=request_options,
         )
         resent = 0
+        reached = False
         while True:
             try:
                 return self.request(
                     method, path, request_options=request_options, **kwargs
                 )
             except (APIError, APIConnectionError) as error:
+                reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
                     if retry != "read":
-                        _warn_if_processed(error, resent)
+                        _warn_if_processed(error, reached)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1294,7 +1339,7 @@ class ClientWrapper(BaseClientWrapper):
             data = json_object(response)
             return Page(
                 data,
-                items=parse_items(data.get(items), model),
+                items=parse_items(response, data, items, model),
                 items_key=items,
                 cursor=cursor or _first_cursor(start),
                 fetch=fetch,
@@ -1374,28 +1419,25 @@ class AsyncClientWrapper(BaseClientWrapper):
         self._prepare_request_kwargs(request_options, kwargs, method)
         url = self.url(path)
 
+        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
-            if stream:
-                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-                http_request = self._client.build_request(
-                    method, url, timeout=timeout, **kwargs
-                )
-                response = await self._client.send(http_request, stream=True)
-                if not response.is_success:
-                    try:
-                        await response.aread()
-                    finally:
-                        await response.aclose()
-                    _raise_for_status(response)
-                return response
-
-            # Make the request
-            response = await self._client.request(method, url, **kwargs)
+            http_request = self._client.build_request(
+                method, url, timeout=timeout, **kwargs
+            )
+            response = await self._client.send(http_request, stream=True)
+            if response.is_success and not stream:
+                await response.aread()
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
-        # Handle errors
         if not response.is_success:
+            # The status counts, also when the body is cut short.
+            try:
+                await response.aread()
+            except httpx.TransportError:
+                response = _without_body(response)
+            finally:
+                await response.aclose()
             _raise_for_status(response)
 
         return response
@@ -1448,16 +1490,18 @@ class AsyncClientWrapper(BaseClientWrapper):
             request_options=request_options,
         )
         resent = 0
+        reached = False
         while True:
             try:
                 return await self.request(
                     method, path, request_options=request_options, **kwargs
                 )
             except (APIError, APIConnectionError) as error:
+                reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
                     if retry != "read":
-                        _warn_if_processed(error, resent)
+                        _warn_if_processed(error, reached)
                     raise
             await anyio.sleep(delay)
             resent += 1
@@ -1488,7 +1532,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             data = json_object(response)
             return AsyncPage(
                 data,
-                items=parse_items(data.get(items), model),
+                items=parse_items(response, data, items, model),
                 items_key=items,
                 cursor=cursor or _first_cursor(start),
                 fetch=fetch,

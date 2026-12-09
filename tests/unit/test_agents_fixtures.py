@@ -53,7 +53,7 @@ async def test_call(call, sdk, http):
 
     want = call["request"]
     files = {
-        name: value.encode()
+        name: ("file.txt", value.encode())
         for name, value in want.get("form", {}).items()
         if value.startswith("content of ")
     }
