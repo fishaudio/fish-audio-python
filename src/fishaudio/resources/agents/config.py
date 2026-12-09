@@ -33,6 +33,31 @@ class AgentsConfigClient:
     def __init__(self, client_wrapper: ClientWrapper):
         self._client = client_wrapper
 
+    def get(
+        self,
+        agent_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentConfig:
+        """
+        Read the agent's current draft configuration — the state the next publish will
+        freeze. Sessions run the live version (`is_live: true` in the versions
+        endpoints), not the draft, and after a rollback the live version is not
+        necessarily the newest one. Webhook signing secrets are write-only and reported
+        as `has_secret`.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "GET",
+            "/v1/agent/agents/{agent_id}/config",
+            path_params={"agent_id": agent_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, AgentConfig)
+
     def update(
         self,
         agent_id: str,
@@ -178,6 +203,31 @@ class AsyncAgentsConfigClient:
 
     def __init__(self, client_wrapper: AsyncClientWrapper):
         self._client = client_wrapper
+
+    async def get(
+        self,
+        agent_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentConfig:
+        """
+        Read the agent's current draft configuration — the state the next publish will
+        freeze. Sessions run the live version (`is_live: true` in the versions
+        endpoints), not the draft, and after a rollback the live version is not
+        necessarily the newest one. Webhook signing secrets are write-only and reported
+        as `has_secret`.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "GET",
+            "/v1/agent/agents/{agent_id}/config",
+            path_params={"agent_id": agent_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, AgentConfig)
 
     async def update(
         self,

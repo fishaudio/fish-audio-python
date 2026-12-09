@@ -1,5 +1,239 @@
 [
   {
+    "name": "agents.list",
+    "path_params": [],
+    "arguments": {
+      "search": "search /?&é",
+      "include_archived": true,
+      "publication_state": "all",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents",
+      "query": {
+        "search": "search /?&é",
+        "include_archived": "true",
+        "publication_state": "all",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "agents",
+      "body": {
+        "agents": [
+          {
+            "agent_id": "agent_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "name": "name /?&é",
+            "status": "active",
+            "publication_state": "live",
+            "template": {
+              "key": "key /?&é",
+              "version": 7
+            },
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.create",
+    "path_params": [],
+    "arguments": {
+      "name": "name /?&é",
+      "description": "description /?&é",
+      "template": {
+        "key": "key /?&é"
+      },
+      "config": {},
+      "avatar": {
+        "type": "orb",
+        "color_1": "color_1 /?&é",
+        "color_2": "color_2 /?&é"
+      }
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/agents",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "template": {
+          "key": "key /?&é"
+        },
+        "config": {},
+        "avatar": {
+          "type": "orb",
+          "color_1": "color_1 /?&é",
+          "color_2": "color_2 /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "status": "active",
+        "publication_state": "live",
+        "public_enabled": true,
+        "allowed_origins": [
+          "allowed_origins /?&é"
+        ],
+        "restrict_origins": true,
+        "overrides_allowed": [
+          "first_message"
+        ],
+        "avatar": {
+          "type": "orb",
+          "color_1": "color_1 /?&é",
+          "color_2": "color_2 /?&é"
+        },
+        "template": {
+          "key": "key /?&é",
+          "version": 7
+        },
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.get",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "status": "active",
+        "publication_state": "live",
+        "public_enabled": true,
+        "allowed_origins": [
+          "allowed_origins /?&é"
+        ],
+        "restrict_origins": true,
+        "overrides_allowed": [
+          "first_message"
+        ],
+        "avatar": {
+          "type": "orb",
+          "color_1": "color_1 /?&é",
+          "color_2": "color_2 /?&é"
+        },
+        "template": {
+          "key": "key /?&é",
+          "version": 7
+        },
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.update",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é",
+      "description": "description /?&é",
+      "status": "active",
+      "public_enabled": true,
+      "allowed_origins": [
+        "allowed_origins /?&é"
+      ],
+      "restrict_origins": true,
+      "overrides_allowed": [
+        "first_message"
+      ],
+      "avatar": {
+        "type": "orb",
+        "color_1": "color_1 /?&é",
+        "color_2": "color_2 /?&é"
+      }
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "status": "active",
+        "public_enabled": true,
+        "allowed_origins": [
+          "allowed_origins /?&é"
+        ],
+        "restrict_origins": true,
+        "overrides_allowed": [
+          "first_message"
+        ],
+        "avatar": {
+          "type": "orb",
+          "color_1": "color_1 /?&é",
+          "color_2": "color_2 /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "status": "active",
+        "publication_state": "live",
+        "public_enabled": true,
+        "allowed_origins": [
+          "allowed_origins /?&é"
+        ],
+        "restrict_origins": true,
+        "overrides_allowed": [
+          "first_message"
+        ],
+        "avatar": {
+          "type": "orb",
+          "color_1": "color_1 /?&é",
+          "color_2": "color_2 /?&é"
+        },
+        "template": {
+          "key": "key /?&é",
+          "version": 7
+        },
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
     "name": "agents.delete",
     "path_params": [
       "agent_id /?&é"
@@ -12,6 +246,189 @@
     },
     "response": {
       "status": 204
+    }
+  },
+  {
+    "name": "agents.get_widget",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/widget",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "agent_name": "agent_name /?&é",
+        "avatar": {
+          "type": "orb",
+          "color_1": "color_1 /?&é",
+          "color_2": "color_2 /?&é"
+        }
+      }
+    }
+  },
+  {
+    "name": "agents.clone",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/clone",
+      "query": {},
+      "json": {
+        "name": "name /?&é"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "status": "active",
+        "publication_state": "live",
+        "public_enabled": true,
+        "allowed_origins": [
+          "allowed_origins /?&é"
+        ],
+        "restrict_origins": true,
+        "overrides_allowed": [
+          "first_message"
+        ],
+        "avatar": {
+          "type": "orb",
+          "color_1": "color_1 /?&é",
+          "color_2": "color_2 /?&é"
+        },
+        "template": {
+          "key": "key /?&é",
+          "version": 7
+        },
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.test_custom_llm",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/llm/custom/test",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "status_code": 7,
+        "streams_content": true,
+        "tools_sent": 7,
+        "tool_calls_returned": 7,
+        "ttft_ms": 7,
+        "latency_ms": 7,
+        "error": "error /?&é",
+        "type": "http_error",
+        "reason": "dns_failed"
+      }
+    }
+  },
+  {
+    "name": "agents.publish",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "version_title": "version_title /?&é",
+      "version_description": "version_description /?&é",
+      "expected_config_hash": "expected_config_hash /?&é",
+      "config": {}
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/publish",
+      "query": {},
+      "json": {
+        "version_title": "version_title /?&é",
+        "version_description": "version_description /?&é",
+        "expected_config_hash": "expected_config_hash /?&é",
+        "config": {}
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "version_number": 7,
+        "version_title": "version_title /?&é",
+        "version_description": "version_description /?&é",
+        "config_hash": "config_hash /?&é",
+        "published_at": "published_at /?&é",
+        "is_live": true,
+        "config": {
+          "agent_id": "agent_id /?&é",
+          "config_hash": "config_hash /?&é",
+          "prompt": {},
+          "voice": {
+            "voice_id": "voice_id /?&é"
+          },
+          "asr": {},
+          "conversation": {},
+          "tools": {},
+          "webhooks": {},
+          "knowledge_base": {},
+          "analysis": {},
+          "guardrails": {},
+          "context": {},
+          "llm": {},
+          "updated_at": "updated_at /?&é"
+        },
+        "created": true
+      }
+    }
+  },
+  {
+    "name": "agents.config.get",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/config",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "config_hash": "config_hash /?&é",
+        "prompt": {},
+        "voice": {
+          "voice_id": "voice_id /?&é"
+        },
+        "asr": {},
+        "conversation": {},
+        "tools": {},
+        "webhooks": {},
+        "knowledge_base": {},
+        "analysis": {},
+        "guardrails": {},
+        "context": {},
+        "llm": {},
+        "variables": {},
+        "updated_at": "updated_at /?&é"
+      }
     }
   },
   {
@@ -76,6 +493,745 @@
     }
   },
   {
+    "name": "agents.versions.list",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/versions",
+      "query": {
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "versions",
+      "body": {
+        "versions": [
+          {
+            "version_number": 7,
+            "config_hash": "config_hash /?&é",
+            "published_at": "published_at /?&é",
+            "is_live": true
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.versions.get",
+    "path_params": [
+      "agent_id /?&é",
+      7
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/versions/7",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "version_number": 7,
+        "version_title": "version_title /?&é",
+        "version_description": "version_description /?&é",
+        "config_hash": "config_hash /?&é",
+        "published_at": "published_at /?&é",
+        "is_live": true,
+        "config": {
+          "agent_id": "agent_id /?&é",
+          "config_hash": "config_hash /?&é",
+          "prompt": {},
+          "voice": {
+            "voice_id": "voice_id /?&é"
+          },
+          "asr": {},
+          "conversation": {},
+          "tools": {},
+          "webhooks": {},
+          "knowledge_base": {},
+          "analysis": {},
+          "guardrails": {},
+          "context": {},
+          "llm": {},
+          "updated_at": "updated_at /?&é"
+        }
+      }
+    }
+  },
+  {
+    "name": "agents.versions.update",
+    "path_params": [
+      "agent_id /?&é",
+      7
+    ],
+    "arguments": {
+      "version_title": "version_title /?&é",
+      "version_description": "version_description /?&é"
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/versions/7",
+      "query": {},
+      "json": {
+        "version_title": "version_title /?&é",
+        "version_description": "version_description /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "version_number": 7,
+        "version_title": "version_title /?&é",
+        "version_description": "version_description /?&é",
+        "config_hash": "config_hash /?&é",
+        "published_at": "published_at /?&é",
+        "is_live": true
+      }
+    }
+  },
+  {
+    "name": "agents.versions.rollback",
+    "path_params": [
+      "agent_id /?&é",
+      7
+    ],
+    "arguments": {
+      "expected_live_version": 7,
+      "reason": "reason /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/versions/7/rollback",
+      "query": {},
+      "json": {
+        "expected_live_version": 7,
+        "reason": "reason /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "version": {
+          "version_number": 7,
+          "config_hash": "config_hash /?&é",
+          "published_at": "published_at /?&é",
+          "is_live": true
+        },
+        "previous_version_number": 7,
+        "changed": true
+      }
+    }
+  },
+  {
+    "name": "agents.deployments.list",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/deployments",
+      "query": {
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "deployments",
+      "body": {
+        "deployments": [
+          {
+            "deployment_id": "deployment_id /?&é",
+            "action": "publish",
+            "version_number": 7,
+            "source": "console",
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.tools.list",
+    "path_params": [],
+    "arguments": {
+      "search": "search /?&é",
+      "agent_id": "agent_id /?&é",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/tools",
+      "query": {
+        "search": "search /?&é",
+        "agent_id": "agent_id /?&é",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "tools",
+      "body": {
+        "tools": [
+          {
+            "tool_id": "tool_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "name": "name /?&é",
+            "tool_type": "webhook",
+            "method": "GET",
+            "url": "url /?&é",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.tools.create",
+    "path_params": [],
+    "arguments": {
+      "name": "name /?&é",
+      "description": "description /?&é",
+      "tool_type": "webhook",
+      "arguments": [
+        {
+          "name": "name /?&é"
+        }
+      ],
+      "parameters": {
+        "key": null
+      },
+      "parameter_mode": "legacy",
+      "method": "GET",
+      "url": "url /?&é",
+      "content_type": "content_type /?&é",
+      "body_template": "body_template /?&é",
+      "headers": [
+        {
+          "name": "name /?&é",
+          "value": "value /?&é"
+        }
+      ],
+      "timeout_seconds": 7,
+      "error_handling": "passthrough",
+      "mock_responses": [
+        {}
+      ],
+      "expects_response": true,
+      "execution_mode": "blocking",
+      "pre_tool_speech": {
+        "mode": "auto"
+      }
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/tools",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "tool_type": "webhook",
+        "arguments": [
+          {
+            "name": "name /?&é"
+          }
+        ],
+        "parameters": {
+          "key": null
+        },
+        "parameter_mode": "legacy",
+        "method": "GET",
+        "url": "url /?&é",
+        "content_type": "content_type /?&é",
+        "body_template": "body_template /?&é",
+        "headers": [
+          {
+            "name": "name /?&é",
+            "value": "value /?&é"
+          }
+        ],
+        "timeout_seconds": 7,
+        "error_handling": "passthrough",
+        "mock_responses": [
+          {}
+        ],
+        "expects_response": true,
+        "execution_mode": "blocking",
+        "pre_tool_speech": {
+          "mode": "auto"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "tool_id": "tool_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "tool_type": "webhook",
+        "method": "GET",
+        "url": "url /?&é",
+        "used_by": 7,
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "arguments": [
+          {
+            "name": "name /?&é"
+          }
+        ],
+        "parameters": {
+          "key": null
+        },
+        "parameter_mode": "legacy",
+        "content_type": "content_type /?&é",
+        "body_template": "body_template /?&é",
+        "headers": [
+          {
+            "name": "name /?&é",
+            "kind": "custom"
+          }
+        ],
+        "timeout_seconds": 7,
+        "error_handling": "passthrough",
+        "mock_responses": [
+          {}
+        ],
+        "expects_response": true,
+        "execution_mode": "blocking",
+        "pre_tool_speech": {
+          "mode": "auto"
+        },
+        "signing": {},
+        "warnings": [
+          {
+            "code": "parameters_not_sent",
+            "parameters": [
+              "parameters /?&é"
+            ],
+            "message": "message /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tools.get",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "tool_id": "tool_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "tool_type": "webhook",
+        "method": "GET",
+        "url": "url /?&é",
+        "used_by": 7,
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "arguments": [
+          {
+            "name": "name /?&é"
+          }
+        ],
+        "parameters": {
+          "key": null
+        },
+        "parameter_mode": "legacy",
+        "content_type": "content_type /?&é",
+        "body_template": "body_template /?&é",
+        "headers": [
+          {
+            "name": "name /?&é",
+            "kind": "custom"
+          }
+        ],
+        "timeout_seconds": 7,
+        "error_handling": "passthrough",
+        "mock_responses": [
+          {}
+        ],
+        "expects_response": true,
+        "execution_mode": "blocking",
+        "pre_tool_speech": {
+          "mode": "auto"
+        },
+        "signing": {},
+        "warnings": [
+          {
+            "code": "parameters_not_sent",
+            "parameters": [
+              "parameters /?&é"
+            ],
+            "message": "message /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tools.update",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é",
+      "description": "description /?&é",
+      "arguments": [
+        {
+          "name": "name /?&é"
+        }
+      ],
+      "parameters": {
+        "key": null
+      },
+      "parameter_mode": "legacy",
+      "method": "GET",
+      "url": "url /?&é",
+      "content_type": "content_type /?&é",
+      "body_template": "body_template /?&é",
+      "headers": [
+        {
+          "name": "name /?&é",
+          "value": "value /?&é"
+        }
+      ],
+      "timeout_seconds": 7,
+      "error_handling": "passthrough",
+      "mock_responses": [
+        {}
+      ],
+      "expects_response": true,
+      "execution_mode": "blocking",
+      "pre_tool_speech": {
+        "mode": "auto"
+      }
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "arguments": [
+          {
+            "name": "name /?&é"
+          }
+        ],
+        "parameters": {
+          "key": null
+        },
+        "parameter_mode": "legacy",
+        "method": "GET",
+        "url": "url /?&é",
+        "content_type": "content_type /?&é",
+        "body_template": "body_template /?&é",
+        "headers": [
+          {
+            "name": "name /?&é",
+            "value": "value /?&é"
+          }
+        ],
+        "timeout_seconds": 7,
+        "error_handling": "passthrough",
+        "mock_responses": [
+          {}
+        ],
+        "expects_response": true,
+        "execution_mode": "blocking",
+        "pre_tool_speech": {
+          "mode": "auto"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "tool_id": "tool_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "tool_type": "webhook",
+        "method": "GET",
+        "url": "url /?&é",
+        "used_by": 7,
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "arguments": [
+          {
+            "name": "name /?&é"
+          }
+        ],
+        "parameters": {
+          "key": null
+        },
+        "parameter_mode": "legacy",
+        "content_type": "content_type /?&é",
+        "body_template": "body_template /?&é",
+        "headers": [
+          {
+            "name": "name /?&é",
+            "kind": "custom"
+          }
+        ],
+        "timeout_seconds": 7,
+        "error_handling": "passthrough",
+        "mock_responses": [
+          {}
+        ],
+        "expects_response": true,
+        "execution_mode": "blocking",
+        "pre_tool_speech": {
+          "mode": "auto"
+        },
+        "signing": {},
+        "warnings": [
+          {
+            "code": "parameters_not_sent",
+            "parameters": [
+              "parameters /?&é"
+            ],
+            "message": "message /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tools.delete",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.tools.test",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {
+      "arguments": {
+        "key": null
+      }
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9/test",
+      "query": {},
+      "json": {
+        "arguments": {
+          "key": null
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "status_code": 7,
+        "status_text": "status_text /?&é",
+        "latency_ms": 7,
+        "response_body": "response_body /?&é",
+        "response_headers": {
+          "key": "response_headers /?&é"
+        },
+        "response_truncated": true,
+        "error": "error /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.tools.delete_signing_secret",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9/signing-secret",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "enabled": true,
+        "secret_created_at": "secret_created_at /?&é",
+        "previous_secret_expires_at": "previous_secret_expires_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.tools.rotate_signing_secret",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {
+      "secret": "secret /?&é",
+      "previous_secret_expires_in_seconds": 7
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9/signing-secret/rotate",
+      "query": {},
+      "json": {
+        "secret": "secret /?&é",
+        "previous_secret_expires_in_seconds": 7
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "secret": "secret /?&é",
+        "signing": {}
+      }
+    }
+  },
+  {
+    "name": "agents.tools.delete_previous_signing_secret",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9/signing-secret/previous",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "enabled": true,
+        "secret_created_at": "secret_created_at /?&é",
+        "previous_secret_expires_at": "previous_secret_expires_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.tools.list_agents",
+    "path_params": [
+      "tool_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/tools/tool_id%20%2F%3F%26%C3%A9/agents",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "agents",
+      "body": {
+        "agents": [
+          {
+            "agent_id": "agent_id /?&é",
+            "name": "name /?&é"
+          }
+        ],
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.sources.list",
+    "path_params": [],
+    "arguments": {
+      "search": "search /?&é",
+      "folder_id": "folder_id /?&é",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/knowledge-sources",
+      "query": {
+        "search": "search /?&é",
+        "folder_id": "folder_id /?&é",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "knowledge_sources",
+      "body": {
+        "knowledge_sources": [
+          {
+            "knowledge_source_id": "knowledge_source_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "name": "name /?&é",
+            "file_name": "file_name /?&é",
+            "size_bytes": 7,
+            "chunk_count": 7,
+            "revision_number": 7,
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
     "name": "agents.knowledge.sources.create",
     "path_params": [],
     "arguments": {
@@ -112,6 +1268,2156 @@
         "created_at": "created_at /?&é",
         "updated_at": "updated_at /?&é",
         "content": "content /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.sources.get",
+    "path_params": [
+      "source_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/knowledge-sources/source_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "knowledge_source_id": "knowledge_source_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "folder_id": "folder_id /?&é",
+        "file_name": "file_name /?&é",
+        "size_bytes": 7,
+        "chunk_count": 7,
+        "revision_number": 7,
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "content": "content /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.sources.update",
+    "path_params": [
+      "source_id /?&é"
+    ],
+    "arguments": {
+      "source": "content of source",
+      "name": "name /?&é",
+      "description": "description /?&é",
+      "folder_id": "folder_id /?&é"
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/knowledge-sources/source_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "form": {
+        "source": "content of source",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "folder_id": "folder_id /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "knowledge_source_id": "knowledge_source_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "folder_id": "folder_id /?&é",
+        "file_name": "file_name /?&é",
+        "size_bytes": 7,
+        "chunk_count": 7,
+        "revision_number": 7,
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "content": "content /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.sources.delete",
+    "path_params": [
+      "source_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/knowledge-sources/source_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.knowledge.sources.list_agents",
+    "path_params": [
+      "source_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/knowledge-sources/source_id%20%2F%3F%26%C3%A9/agents",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "agents",
+      "body": {
+        "agents": [
+          {
+            "agent_id": "agent_id /?&é",
+            "name": "name /?&é"
+          }
+        ],
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.folders.list",
+    "path_params": [],
+    "arguments": {
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/knowledge-folders",
+      "query": {
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "folders",
+      "body": {
+        "folders": [
+          {
+            "folder_id": "folder_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "name": "name /?&é",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.folders.create",
+    "path_params": [],
+    "arguments": {
+      "name": "name /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/knowledge-folders",
+      "query": {},
+      "json": {
+        "name": "name /?&é"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "folder_id": "folder_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.folders.update",
+    "path_params": [
+      "folder_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é"
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/knowledge-folders/folder_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "folder_id": "folder_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.folders.delete",
+    "path_params": [
+      "folder_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/knowledge-folders/folder_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.tests.list",
+    "path_params": [],
+    "arguments": {
+      "search": "search /?&é",
+      "agent_id": "agent_id /?&é",
+      "folder_id": "folder_id /?&é",
+      "test_type": "next_reply",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/tests",
+      "query": {
+        "search": "search /?&é",
+        "agent_id": "agent_id /?&é",
+        "folder_id": "folder_id /?&é",
+        "test_type": "next_reply",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "tests",
+      "body": {
+        "tests": [
+          {
+            "test_id": "test_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "name": "name /?&é",
+            "test_type": "next_reply",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.tests.create",
+    "path_params": [],
+    "arguments": {
+      "name": "name /?&é",
+      "test_type": "next_reply",
+      "folder_id": "folder_id /?&é",
+      "conversation": [
+        {
+          "role": "agent",
+          "text": "text /?&é"
+        }
+      ],
+      "expectation": "expectation /?&é",
+      "success_examples": [
+        "success_examples /?&é"
+      ],
+      "failure_examples": [
+        "failure_examples /?&é"
+      ],
+      "referenced_tool": {
+        "id": "id /?&é",
+        "name": "name /?&é"
+      },
+      "tool_parameters": [
+        {
+          "name": "name /?&é",
+          "value": "value /?&é"
+        }
+      ],
+      "verify_absence": true,
+      "simulation": {
+        "scenario": "scenario /?&é",
+        "success_conditions": [
+          {
+            "name": "name /?&é",
+            "description": "description /?&é"
+          }
+        ]
+      },
+      "channel": "web_voice",
+      "dynamic_variables": {
+        "key": "dynamic_variables /?&é"
+      },
+      "judge": {
+        "model": "model /?&é"
+      },
+      "agent_ids": [
+        "agent_ids /?&é"
+      ]
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/tests",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "test_type": "next_reply",
+        "folder_id": "folder_id /?&é",
+        "conversation": [
+          {
+            "role": "agent",
+            "text": "text /?&é"
+          }
+        ],
+        "expectation": "expectation /?&é",
+        "success_examples": [
+          "success_examples /?&é"
+        ],
+        "failure_examples": [
+          "failure_examples /?&é"
+        ],
+        "referenced_tool": {
+          "id": "id /?&é",
+          "name": "name /?&é"
+        },
+        "tool_parameters": [
+          {
+            "name": "name /?&é",
+            "value": "value /?&é"
+          }
+        ],
+        "verify_absence": true,
+        "simulation": {
+          "scenario": "scenario /?&é",
+          "success_conditions": [
+            {
+              "name": "name /?&é",
+              "description": "description /?&é"
+            }
+          ]
+        },
+        "channel": "web_voice",
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "judge": {
+          "model": "model /?&é"
+        },
+        "agent_ids": [
+          "agent_ids /?&é"
+        ]
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "test_id": "test_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "test_type": "next_reply",
+        "folder_id": "folder_id /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "conversation": [
+          {
+            "role": "agent",
+            "text": "text /?&é"
+          }
+        ],
+        "expectation": "expectation /?&é",
+        "success_examples": [
+          "success_examples /?&é"
+        ],
+        "failure_examples": [
+          "failure_examples /?&é"
+        ],
+        "referenced_tool": {
+          "id": "id /?&é",
+          "name": "name /?&é"
+        },
+        "tool_parameters": [
+          {
+            "name": "name /?&é",
+            "value": "value /?&é"
+          }
+        ],
+        "verify_absence": true,
+        "simulation": {
+          "scenario": "scenario /?&é",
+          "success_conditions": [
+            {
+              "name": "name /?&é",
+              "description": "description /?&é"
+            }
+          ]
+        },
+        "channel": "web_voice",
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "judge": {
+          "model": "model /?&é"
+        },
+        "agent_ids": [
+          "agent_ids /?&é"
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.get",
+    "path_params": [
+      "test_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/tests/test_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "test_id": "test_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "test_type": "next_reply",
+        "folder_id": "folder_id /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "conversation": [
+          {
+            "role": "agent",
+            "text": "text /?&é"
+          }
+        ],
+        "expectation": "expectation /?&é",
+        "success_examples": [
+          "success_examples /?&é"
+        ],
+        "failure_examples": [
+          "failure_examples /?&é"
+        ],
+        "referenced_tool": {
+          "id": "id /?&é",
+          "name": "name /?&é"
+        },
+        "tool_parameters": [
+          {
+            "name": "name /?&é",
+            "value": "value /?&é"
+          }
+        ],
+        "verify_absence": true,
+        "simulation": {
+          "scenario": "scenario /?&é",
+          "success_conditions": [
+            {
+              "name": "name /?&é",
+              "description": "description /?&é"
+            }
+          ]
+        },
+        "channel": "web_voice",
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "judge": {
+          "model": "model /?&é"
+        },
+        "agent_ids": [
+          "agent_ids /?&é"
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.update",
+    "path_params": [
+      "test_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é",
+      "test_type": "next_reply",
+      "folder_id": "folder_id /?&é",
+      "conversation": [
+        {
+          "role": "agent",
+          "text": "text /?&é"
+        }
+      ],
+      "expectation": "expectation /?&é",
+      "success_examples": [
+        "success_examples /?&é"
+      ],
+      "failure_examples": [
+        "failure_examples /?&é"
+      ],
+      "referenced_tool": {
+        "id": "id /?&é",
+        "name": "name /?&é"
+      },
+      "tool_parameters": [
+        {
+          "name": "name /?&é",
+          "value": "value /?&é"
+        }
+      ],
+      "verify_absence": true,
+      "simulation": {
+        "scenario": "scenario /?&é",
+        "success_conditions": [
+          {
+            "name": "name /?&é",
+            "description": "description /?&é"
+          }
+        ]
+      },
+      "channel": "web_voice",
+      "dynamic_variables": {
+        "key": "dynamic_variables /?&é"
+      },
+      "judge": {
+        "model": "model /?&é"
+      }
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/tests/test_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "test_type": "next_reply",
+        "folder_id": "folder_id /?&é",
+        "conversation": [
+          {
+            "role": "agent",
+            "text": "text /?&é"
+          }
+        ],
+        "expectation": "expectation /?&é",
+        "success_examples": [
+          "success_examples /?&é"
+        ],
+        "failure_examples": [
+          "failure_examples /?&é"
+        ],
+        "referenced_tool": {
+          "id": "id /?&é",
+          "name": "name /?&é"
+        },
+        "tool_parameters": [
+          {
+            "name": "name /?&é",
+            "value": "value /?&é"
+          }
+        ],
+        "verify_absence": true,
+        "simulation": {
+          "scenario": "scenario /?&é",
+          "success_conditions": [
+            {
+              "name": "name /?&é",
+              "description": "description /?&é"
+            }
+          ]
+        },
+        "channel": "web_voice",
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "judge": {
+          "model": "model /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "test_id": "test_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "test_type": "next_reply",
+        "folder_id": "folder_id /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "conversation": [
+          {
+            "role": "agent",
+            "text": "text /?&é"
+          }
+        ],
+        "expectation": "expectation /?&é",
+        "success_examples": [
+          "success_examples /?&é"
+        ],
+        "failure_examples": [
+          "failure_examples /?&é"
+        ],
+        "referenced_tool": {
+          "id": "id /?&é",
+          "name": "name /?&é"
+        },
+        "tool_parameters": [
+          {
+            "name": "name /?&é",
+            "value": "value /?&é"
+          }
+        ],
+        "verify_absence": true,
+        "simulation": {
+          "scenario": "scenario /?&é",
+          "success_conditions": [
+            {
+              "name": "name /?&é",
+              "description": "description /?&é"
+            }
+          ]
+        },
+        "channel": "web_voice",
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "judge": {
+          "model": "model /?&é"
+        },
+        "agent_ids": [
+          "agent_ids /?&é"
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.delete",
+    "path_params": [
+      "test_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/tests/test_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.tests.attach",
+    "path_params": [
+      "agent_id /?&é",
+      "test_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "PUT",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/tests/test_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.tests.detach",
+    "path_params": [
+      "agent_id /?&é",
+      "test_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/tests/test_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.tests.settings.get",
+    "path_params": [],
+    "arguments": {
+      "workspace_id": "workspace_id /?&é"
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/test-settings",
+      "query": {
+        "workspace_id": "workspace_id /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "workspace_id": "workspace_id /?&é",
+        "judge": {
+          "model": "model /?&é"
+        },
+        "judge_is_default": true
+      }
+    }
+  },
+  {
+    "name": "agents.tests.settings.update",
+    "path_params": [],
+    "arguments": {
+      "workspace_id": "workspace_id /?&é",
+      "judge": {
+        "model": "model /?&é"
+      }
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/test-settings",
+      "query": {
+        "workspace_id": "workspace_id /?&é"
+      },
+      "json": {
+        "judge": {
+          "model": "model /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "workspace_id": "workspace_id /?&é",
+        "judge": {
+          "model": "model /?&é"
+        },
+        "judge_is_default": true
+      }
+    }
+  },
+  {
+    "name": "agents.tests.folders.list",
+    "path_params": [],
+    "arguments": {
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/test-folders",
+      "query": {
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "folders",
+      "body": {
+        "folders": [
+          {
+            "folder_id": "folder_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "name": "name /?&é",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.tests.folders.create",
+    "path_params": [],
+    "arguments": {
+      "name": "name /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/test-folders",
+      "query": {},
+      "json": {
+        "name": "name /?&é"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "folder_id": "folder_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.tests.folders.update",
+    "path_params": [
+      "folder_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é"
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/test-folders/folder_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "folder_id": "folder_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.tests.folders.delete",
+    "path_params": [
+      "folder_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/test-folders/folder_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.tests.batches.list",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "cursor": "cursor /?&é",
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/test-batches",
+      "query": {
+        "cursor": "cursor /?&é",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "batches",
+      "body": {
+        "batches": [
+          {
+            "batch_id": "batch_id /?&é",
+            "agent_id": "agent_id /?&é",
+            "status": "running",
+            "completed": true,
+            "run_count": 7,
+            "queued": 7,
+            "running": 7,
+            "passed": 7,
+            "failed": 7,
+            "errors": 7,
+            "cancelled": 7,
+            "trigger_source": "console",
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    }
+  },
+  {
+    "name": "agents.tests.batches.create",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "all": true,
+      "test_ids": [
+        "test_ids /?&é"
+      ],
+      "folder_id": "folder_id /?&é",
+      "repeat_count": 7,
+      "name": "name /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/tests/run",
+      "query": {},
+      "json": {
+        "all": true,
+        "test_ids": [
+          "test_ids /?&é"
+        ],
+        "folder_id": "folder_id /?&é",
+        "repeat_count": 7,
+        "name": "name /?&é"
+      }
+    },
+    "response": {
+      "status": 202,
+      "body": {
+        "batch_id": "batch_id /?&é",
+        "agent_id": "agent_id /?&é",
+        "name": "name /?&é",
+        "status": "running",
+        "completed": true,
+        "run_count": 7,
+        "queued": 7,
+        "running": 7,
+        "passed": 7,
+        "failed": 7,
+        "errors": 7,
+        "cancelled": 7,
+        "pass_rate": 0.5,
+        "cancelled_at": "cancelled_at /?&é",
+        "trigger_source": "console",
+        "created_at": "created_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "runs": [
+          {
+            "run_id": "run_id /?&é",
+            "test_id": "test_id /?&é",
+            "agent_id": "agent_id /?&é",
+            "test_type": "next_reply",
+            "status": "queued",
+            "created_at": "created_at /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.batches.get",
+    "path_params": [
+      "agent_id /?&é",
+      "batch_id /?&é"
+    ],
+    "arguments": {
+      "include_runs": true
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/test-batches/batch_id%20%2F%3F%26%C3%A9",
+      "query": {
+        "include_runs": "true"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "batch_id": "batch_id /?&é",
+        "agent_id": "agent_id /?&é",
+        "name": "name /?&é",
+        "status": "running",
+        "completed": true,
+        "run_count": 7,
+        "queued": 7,
+        "running": 7,
+        "passed": 7,
+        "failed": 7,
+        "errors": 7,
+        "cancelled": 7,
+        "pass_rate": 0.5,
+        "cancelled_at": "cancelled_at /?&é",
+        "trigger_source": "console",
+        "created_at": "created_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "runs": [
+          {
+            "run_id": "run_id /?&é",
+            "test_id": "test_id /?&é",
+            "agent_id": "agent_id /?&é",
+            "test_type": "next_reply",
+            "status": "queued",
+            "created_at": "created_at /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.batches.update",
+    "path_params": [
+      "agent_id /?&é",
+      "batch_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é"
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/test-batches/batch_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "batch_id": "batch_id /?&é",
+        "agent_id": "agent_id /?&é",
+        "name": "name /?&é",
+        "status": "running",
+        "completed": true,
+        "run_count": 7,
+        "queued": 7,
+        "running": 7,
+        "passed": 7,
+        "failed": 7,
+        "errors": 7,
+        "cancelled": 7,
+        "pass_rate": 0.5,
+        "cancelled_at": "cancelled_at /?&é",
+        "trigger_source": "console",
+        "created_at": "created_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "runs": [
+          {
+            "run_id": "run_id /?&é",
+            "test_id": "test_id /?&é",
+            "agent_id": "agent_id /?&é",
+            "test_type": "next_reply",
+            "status": "queued",
+            "created_at": "created_at /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.batches.cancel",
+    "path_params": [
+      "agent_id /?&é",
+      "batch_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/test-batches/batch_id%20%2F%3F%26%C3%A9/cancel",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "batch_id": "batch_id /?&é",
+        "agent_id": "agent_id /?&é",
+        "name": "name /?&é",
+        "status": "running",
+        "completed": true,
+        "run_count": 7,
+        "queued": 7,
+        "running": 7,
+        "passed": 7,
+        "failed": 7,
+        "errors": 7,
+        "cancelled": 7,
+        "pass_rate": 0.5,
+        "cancelled_at": "cancelled_at /?&é",
+        "trigger_source": "console",
+        "created_at": "created_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "runs": [
+          {
+            "run_id": "run_id /?&é",
+            "test_id": "test_id /?&é",
+            "agent_id": "agent_id /?&é",
+            "test_type": "next_reply",
+            "status": "queued",
+            "created_at": "created_at /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.tools.list",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/test-tools",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "tools",
+      "body": {
+        "tools": [
+          {
+            "id": "id /?&é",
+            "name": "name /?&é",
+            "type": "webhook"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.tests.runs.list",
+    "path_params": [],
+    "arguments": {
+      "agent_id": "agent_id /?&é",
+      "test_id": "test_id /?&é",
+      "batch_id": "batch_id /?&é",
+      "status": "queued",
+      "test_type": "next_reply",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/test-runs",
+      "query": {
+        "agent_id": "agent_id /?&é",
+        "test_id": "test_id /?&é",
+        "batch_id": "batch_id /?&é",
+        "status": "queued",
+        "test_type": "next_reply",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "runs",
+      "body": {
+        "runs": [
+          {
+            "run_id": "run_id /?&é",
+            "test_id": "test_id /?&é",
+            "agent_id": "agent_id /?&é",
+            "test_type": "next_reply",
+            "status": "queued",
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.tests.runs.get",
+    "path_params": [
+      "run_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/test-runs/run_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "run_id": "run_id /?&é",
+        "test_id": "test_id /?&é",
+        "agent_id": "agent_id /?&é",
+        "batch_id": "batch_id /?&é",
+        "test_type": "next_reply",
+        "repeat_index": 7,
+        "status": "queued",
+        "needs_review": true,
+        "error": "error /?&é",
+        "judge": {
+          "model": "model /?&é"
+        },
+        "usage": {},
+        "created_at": "created_at /?&é",
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "agent_reply": "agent_reply /?&é",
+        "judge_reasoning": "judge_reasoning /?&é",
+        "config_hash": "config_hash /?&é",
+        "latency_ms": 7,
+        "simulation_result": {},
+        "channel": "web_voice",
+        "turns_used": 7,
+        "ended_by": "agent",
+        "mock_gaps": [
+          {
+            "tool_name": "tool_name /?&é",
+            "source": "missing"
+          }
+        ],
+        "models": {},
+        "next_reply_result": {},
+        "tool_result": {},
+        "test_snapshot": {
+          "test_id": "test_id /?&é",
+          "workspace_id": "workspace_id /?&é",
+          "name": "name /?&é",
+          "test_type": "next_reply",
+          "created_at": "created_at /?&é",
+          "updated_at": "updated_at /?&é"
+        }
+      }
+    }
+  },
+  {
+    "name": "agents.phone_numbers.available.list",
+    "path_params": [],
+    "arguments": {
+      "country_code": "country_code /?&é",
+      "area_code": "area_code /?&é",
+      "number_type": "local",
+      "provider": "twilio"
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/available-phone-numbers",
+      "query": {
+        "country_code": "country_code /?&é",
+        "area_code": "area_code /?&é",
+        "number_type": "local",
+        "provider": "twilio"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "available_phone_numbers",
+      "body": {
+        "available_phone_numbers": [
+          {
+            "key": null
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.phone_numbers.list",
+    "path_params": [],
+    "arguments": {
+      "phone_number": "phone_number /?&é",
+      "agent_id": "agent_id /?&é",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/phone-numbers",
+      "query": {
+        "phone_number": "phone_number /?&é",
+        "agent_id": "agent_id /?&é",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "phone_numbers",
+      "body": {
+        "phone_numbers": [
+          {
+            "phone_number_id": "phone_number_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "phone_number": "phone_number /?&é",
+            "provider": "livekit",
+            "agent_id": "agent_id /?&é",
+            "status": "provisioning",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.phone_numbers.create",
+    "path_params": [],
+    "arguments": {
+      "provider": "twilio",
+      "phone_number": "phone_number /?&é",
+      "label": "label /?&é",
+      "agent_id": "agent_id /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/phone-numbers",
+      "query": {},
+      "json": {
+        "provider": "twilio",
+        "phone_number": "phone_number /?&é",
+        "label": "label /?&é",
+        "agent_id": "agent_id /?&é"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "phone_number_id": "phone_number_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "phone_number": "phone_number /?&é",
+        "provider": "livekit",
+        "label": "label /?&é",
+        "agent_id": "agent_id /?&é",
+        "transfer_caller_id": "agent_number",
+        "cold_transfer_use_original_caller": true,
+        "cold_transfer_use_original_caller_effective": true,
+        "caller_id_sync_status": "synced",
+        "caller_id_sync_error": "caller_id_sync_error /?&é",
+        "status": "provisioning",
+        "status_reason": "out_of_credit",
+        "status_detail": "status_detail /?&é",
+        "supports_outbound": true,
+        "termination_uri": "termination_uri /?&é",
+        "inbound_auth_username": "inbound_auth_username /?&é",
+        "inbound_allowed_addresses": [
+          "inbound_allowed_addresses /?&é"
+        ],
+        "termination_transport": "termination_transport /?&é",
+        "termination_auth_username": "termination_auth_username /?&é",
+        "termination_headers": {
+          "key": "termination_headers /?&é"
+        },
+        "whatsapp_phone_number_id": "whatsapp_phone_number_id /?&é",
+        "whatsapp_account_id": "whatsapp_account_id /?&é",
+        "whatsapp_settings": {
+          "calling_enabled": true,
+          "messaging_enabled": true,
+          "audio_reply_enabled": true,
+          "typing_indicator_enabled": true
+        },
+        "sip_origination_uri": "sip_origination_uri /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.phone_numbers.get",
+    "path_params": [
+      "phone_number_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/phone-numbers/phone_number_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "phone_number_id": "phone_number_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "phone_number": "phone_number /?&é",
+        "provider": "livekit",
+        "label": "label /?&é",
+        "agent_id": "agent_id /?&é",
+        "transfer_caller_id": "agent_number",
+        "cold_transfer_use_original_caller": true,
+        "cold_transfer_use_original_caller_effective": true,
+        "caller_id_sync_status": "synced",
+        "caller_id_sync_error": "caller_id_sync_error /?&é",
+        "status": "provisioning",
+        "status_reason": "out_of_credit",
+        "status_detail": "status_detail /?&é",
+        "supports_outbound": true,
+        "termination_uri": "termination_uri /?&é",
+        "inbound_auth_username": "inbound_auth_username /?&é",
+        "inbound_allowed_addresses": [
+          "inbound_allowed_addresses /?&é"
+        ],
+        "termination_transport": "termination_transport /?&é",
+        "termination_auth_username": "termination_auth_username /?&é",
+        "termination_headers": {
+          "key": "termination_headers /?&é"
+        },
+        "whatsapp_phone_number_id": "whatsapp_phone_number_id /?&é",
+        "whatsapp_account_id": "whatsapp_account_id /?&é",
+        "whatsapp_settings": {
+          "calling_enabled": true,
+          "messaging_enabled": true,
+          "audio_reply_enabled": true,
+          "typing_indicator_enabled": true
+        },
+        "sip_origination_uri": "sip_origination_uri /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.phone_numbers.update",
+    "path_params": [
+      "phone_number_id /?&é"
+    ],
+    "arguments": {
+      "label": "label /?&é",
+      "agent_id": "agent_id /?&é",
+      "transfer_caller_id": "agent_number",
+      "retry_caller_id_sync": true,
+      "whatsapp_settings": {}
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/phone-numbers/phone_number_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "label": "label /?&é",
+        "agent_id": "agent_id /?&é",
+        "transfer_caller_id": "agent_number",
+        "retry_caller_id_sync": true,
+        "whatsapp_settings": {}
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "phone_number_id": "phone_number_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "phone_number": "phone_number /?&é",
+        "provider": "livekit",
+        "label": "label /?&é",
+        "agent_id": "agent_id /?&é",
+        "transfer_caller_id": "agent_number",
+        "cold_transfer_use_original_caller": true,
+        "cold_transfer_use_original_caller_effective": true,
+        "caller_id_sync_status": "synced",
+        "caller_id_sync_error": "caller_id_sync_error /?&é",
+        "status": "provisioning",
+        "status_reason": "out_of_credit",
+        "status_detail": "status_detail /?&é",
+        "supports_outbound": true,
+        "termination_uri": "termination_uri /?&é",
+        "inbound_auth_username": "inbound_auth_username /?&é",
+        "inbound_allowed_addresses": [
+          "inbound_allowed_addresses /?&é"
+        ],
+        "termination_transport": "termination_transport /?&é",
+        "termination_auth_username": "termination_auth_username /?&é",
+        "termination_headers": {
+          "key": "termination_headers /?&é"
+        },
+        "whatsapp_phone_number_id": "whatsapp_phone_number_id /?&é",
+        "whatsapp_account_id": "whatsapp_account_id /?&é",
+        "whatsapp_settings": {
+          "calling_enabled": true,
+          "messaging_enabled": true,
+          "audio_reply_enabled": true,
+          "typing_indicator_enabled": true
+        },
+        "sip_origination_uri": "sip_origination_uri /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.phone_numbers.delete",
+    "path_params": [
+      "phone_number_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/phone-numbers/phone_number_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.phone_numbers.update_sip_config",
+    "path_params": [
+      "phone_number_id /?&é"
+    ],
+    "arguments": {
+      "inbound_auth_username": "inbound_auth_username /?&é",
+      "inbound_auth_password": "inbound_auth_password /?&é",
+      "inbound_allowed_addresses": [
+        "inbound_allowed_addresses /?&é"
+      ],
+      "termination_uri": "termination_uri /?&é",
+      "termination_transport": "auto",
+      "termination_auth_username": "termination_auth_username /?&é",
+      "termination_auth_password": "termination_auth_password /?&é",
+      "termination_headers": {
+        "key": "termination_headers /?&é"
+      }
+    },
+    "request": {
+      "method": "PUT",
+      "path": "/v1/agent/phone-numbers/phone_number_id%20%2F%3F%26%C3%A9/sip-config",
+      "query": {},
+      "json": {
+        "inbound_auth_username": "inbound_auth_username /?&é",
+        "inbound_auth_password": "inbound_auth_password /?&é",
+        "inbound_allowed_addresses": [
+          "inbound_allowed_addresses /?&é"
+        ],
+        "termination_uri": "termination_uri /?&é",
+        "termination_transport": "auto",
+        "termination_auth_username": "termination_auth_username /?&é",
+        "termination_auth_password": "termination_auth_password /?&é",
+        "termination_headers": {
+          "key": "termination_headers /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "phone_number_id": "phone_number_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "phone_number": "phone_number /?&é",
+        "provider": "livekit",
+        "label": "label /?&é",
+        "agent_id": "agent_id /?&é",
+        "transfer_caller_id": "agent_number",
+        "cold_transfer_use_original_caller": true,
+        "cold_transfer_use_original_caller_effective": true,
+        "caller_id_sync_status": "synced",
+        "caller_id_sync_error": "caller_id_sync_error /?&é",
+        "status": "provisioning",
+        "status_reason": "out_of_credit",
+        "status_detail": "status_detail /?&é",
+        "supports_outbound": true,
+        "termination_uri": "termination_uri /?&é",
+        "inbound_auth_username": "inbound_auth_username /?&é",
+        "inbound_allowed_addresses": [
+          "inbound_allowed_addresses /?&é"
+        ],
+        "termination_transport": "termination_transport /?&é",
+        "termination_auth_username": "termination_auth_username /?&é",
+        "termination_headers": {
+          "key": "termination_headers /?&é"
+        },
+        "whatsapp_phone_number_id": "whatsapp_phone_number_id /?&é",
+        "whatsapp_account_id": "whatsapp_account_id /?&é",
+        "whatsapp_settings": {
+          "calling_enabled": true,
+          "messaging_enabled": true,
+          "audio_reply_enabled": true,
+          "typing_indicator_enabled": true
+        },
+        "sip_origination_uri": "sip_origination_uri /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.whatsapp_accounts.list",
+    "path_params": [],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/whatsapp-accounts",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "accounts",
+      "body": {
+        "accounts": [
+          {
+            "account_id": "account_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "waba_id": "waba_id /?&é",
+            "meta_app_id": "meta_app_id /?&é",
+            "display_name": "display_name /?&é",
+            "status": "active",
+            "status_detail": "status_detail /?&é",
+            "webhook_callback_url": "webhook_callback_url /?&é",
+            "webhook_verify_token": "webhook_verify_token /?&é",
+            "webhook_verified_at": "webhook_verified_at /?&é",
+            "phone_numbers": [
+              {
+                "phone_number_id": "phone_number_id /?&é",
+                "workspace_id": "workspace_id /?&é",
+                "phone_number": "phone_number /?&é",
+                "provider": "livekit",
+                "agent_id": "agent_id /?&é",
+                "status": "provisioning",
+                "created_at": "created_at /?&é",
+                "updated_at": "updated_at /?&é"
+              }
+            ],
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "webhook_callback_url": "webhook_callback_url /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.whatsapp_accounts.create",
+    "path_params": [],
+    "arguments": {
+      "app_id": "app_id /?&é",
+      "app_secret": "app_secret /?&é",
+      "waba_id": "waba_id /?&é",
+      "phone_number_id": "phone_number_id /?&é",
+      "access_token": "access_token /?&é",
+      "label": "label /?&é",
+      "agent_id": "agent_id /?&é",
+      "pin": "pin /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/whatsapp-accounts",
+      "query": {},
+      "json": {
+        "app_id": "app_id /?&é",
+        "app_secret": "app_secret /?&é",
+        "waba_id": "waba_id /?&é",
+        "phone_number_id": "phone_number_id /?&é",
+        "access_token": "access_token /?&é",
+        "label": "label /?&é",
+        "agent_id": "agent_id /?&é",
+        "pin": "pin /?&é"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "account_id": "account_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "waba_id": "waba_id /?&é",
+        "meta_app_id": "meta_app_id /?&é",
+        "display_name": "display_name /?&é",
+        "status": "active",
+        "status_detail": "status_detail /?&é",
+        "webhook_callback_url": "webhook_callback_url /?&é",
+        "webhook_verify_token": "webhook_verify_token /?&é",
+        "webhook_verified_at": "webhook_verified_at /?&é",
+        "phone_numbers": [
+          {
+            "phone_number_id": "phone_number_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "phone_number": "phone_number /?&é",
+            "provider": "livekit",
+            "agent_id": "agent_id /?&é",
+            "status": "provisioning",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "created_at": "created_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.whatsapp_accounts.get",
+    "path_params": [
+      "account_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/whatsapp-accounts/account_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "account_id": "account_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "waba_id": "waba_id /?&é",
+        "meta_app_id": "meta_app_id /?&é",
+        "display_name": "display_name /?&é",
+        "status": "active",
+        "status_detail": "status_detail /?&é",
+        "webhook_callback_url": "webhook_callback_url /?&é",
+        "webhook_verify_token": "webhook_verify_token /?&é",
+        "webhook_verified_at": "webhook_verified_at /?&é",
+        "phone_numbers": [
+          {
+            "phone_number_id": "phone_number_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "phone_number": "phone_number /?&é",
+            "provider": "livekit",
+            "agent_id": "agent_id /?&é",
+            "status": "provisioning",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "created_at": "created_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.whatsapp_accounts.delete",
+    "path_params": [
+      "account_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/whatsapp-accounts/account_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.integrations.providers.list",
+    "path_params": [],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/integration-providers",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "providers",
+      "body": {
+        "providers": [
+          {
+            "provider_key": "provider_key /?&é",
+            "display_name": "display_name /?&é",
+            "description": "description /?&é",
+            "auth_kind": "auth_kind /?&é",
+            "tools": [
+              {
+                "name": "name /?&é",
+                "display_name": "display_name /?&é",
+                "description": "description /?&é",
+                "risk": "read",
+                "default_enabled": true
+              }
+            ],
+            "recommended_prompt": "recommended_prompt /?&é",
+            "connect_options": [
+              {
+                "key": "key /?&é",
+                "kind": "boolean",
+                "label": "label /?&é",
+                "description": "description /?&é",
+                "default": true,
+                "choices": [
+                  {
+                    "value": "value /?&é",
+                    "label": "label /?&é",
+                    "description": "description /?&é"
+                  }
+                ]
+              }
+            ],
+            "attachment_options": [
+              {
+                "key": "key /?&é",
+                "kind": "boolean",
+                "label": "label /?&é",
+                "description": "description /?&é",
+                "default": true,
+                "choices": [
+                  {
+                    "value": "value /?&é",
+                    "label": "label /?&é",
+                    "description": "description /?&é"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.integrations.connections.list",
+    "path_params": [],
+    "arguments": {
+      "provider_key": "provider_key /?&é",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/integration-connections",
+      "query": {
+        "provider_key": "provider_key /?&é",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "connections",
+      "body": {
+        "connections": [
+          {
+            "connection_id": "connection_id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "provider_key": "provider_key /?&é",
+            "name": "name /?&é",
+            "auth_kind": "auth_kind /?&é",
+            "status": "active",
+            "status_updated_at": "status_updated_at /?&é",
+            "granted_scopes": [
+              "granted_scopes /?&é"
+            ],
+            "settings": {
+              "key": null
+            },
+            "used_by": [
+              {
+                "agent_id": "agent_id /?&é",
+                "agent_name": "agent_name /?&é"
+              }
+            ],
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.integrations.connections.create",
+    "path_params": [],
+    "arguments": {
+      "name": "name /?&é",
+      "credential": "credential /?&é",
+      "options": {
+        "key": null
+      },
+      "provider_key": "provider_key /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/integration-connections",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "credential": "credential /?&é",
+        "options": {
+          "key": null
+        },
+        "provider_key": "provider_key /?&é"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "connection_id": "connection_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "provider_key": "provider_key /?&é",
+        "name": "name /?&é",
+        "auth_kind": "auth_kind /?&é",
+        "status": "active",
+        "status_detail": "status_detail /?&é",
+        "status_updated_at": "status_updated_at /?&é",
+        "account_email": "account_email /?&é",
+        "account_name": "account_name /?&é",
+        "granted_scopes": [
+          "granted_scopes /?&é"
+        ],
+        "settings": {
+          "key": null
+        },
+        "used_by": [
+          {
+            "agent_id": "agent_id /?&é",
+            "agent_name": "agent_name /?&é"
+          }
+        ],
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "last_used_at": "last_used_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.integrations.connections.get",
+    "path_params": [
+      "connection_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/integration-connections/connection_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "connection_id": "connection_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "provider_key": "provider_key /?&é",
+        "name": "name /?&é",
+        "auth_kind": "auth_kind /?&é",
+        "status": "active",
+        "status_detail": "status_detail /?&é",
+        "status_updated_at": "status_updated_at /?&é",
+        "account_email": "account_email /?&é",
+        "account_name": "account_name /?&é",
+        "granted_scopes": [
+          "granted_scopes /?&é"
+        ],
+        "settings": {
+          "key": null
+        },
+        "used_by": [
+          {
+            "agent_id": "agent_id /?&é",
+            "agent_name": "agent_name /?&é"
+          }
+        ],
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "last_used_at": "last_used_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.integrations.connections.update",
+    "path_params": [
+      "connection_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é",
+      "settings": {
+        "key": null
+      }
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/integration-connections/connection_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "settings": {
+          "key": null
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "connection_id": "connection_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "provider_key": "provider_key /?&é",
+        "name": "name /?&é",
+        "auth_kind": "auth_kind /?&é",
+        "status": "active",
+        "status_detail": "status_detail /?&é",
+        "status_updated_at": "status_updated_at /?&é",
+        "account_email": "account_email /?&é",
+        "account_name": "account_name /?&é",
+        "granted_scopes": [
+          "granted_scopes /?&é"
+        ],
+        "settings": {
+          "key": null
+        },
+        "used_by": [
+          {
+            "agent_id": "agent_id /?&é",
+            "agent_name": "agent_name /?&é"
+          }
+        ],
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "last_used_at": "last_used_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.integrations.connections.delete",
+    "path_params": [
+      "connection_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/integration-connections/connection_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.integrations.connections.attach",
+    "path_params": [
+      "connection_id /?&é",
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "enabled_tools": [
+        "enabled_tools /?&é"
+      ],
+      "confirm_before_write": true,
+      "pre_tool_speech": {
+        "mode": "auto"
+      },
+      "settings": {
+        "key": null
+      }
+    },
+    "request": {
+      "method": "PUT",
+      "path": "/v1/agent/integration-connections/connection_id%20%2F%3F%26%C3%A9/agents/agent_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "enabled_tools": [
+          "enabled_tools /?&é"
+        ],
+        "confirm_before_write": true,
+        "pre_tool_speech": {
+          "mode": "auto"
+        },
+        "settings": {
+          "key": null
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "connection_id": "connection_id /?&é",
+        "provider_key": "provider_key /?&é",
+        "connection_name": "connection_name /?&é",
+        "account_email": "account_email /?&é",
+        "status": "active",
+        "enabled_tools": [
+          "enabled_tools /?&é"
+        ],
+        "confirm_before_write": true,
+        "pre_tool_speech": {
+          "mode": "auto"
+        },
+        "settings": {
+          "key": null
+        },
+        "agent_id": "agent_id /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.integrations.connections.detach",
+    "path_params": [
+      "connection_id /?&é",
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/integration-connections/connection_id%20%2F%3F%26%C3%A9/agents/agent_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.integrations.connections.update_credentials",
+    "path_params": [
+      "connection_id /?&é"
+    ],
+    "arguments": {
+      "credential": "credential /?&é"
+    },
+    "request": {
+      "method": "PUT",
+      "path": "/v1/agent/integration-connections/connection_id%20%2F%3F%26%C3%A9/credentials",
+      "query": {},
+      "json": {
+        "credential": "credential /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "connection_id": "connection_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "provider_key": "provider_key /?&é",
+        "name": "name /?&é",
+        "auth_kind": "auth_kind /?&é",
+        "status": "active",
+        "status_detail": "status_detail /?&é",
+        "status_updated_at": "status_updated_at /?&é",
+        "account_email": "account_email /?&é",
+        "account_name": "account_name /?&é",
+        "granted_scopes": [
+          "granted_scopes /?&é"
+        ],
+        "settings": {
+          "key": null
+        },
+        "used_by": [
+          {
+            "agent_id": "agent_id /?&é",
+            "agent_name": "agent_name /?&é"
+          }
+        ],
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "last_used_at": "last_used_at /?&é"
       }
     }
   },
@@ -367,6 +3673,102 @@
     }
   },
   {
+    "name": "agents.sessions.listen",
+    "path_params": [
+      "session_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/sessions/session_id%20%2F%3F%26%C3%A9/listen",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "session_id": "session_id /?&é",
+        "expires_at": "expires_at /?&é",
+        "transport": "livekit",
+        "livekit_url": "livekit_url /?&é",
+        "token": "token /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.sessions.get_recording",
+    "path_params": [
+      "session_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/sessions/session_id%20%2F%3F%26%C3%A9/recording",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "session_id": "session_id /?&é",
+        "status": "processing",
+        "tracks": [
+          {
+            "role": "agent",
+            "status": "requested"
+          }
+        ],
+        "transfers": [
+          {
+            "transfer_id": "transfer_id /?&é",
+            "status": "processing",
+            "tracks": [
+              {
+                "role": "agent",
+                "status": "requested"
+              }
+            ]
+          }
+        ],
+        "error": "error /?&é",
+        "error_code": "error_code /?&é",
+        "error_message": "error_message /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.sessions.rerun_analysis",
+    "path_params": [
+      "session_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/sessions/session_id%20%2F%3F%26%C3%A9/analysis/rerun",
+      "query": {}
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "status": "queued",
+        "summary": "summary /?&é",
+        "data": [
+          {
+            "name": "name /?&é",
+            "type": "boolean"
+          }
+        ],
+        "criteria_results": [
+          {
+            "name": "name /?&é",
+            "result": "success"
+          }
+        ],
+        "error": "error /?&é",
+        "transcript_incomplete": true,
+        "finished_at": "finished_at /?&é"
+      }
+    }
+  },
+  {
     "name": "agents.calls.create",
     "path_params": [],
     "arguments": {
@@ -415,6 +3817,211 @@
       "body": {
         "session_id": "session_id /?&é",
         "status": "queued"
+      }
+    }
+  },
+  {
+    "name": "agents.background_sounds.list",
+    "path_params": [],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/background-sounds",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "background_sounds",
+      "body": {
+        "background_sounds": [
+          {
+            "_id": "_id /?&é",
+            "name": "name /?&é",
+            "duration_seconds": 0.5,
+            "size_bytes": 7,
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.background_sounds.create",
+    "path_params": [],
+    "arguments": {
+      "file": "content of file"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/background-sounds",
+      "query": {},
+      "form": {
+        "file": "content of file"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "_id": "_id /?&é",
+        "name": "name /?&é",
+        "duration_seconds": 0.5,
+        "size_bytes": 7,
+        "created_at": "created_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.background_sounds.delete",
+    "path_params": [
+      "asset_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/background-sounds/asset_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.llm_models.list",
+    "path_params": [],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/llm-models",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "llm_models",
+      "body": {
+        "llm_models": [
+          {
+            "id": "google/gemini-3.5-flash-lite",
+            "included_in_conversation_rate": true,
+            "usd_per_million_tokens": {
+              "input": "input /?&é",
+              "cache_read": "cache_read /?&é",
+              "cache_write_5m": "cache_write_5m /?&é",
+              "output": "output /?&é"
+            },
+            "long_context": {
+              "over_prompt_tokens": 7,
+              "usd_per_million_tokens": {
+                "input": "input /?&é",
+                "cache_read": "cache_read /?&é",
+                "cache_write_5m": "cache_write_5m /?&é",
+                "output": "output /?&é"
+              }
+            },
+            "reference_latency_ms": 7,
+            "max_system_prompt_tokens": 7,
+            "test_judge": {
+              "reasoning_levels": [
+                {
+                  "level": "off",
+                  "default": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.templates.list",
+    "path_params": [],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/templates",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "templates",
+      "body": {
+        "templates": [
+          {
+            "key": "key /?&é",
+            "version": 7,
+            "direction": "inbound",
+            "industry": "industry /?&é",
+            "icon": "icon /?&é",
+            "languages": [
+              "en"
+            ],
+            "i18n": {
+              "key": {
+                "name": "name /?&é",
+                "description": "description /?&é",
+                "tags": [
+                  "tags /?&é"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.templates.get",
+    "path_params": [
+      "key /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/templates/key%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "key": "key /?&é",
+        "version": 7,
+        "direction": "inbound",
+        "industry": "industry /?&é",
+        "icon": "icon /?&é",
+        "languages": [
+          "en"
+        ],
+        "i18n": {
+          "key": {
+            "name": "name /?&é",
+            "description": "description /?&é",
+            "agent_name": "agent_name /?&é"
+          }
+        },
+        "fields": [
+          {
+            "key": "key /?&é",
+            "required": true
+          }
+        ],
+        "content": {
+          "key": {
+            "config": {},
+            "tests": [
+              {
+                "name": "name /?&é",
+                "scenario": "scenario /?&é",
+                "success_conditions": [
+                  {
+                    "name": "name /?&é",
+                    "description": "description /?&é"
+                  }
+                ]
+              }
+            ]
+          }
+        }
       }
     }
   }
