@@ -513,25 +513,25 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 
 What the docs call a conversation is a `session` here. `sessions.create` returns the token that the browser SDK takes.
 
-#### Quick start
+#### A first agent
 
-Make an agent, put it live, and start a conversation with it:
+The shortest path from nothing to a conversation: an agent, live, and a session a browser can join.
 
 ```python
 from fishaudio import FishAudio
 
 agents = FishAudio().agents
 
-agent = agents.create(
-    name="Front desk",
-    config={"prompt": {"system_prompt": "You answer questions about Acme. Be brief."}},
-)
-agents.publish(agent.agent_id)  # only a published agent takes conversations
-session = agents.sessions.create(agent_id=agent.agent_id)
-print(session.livekit_url, session.token)  # what the browser SDK takes to join
+agent_id = agents.create(
+    name="Hello agent",
+    config={"prompt": {"system_prompt": "You are a friendly assistant. Be brief."}},
+).agent_id
+agents.publish(agent_id)  # only a published agent takes conversations
+session = agents.sessions.create(agent_id=agent_id)
+print(session.session_id, session.token)  # the browser SDK joins with the token
+agents.sessions.end(session.session_id)
+agents.delete(agent_id)
 ```
-
-The rest of this part goes step by step: test before you publish, let users talk to it from your server, read conversations, call a phone number.
 
 #### The life of an agent
 
