@@ -875,8 +875,8 @@ A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeou
 1. Get the new secret. For webhooks and inbound calls, you choose it. For a tool, `rotate_signing_secret()` returns it; for 24 hours (`previous_secret_expires_in_seconds`) the platform signs new tool requests with both secrets, so the old one keeps working meanwhile.
 2. Let your server accept both: `secret=[new, old]`.
 3. For webhooks and inbound calls, set the new secret in the agent's config and publish the agent. To have the platform sign with both for a while, set `keep_previous_secret_for_seconds` (counted from the config update).
-4. Keep accepting both for two days after the change. A call that started before it keeps signing with the old secret only: its tool requests, its webhooks with all their retries, and `call.analyzed` when you run its analysis again later.
-5. Then accept only the new one: `secret=new`.
+4. Keep accepting both for two days after the change. A call that started before it keeps signing with the old secret only, for its tool requests and for its webhooks with all their retries.
+5. Then accept only the new one: `secret=new`. One exception has no time limit: when you run the analysis of a call from before the change again, its `call.analyzed` is signed with the old secret. Keep `secret=[new, old]` while you may still do that, or that delivery fails.
 
 ## Tracing
 

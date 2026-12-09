@@ -14,7 +14,10 @@ from fishaudio.types.agents import (
     CallAnalyzedEvent,
     CallEndedEvent,
     CallInboundEvent,
+    InboundCall,
     PhoneCallDialFinishedEvent,
+    WebhookAnalysis,
+    WebhookSession,
 )
 
 VECTORS = Path(__file__).with_name("webhook_vectors.json")
@@ -70,6 +73,32 @@ def test_each_event_is_its_model(kind):
     event = webhooks.unwrap(raw, signed(raw), secret="secret")
     assert type(event.payload) is MODELS[kind]
     assert event.payload.event == kind
+
+
+def test_nested_fields_are_models_too():
+    session = {"session_id": "sess_1", "agent_id": "agent_1"}
+    bodies = {
+        "call.ended": {"event": "call.ended", "session": session},
+        "call.analyzed": {
+            "event": "call.analyzed",
+            "session": session,
+            "analysis": {"summary": "Asked about opening hours."},
+        },
+        "call.inbound": {"event": "call.inbound", "call": {"caller_number": "+1555"}},
+    }
+    for kind, body in bodies.items():
+        raw = json.dumps(body).encode()
+        payload = webhooks.unwrap(raw, signed(raw), secret="secret").payload
+        assert payload.to_dict() == body
+        if "session" in body:
+            assert isinstance(payload.session, WebhookSession)
+            assert payload.session.session_id == "sess_1"
+        if kind == "call.analyzed":
+            assert isinstance(payload.analysis, WebhookAnalysis)
+            assert payload.analysis.summary == "Asked about opening hours."
+        if kind == "call.inbound":
+            assert isinstance(payload.call, InboundCall)
+            assert payload.call.caller_number == "+1555"
 
 
 def test_an_event_without_a_model_arrives_as_it_was_sent():
