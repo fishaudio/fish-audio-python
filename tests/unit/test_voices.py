@@ -49,6 +49,33 @@ class TestVoicesClient:
         assert call_args[0][0] == "GET"
         assert call_args[0][1] == "/model"
 
+    @pytest.mark.parametrize(
+        ("arguments", "sort_by"),
+        [
+            ({}, "task_count"),
+            ({"title": "narrator"}, "score"),
+            ({"title": "narrator", "self_only": True}, "task_count"),
+            ({"title": "narrator", "author_id": "a"}, "task_count"),
+            ({"title": "narrator", "sort_by": "task_count"}, "task_count"),
+            ({"sort_by": "created_at"}, "created_at"),
+        ],
+    )
+    def test_list_sort_order(
+        self,
+        voices_client,
+        mock_client_wrapper,
+        sample_paginated_voices_response,
+        arguments,
+        sort_by,
+    ):
+        response = mock_client_wrapper.request.return_value
+        response.json.return_value = sample_paginated_voices_response
+
+        voices_client.list(**arguments)
+
+        params = mock_client_wrapper.request.call_args.kwargs["params"]
+        assert params["sort_by"] == sort_by
+
     def test_get_voice(self, voices_client, mock_client_wrapper, sample_voice_response):
         # Setup mock response
         mock_response = Mock()
