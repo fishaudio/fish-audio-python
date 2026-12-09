@@ -2,9 +2,9 @@
 
 ## Rule
 
-The examples in an SDK's `README.md` run as a reader would copy them, except those marked as skipped. The Examples workflow of [`fishaudio/docs`](https://github.com/fishaudio/docs) runs the README of each SDK's `main` once a day against the real API. An example passes when it exits without an error and the API answered none of its requests with an error status, except the status that its marker names. A failed example is tried once more.
+The examples in an SDK's `README.md` and in its `docs/guide.md`, the full guide that the short README links to, run as a reader would copy them, except those marked as skipped. The Examples workflow of [`fishaudio/docs`](https://github.com/fishaudio/docs) runs both files of each SDK's `main` once a day against the real API. An example passes when it exits without an error and the API answered none of its requests with an error status, except the status that its marker names. A failed example is tried once more.
 
-A block may use names made earlier in the README, such as the client or a request. The runner gives it stand-ins: a client with default settings, a simple request. When the earlier values matter, put the block directly below the one that makes them and mark it `continues`; a chain of such blocks works too. Placeholders such as `your_api_key` and audio file names get working values.
+A block may use names made earlier in the same file, such as the client or a request. The runner gives it stand-ins: a client with default settings, a simple request. When the earlier values matter, put the block directly below the one that makes them and mark it `continues`; a chain of such blocks works too. Placeholders such as `your_api_key` and audio file names get working values.
 
 When a block cannot run as it is, put a marker above its fence:
 
@@ -25,4 +25,4 @@ The full rules are in [`scripts/examples/README.md`](https://github.com/fishaudi
 
 ## Verification
 
-The check is the workflow itself: `.github/workflows/examples.yaml` in `fishaudio/docs`, jobs "README of fish-audio-python", "README of fish-audio-typescript" and "README of fish-audio-go". It does not run on pull requests in the SDK repositories. To try a README change before it is merged, a maintainer starts the workflow by hand with `sdk_ref` set to the branch. The workflow uses that branch in all three SDK repositories, so the jobs of a repository that does not have it fail.
+The check is the workflow itself: `.github/workflows/examples.yaml` in `fishaudio/docs`, jobs "README of fish-audio-python", "README of fish-audio-typescript" and "README of fish-audio-go". It does not run on pull requests in the SDK repositories. To try a change to a README or guide before it is merged, a maintainer starts the workflow by hand with `sdk_ref` set to the branch. The workflow uses that branch in all three SDK repositories, so the jobs of a repository that does not have it fail.

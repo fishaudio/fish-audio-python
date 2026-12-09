@@ -37,7 +37,7 @@ State what is true now and edit it in place. No history.
 
 | Not here | Where it goes |
 | --- | --- |
-| How to use the SDK | `README.md` and [docs.fish.audio](https://docs.fish.audio) |
+| How to use the SDK | `README.md`, `docs/guide.md` and [docs.fish.audio](https://docs.fish.audio) |
 | How to build and test one repository | `CONTRIBUTING.md` |
 | What changed in a release | `CHANGELOG.md` |
 | Why a change was made | the pull request |
