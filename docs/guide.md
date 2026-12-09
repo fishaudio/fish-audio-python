@@ -1,6 +1,6 @@
 # Fish Audio Python SDK guide
 
-Everything the [README](https://github.com/fishaudio/fish-audio-python#readme) leaves out: every feature with working examples. The same guide is on the docs site as the [Python SDK overview](https://docs.fish.audio/api-reference/sdk/python/overview), next to the generated [API reference](https://docs.fish.audio/api-reference/sdk/python/client).
+The full guide to the SDK: every feature with working examples. The [README](https://github.com/fishaudio/fish-audio-python#readme) is the short version. The same guide is on the docs site as the [Python SDK overview](https://docs.fish.audio/api-reference/sdk/python/overview), next to the generated [API reference](https://docs.fish.audio/api-reference/sdk/python/client).
 
 **Contents:** [Installation](#installation) · [Authentication](#authentication) · [Quick start](#quick-start) · [Text-to-speech](#text-to-speech) · [Speech-to-text](#speech-to-text) · [Real-time streaming](#real-time-streaming) · [Voice cloning](#voice-cloning) · [Agents](#agents) · [Resource clients](#resource-clients) · [Webhooks](#webhooks) · [Tracing](#tracing) · [Error handling](#error-handling) · [Upgrading from 2025.x](#upgrading-from-2025x)
 
@@ -1013,6 +1013,8 @@ For existing users on Fish Audio Python SDK, please note that the starting versi
 
 The original API in the `fish_audio_sdk` package has NOT been removed, but you will not receive any updates if you continue using the old versioning scheme.
 
-The simplest fix is to update your dependency to `fish-audio-sdk>=1.0.0` to continue receiving updates, or by pinning to a specific version like `fish-audio-sdk==1.0.0` when installing via your package manager. There are no changes to the API itself in this transition.
+The simplest fix is to update your dependency to `fish-audio-sdk>=1.0.0,<2` to continue receiving updates (`2025.6.3` is a higher version number than any `1.x`, so `>=1.0.0` alone keeps it), or to pin a specific version like `fish-audio-sdk==1.0.0` when installing via your package manager. There are no changes to the API itself in this transition.
 
 If you're using the legacy `fish_audio_sdk` and would like to switch to the newer, more robust `fishaudio` package, see the [migration guide](https://docs.fish.audio/archive/python-sdk-legacy/migration-guide) to upgrade.
+
+The legacy SDK keeps its own [documentation](https://docs.fish.audio/archive/python-sdk-legacy).
