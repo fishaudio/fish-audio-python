@@ -1,0 +1,421 @@
+[
+  {
+    "name": "agents.delete",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.config.update",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "prompt": {},
+      "voice": {},
+      "asr": {},
+      "conversation": {},
+      "tools": {},
+      "webhooks": {},
+      "knowledge_base": {},
+      "analysis": {},
+      "guardrails": {},
+      "context": {},
+      "llm": {},
+      "variables": {}
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/config",
+      "query": {},
+      "json": {
+        "prompt": {},
+        "voice": {},
+        "asr": {},
+        "conversation": {},
+        "tools": {},
+        "webhooks": {},
+        "knowledge_base": {},
+        "analysis": {},
+        "guardrails": {},
+        "context": {},
+        "llm": {},
+        "variables": {}
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "config_hash": "config_hash /?&é",
+        "prompt": {},
+        "voice": {
+          "voice_id": "voice_id /?&é"
+        },
+        "asr": {},
+        "conversation": {},
+        "tools": {},
+        "webhooks": {},
+        "knowledge_base": {},
+        "analysis": {},
+        "guardrails": {},
+        "context": {},
+        "llm": {},
+        "variables": {},
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.knowledge.sources.create",
+    "path_params": [],
+    "arguments": {
+      "source": "content of source",
+      "name": "name /?&é",
+      "description": "description /?&é",
+      "folder_id": "folder_id /?&é",
+      "agent_id": "agent_id /?&é"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/knowledge-sources",
+      "query": {},
+      "form": {
+        "source": "content of source",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "folder_id": "folder_id /?&é",
+        "agent_id": "agent_id /?&é"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "knowledge_source_id": "knowledge_source_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "folder_id": "folder_id /?&é",
+        "file_name": "file_name /?&é",
+        "size_bytes": 7,
+        "chunk_count": 7,
+        "revision_number": 7,
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "content": "content /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.sessions.list",
+    "path_params": [],
+    "arguments": {
+      "agent_id": "agent_id /?&é",
+      "status": "status /?&é",
+      "end_reason": "end_reason /?&é",
+      "rejection_reason": "rejection_reason /?&é",
+      "conversation_status": "conversation_status /?&é",
+      "direction": "direction /?&é",
+      "caller_number": "caller_number /?&é",
+      "sip_call_id": "sip_call_id /?&é",
+      "end_user_id": "end_user_id /?&é",
+      "call_sid": "call_sid /?&é",
+      "created_after": "created_after /?&é",
+      "created_before": "created_before /?&é",
+      "cursor": "cursor /?&é",
+      "page": 7,
+      "include_total": true,
+      "page_size": 7
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/sessions",
+      "query": {
+        "agent_id": "agent_id /?&é",
+        "status": "status /?&é",
+        "end_reason": "end_reason /?&é",
+        "rejection_reason": "rejection_reason /?&é",
+        "conversation_status": "conversation_status /?&é",
+        "direction": "direction /?&é",
+        "caller_number": "caller_number /?&é",
+        "sip_call_id": "sip_call_id /?&é",
+        "end_user_id": "end_user_id /?&é",
+        "call_sid": "call_sid /?&é",
+        "created_after": "created_after /?&é",
+        "created_before": "created_before /?&é",
+        "cursor": "cursor /?&é",
+        "page": "7",
+        "include_total": "true",
+        "page_size": "7"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "sessions",
+      "body": {
+        "sessions": [
+          {
+            "session_id": "session_id /?&é",
+            "agent_id": "agent_id /?&é",
+            "agent_name": "agent_name /?&é",
+            "status": "pending",
+            "conversation_status": "conversation_status /?&é",
+            "source": "api_key",
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.sessions.create",
+    "path_params": [],
+    "arguments": {
+      "agent_id": "agent_id /?&é",
+      "name": "name /?&é",
+      "timezone": "timezone /?&é",
+      "client_timezone": "client_timezone /?&é",
+      "context": {},
+      "overrides": {},
+      "dynamic_variables": {
+        "key": "dynamic_variables /?&é"
+      },
+      "end_user_id": "end_user_id /?&é",
+      "metadata": {
+        "key": null
+      },
+      "llm_extra_body": {
+        "key": null
+      },
+      "tool_events": true,
+      "record_audio": true
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/sessions",
+      "query": {},
+      "json": {
+        "agent_id": "agent_id /?&é",
+        "name": "name /?&é",
+        "timezone": "timezone /?&é",
+        "client_timezone": "client_timezone /?&é",
+        "context": {},
+        "overrides": {},
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "end_user_id": "end_user_id /?&é",
+        "metadata": {
+          "key": null
+        },
+        "llm_extra_body": {
+          "key": null
+        },
+        "tool_events": true,
+        "record_audio": true
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "session_id": "session_id /?&é",
+        "expires_at": "expires_at /?&é",
+        "max_duration_seconds": 7,
+        "transport": "livekit",
+        "livekit_url": "livekit_url /?&é",
+        "token": "token /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.sessions.get",
+    "path_params": [
+      "session_id /?&é"
+    ],
+    "arguments": {
+      "include": "include /?&é"
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/sessions/session_id%20%2F%3F%26%C3%A9",
+      "query": {
+        "include": "include /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "session_id": "session_id /?&é",
+        "agent_id": "agent_id /?&é",
+        "agent_name": "agent_name /?&é",
+        "name": "name /?&é",
+        "end_user_id": "end_user_id /?&é",
+        "status": "pending",
+        "end_reason": "user_hangup",
+        "conversation_status": "conversation_status /?&é",
+        "rejection_reason": "missing_dynamic_variables",
+        "rejection_detail": "rejection_detail /?&é",
+        "source": "api_key",
+        "direction": "inbound",
+        "dial_status": "answered",
+        "dial_sip_status": 7,
+        "dial_sip_reason": "dial_sip_reason /?&é",
+        "answered_by": "human",
+        "caller_number": "caller_number /?&é",
+        "caller_id_withheld": true,
+        "dialed_number": "dialed_number /?&é",
+        "sip_call_id": "sip_call_id /?&é",
+        "call_sid": "call_sid /?&é",
+        "timezone": "timezone /?&é",
+        "created_at": "created_at /?&é",
+        "started_at": "started_at /?&é",
+        "ended_at": "ended_at /?&é",
+        "duration_seconds": 7,
+        "silence_duration_seconds": 7,
+        "silence_saved_amount": "silence_saved_amount /?&é",
+        "participant_identity": "participant_identity /?&é",
+        "agent_participant_identity": "agent_participant_identity /?&é",
+        "agent_joined_at": "agent_joined_at /?&é",
+        "metadata": {
+          "key": null
+        },
+        "content_purged_at": "content_purged_at /?&é",
+        "keypad_menu": {
+          "outcome": "selected",
+          "variable": "variable /?&é",
+          "value": "value /?&é"
+        },
+        "silence_windows": [
+          {
+            "started_at": "started_at /?&é",
+            "ended_at": "ended_at /?&é"
+          }
+        ],
+        "unattributed_llm_usage": [
+          {
+            "status": "complete",
+            "billing_mode": "tokens"
+          }
+        ],
+        "items": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": "content /?&é"
+          }
+        ],
+        "analysis": {
+          "status": "queued"
+        },
+        "llm_endpoint_errors": [
+          {
+            "type": "http_error",
+            "consecutive_failures": 7
+          }
+        ],
+        "llm_fallbacks": [
+          {
+            "from": {},
+            "to": {},
+            "reason": "error"
+          }
+        ],
+        "engine_fallbacks": [
+          {
+            "from": {
+              "engine": "fish_tts"
+            },
+            "to": {
+              "engine": "fish_tts"
+            },
+            "reason": "unsupported_language"
+          }
+        ],
+        "turns": [
+          {
+            "turn_id": 7
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.sessions.end",
+    "path_params": [
+      "session_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/sessions/session_id%20%2F%3F%26%C3%A9/end",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.calls.create",
+    "path_params": [],
+    "arguments": {
+      "agent_id": "agent_id /?&é",
+      "phone_number_id": "phone_number_id /?&é",
+      "to_number": "to_number /?&é",
+      "dynamic_variables": {
+        "key": "dynamic_variables /?&é"
+      },
+      "overrides": {},
+      "metadata": {
+        "key": null
+      },
+      "llm_extra_body": {
+        "key": null
+      },
+      "sip_headers": {
+        "key": "sip_headers /?&é"
+      }
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/phone-calls",
+      "query": {},
+      "json": {
+        "agent_id": "agent_id /?&é",
+        "phone_number_id": "phone_number_id /?&é",
+        "to_number": "to_number /?&é",
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "overrides": {},
+        "metadata": {
+          "key": null
+        },
+        "llm_extra_body": {
+          "key": null
+        },
+        "sip_headers": {
+          "key": "sip_headers /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "session_id": "session_id /?&é",
+        "status": "queued"
+      }
+    }
+  }
+]

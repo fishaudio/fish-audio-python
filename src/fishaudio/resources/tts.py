@@ -700,7 +700,7 @@ class TTSClient:
                     with closing_after_outcome(
                         _MappedConnect(
                             connect_ws(
-                                "/v1/tts/live",
+                                self._client.url("/v1/tts/live"),
                                 client=self._client.client,
                                 headers=headers,
                                 **ws_kwargs,
@@ -1238,7 +1238,7 @@ class AsyncTTSClient:
             session = AsyncTTSSession(
                 lambda: _MappedConnect(
                     aconnect_ws(
-                        "/v1/tts/live",
+                        self._client.url("/v1/tts/live"),
                         client=self._client.client,
                         headers=headers,
                         **ws_kwargs,

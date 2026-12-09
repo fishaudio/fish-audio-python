@@ -2,13 +2,19 @@
 
 import codecs
 import contextlib
+import copy
 import os
 import platform
 import re
 import sys
-from collections.abc import AsyncIterator, Iterable, Iterator
-from typing import Any, Optional, TypeVar, Union
+import time
+import uuid
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from pathlib import Path
+from typing import IO, Any, NoReturn, Optional, TypeVar, Union
+from urllib.parse import quote
 
+import anyio
 import httpx
 
 from fishaudio._version import __version__
@@ -18,6 +24,7 @@ from fishaudio.exceptions import (
     APITimeoutError,
     AuthenticationError,
     BadRequestError,
+    ConflictError,
     FishAudioError,
     NotFoundError,
     PaymentRequiredError,
@@ -28,8 +35,21 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
+from .models import M, json_object, parse_items
+from .omit import OMIT
+from .pagination import AsyncPage, AsyncPager, Page
 from .request_options import RequestOptions
+from .retry import DEFAULT_MAX_RETRIES, Retry, retry_delay
 from .websocket_options import WebSocketOptions
+
+FileInput = Union[
+    os.PathLike[str],
+    IO[bytes],
+    tuple[str, Union[bytes, IO[bytes]]],
+    tuple[str, Union[bytes, IO[bytes]], str],
+]
+"""A file to upload: a ``Path``, an open binary file, or a tuple of file name,
+content and optionally content type. The API needs the file's name."""
 
 _STATUS_ERRORS: dict[int, type[APIError]] = {
     400: BadRequestError,
@@ -37,6 +57,7 @@ _STATUS_ERRORS: dict[int, type[APIError]] = {
     402: PaymentRequiredError,
     403: PermissionError,
     404: NotFoundError,
+    409: ConflictError,
     422: UnprocessableEntityError,
     429: RateLimitError,
 }
@@ -608,11 +629,11 @@ def _compose_message(
     return _status_phrase(response)
 
 
-def _raise_for_status(response: httpx.Response) -> None:
+def _raise_for_status(response: httpx.Response) -> NoReturn:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
-    Errors while the body is being received, such as a transport error or a body
-    that fails to decompress, happen before this is called and propagate.
+    A body that is cut short is read as none, so the status still counts. A body
+    that fails to decompress raises before this is called.
 
     The message is ``_error_message``: one bounded line, from the API's own
     message, its validation entries' ``loc`` and ``msg``, the text of a
@@ -769,8 +790,24 @@ def _caller_user_agent(
     return value
 
 
+_HEADER_VALUE = re.compile(r"(?:[!-~](?:[\t -~]*[!-~])?)?")
+
+
+def _check_headers(headers: Mapping[str, Any]) -> None:
+    """Refuse a value that cannot be sent. The errors of httpx and h11 quote
+    it, and it may be the API key."""
+    for name, value in headers.items():
+        if isinstance(value, str) and not _HEADER_VALUE.fullmatch(value):
+            raise ValueError(
+                f"The value of the {name} header cannot be sent: it has a line "
+                "break, a space at an end, or a character that is not ASCII"
+            )
+
+
 class BaseClientWrapper:
     """Base wrapper with shared logic for sync/async clients."""
+
+    _owns_client = False
 
     def __init__(
         self,
@@ -786,7 +823,23 @@ class BaseClientWrapper:
             raise ValueError(
                 "API key must be provided either as argument or via FISH_API_KEY environment variable"
             )
+        if not _HEADER_VALUE.fullmatch(self.api_key):
+            raise ValueError(
+                "The API key has a line break or a character that is not ASCII. "
+                "Copy it again from https://fish.audio/app/api-keys"
+            )
         self.base_url = base_url
+
+    @property
+    def client(self) -> Union[httpx.Client, httpx.AsyncClient]:
+        raise NotImplementedError
+
+    def url(self, path: str) -> str:
+        """``path`` as the httpx client takes it: with ``base_url`` in front if
+        the client is a supplied one that has no base URL of its own."""
+        if self.client.base_url.host:
+            return path
+        return self.base_url.rstrip("/") + path
 
     def get_headers(
         self, additional_headers: Optional[dict[str, str]] = None
@@ -821,12 +874,16 @@ class BaseClientWrapper:
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
         headers.update(extra)
         headers["User-Agent"] = user_agent(caller)
+        _check_headers(headers)
         return headers
 
     def _prepare_request_kwargs(
-        self, request_options: Optional[RequestOptions], kwargs: dict[str, Any]
+        self,
+        request_options: Optional[RequestOptions],
+        kwargs: dict[str, Any],
+        method: str = "",
     ) -> None:
-        """Prepare request kwargs by merging headers, timeout, and query params."""
+        """Merge the request options into the arguments of httpx."""
         # Merge headers
         headers = self.get_headers(
             request_options.additional_headers if request_options else None
@@ -834,6 +891,7 @@ class BaseClientWrapper:
         # Headers set by the calling method win, whatever the case of the name:
         # {"Model": ...} from request options must not travel next to {"model": ...}.
         explicit = kwargs.get("headers", {})
+        _check_headers(explicit)
         explicit_names = {name.lower() for name in explicit}
         kwargs["headers"] = {
             **{k: v for k, v in headers.items() if k.lower() not in explicit_names},
@@ -850,6 +908,246 @@ class BaseClientWrapper:
             if isinstance(params, dict):
                 params.update(request_options.additional_query_params)
                 kwargs["params"] = params
+
+        if request_options and request_options.additional_body_params:
+            if "content" in kwargs or method.upper() == "GET":
+                raise TypeError("This call does not take additional_body_params")
+            extra = request_options.additional_body_params
+            part = "data" if "data" in kwargs or "files" in kwargs else "json"
+            kwargs[part] = {**(kwargs.get(part) or {}), **extra}
+            if isinstance(kwargs.get("files"), dict):
+                kwargs["data"] = _given(kwargs["data"], none=False)
+                kwargs["files"] = {
+                    name: file
+                    for name, file in kwargs["files"].items()
+                    if name not in extra
+                }
+
+        if kwargs.get("files") == {}:
+            # Without a file httpx would send the form urlencoded, so its fields
+            # become parts without a file name, which is the same multipart form.
+            kwargs["files"] = _field_parts(kwargs.pop("data", {}))
+        if kwargs.get("files") is not None:
+            # Named here, so that a Content-Type of a supplied client does not
+            # label the form; httpx takes the boundary from it.
+            boundary = uuid.uuid4().hex
+            kwargs["headers"] = {
+                **{
+                    k: v
+                    for k, v in kwargs["headers"].items()
+                    if k.lower() != "content-type"
+                },
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            }
+            if not kwargs["files"] and not kwargs.get("data"):
+                # httpx sends no body for a form without parts.
+                del kwargs["files"]
+                kwargs.pop("data", None)
+                kwargs["content"] = f"--{boundary}--\r\n".encode()
+
+    def _prepare_send(
+        self,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]],
+        query: Optional[Mapping[str, Any]],
+        body: Any,
+        form: Optional[Mapping[str, Any]],
+        files: Optional[Mapping[str, Any]],
+        retry: Retry,
+        idempotency_key: Optional[str],
+        timeout: Optional[float],
+        default_timeout: httpx.Timeout,
+        request_options: Optional[RequestOptions],
+    ) -> tuple[str, dict[str, Any]]:
+        """The path and the ``request`` arguments of every attempt of a
+        ``send``."""
+        if body is OMIT:
+            body = None
+        if body is not None and (form is not None or files is not None):
+            raise TypeError("A request has a JSON body or a form, not both")
+        kwargs: dict[str, Any] = {"params": _given(query, none=False)}
+        if body is not None:
+            kwargs["json"] = _given(body) if isinstance(body, dict) else body
+        if form is not None:
+            # A form has no null: None is not sent.
+            kwargs["data"] = _given(form, none=False)
+        if files is not None:
+            kwargs["files"] = {
+                name: _file_part(file)
+                for name, file in _given(files, none=False).items()
+            }
+        if retry == "idempotency":
+            key = _idempotency_key(
+                idempotency_key,
+                request_options,
+                self.client.headers.get("Idempotency-Key"),
+            )
+            kwargs["headers"] = {"Idempotency-Key": key}
+        if timeout is not None:
+            # For an operation slower than the client's default; never shorter.
+            limits = default_timeout.as_dict()
+            if limits["read"] is not None and limits["read"] < timeout:
+                kwargs["timeout"] = httpx.Timeout(**{**limits, "read": timeout})
+        return _fill_path(path, path_params or {}), kwargs
+
+
+def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[str, Any]:
+    """``values`` without those not given, and without None unless ``none``."""
+    return {
+        name: value
+        for name, value in (values or {}).items()
+        if value is not OMIT and (none or value is not None)
+    }
+
+
+def _field_text(value: Any) -> Union[str, bytes]:
+    if isinstance(value, bytes):
+        return value
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def _field_parts(fields: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """Form fields as httpx takes files, with the text httpx gives a field."""
+    return [
+        (name, (None, _field_text(item)))
+        for name, value in fields.items()
+        for item in (value if isinstance(value, (list, tuple)) else [value])
+    ]
+
+
+def _file_part(file: FileInput) -> Any:
+    """``file`` as httpx takes it, with its content type if httpx would not
+    know it: Python learned about Markdown in 3.14, and the API refuses a
+    Markdown file that is sent as ``application/octet-stream``."""
+    if isinstance(file, str):
+        raise TypeError("To upload a file by its path, pass pathlib.Path(path)")
+    if isinstance(file, os.PathLike):
+        path = Path(file)
+        file = (path.name, path.read_bytes())
+    if isinstance(file, tuple):
+        name, content, *content_type = file
+    else:
+        name, content, content_type = getattr(file, "name", None), file, []
+    if not isinstance(name, str):
+        raise TypeError(
+            'A file needs its name, which the API checks: pass ("faq.md", content)'
+        )
+    if (
+        not content_type
+        and isinstance(name, str)
+        and name.lower().endswith((".md", ".markdown"))
+    ):
+        return Path(name).name, content, "text/markdown"
+    return file
+
+
+def _fill_path(path: str, params: Mapping[str, Union[str, int]]) -> str:
+    """``path`` with each ``{name}`` replaced by its percent-encoded value. An
+    empty id would address another resource (the whole collection)."""
+    for name, value in params.items():
+        text = str(value) if isinstance(value, (str, int)) else ""
+        if text.strip() in ("", ".", ".."):
+            raise ValueError(f"{name} must be an id, not {value!r}")
+        path = path.replace(f"{{{name}}}", quote(text, safe=""))
+    return path
+
+
+def _idempotency_key(
+    key: Optional[str],
+    request_options: Optional[RequestOptions],
+    client_key: Optional[str],
+) -> str:
+    """The caller's key, as an argument, a header of the call or of the client,
+    or else a new one."""
+    if key is OMIT:
+        key = None
+    if key is None and request_options:
+        for name, value in request_options.additional_headers.items():
+            if name.lower() == "idempotency-key":
+                key = value
+    if key is None:
+        key = client_key
+    if key is None:
+        return str(uuid.uuid4())
+    if not key.strip():
+        # The API takes a blank key for none, and a resend would act twice.
+        raise ValueError("idempotency_key must not be empty; omit it to get a new one")
+    return key
+
+
+def _max_retries(request_options: Optional[RequestOptions]) -> int:
+    if request_options and request_options.max_retries is not None:
+        return request_options.max_retries
+    return DEFAULT_MAX_RETRIES
+
+
+_NOT_SENT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.ProxyError,
+)
+
+
+def _without_body(response: httpx.Response) -> httpx.Response:
+    """``response`` with its status and headers, and no body."""
+    return httpx.Response(
+        response.status_code,
+        headers=[
+            (name, value)
+            for name, value in response.headers.raw
+            if name.lower() not in (b"content-encoding", b"content-length")
+        ],
+        request=response.request,
+    )
+
+
+def _reached(error: FishAudioError) -> bool:
+    """Whether the attempt that failed with ``error`` may have reached the API."""
+    return not (
+        isinstance(error, APIConnectionError) and isinstance(error.__cause__, _NOT_SENT)
+    )
+
+
+def _warn_if_processed(error: FishAudioError, reached: bool) -> None:
+    """Add to the message of a lost connection that the write may have been
+    done, unless no attempt reached the API."""
+    if isinstance(error, APIConnectionError) and reached:
+        advice = (
+            "The API may have processed the request: check before you send it again."
+        )
+        error.args = (f"{error}. {advice}",)
+
+
+def _list_options(
+    query: Optional[Mapping[str, Any]], request_options: Optional[RequestOptions]
+) -> tuple[dict[str, Any], Optional[RequestOptions]]:
+    """``query`` with a ``cursor`` or ``page`` of the additional query
+    parameters, and the options without it: it says where a list starts, and
+    must not be sent again for every page."""
+    start = dict(query or {})
+    if request_options is None:
+        return start, None
+    options = copy.copy(request_options)
+    options.additional_query_params = dict(options.additional_query_params)
+    for name in ("cursor", "page"):
+        if name in options.additional_query_params:
+            start[name] = options.additional_query_params.pop(name)
+    return start, options
+
+
+def _page_query(query: Mapping[str, Any], cursor: Optional[str]) -> dict[str, Any]:
+    """``query`` for the first page, or for the page at ``cursor``, which
+    excludes ``page``."""
+    if cursor is None:
+        return dict(query)
+    return {**query, "cursor": cursor, "page": OMIT}
+
+
+def _first_cursor(query: Mapping[str, Any]) -> Optional[str]:
+    cursor = query.get("cursor")
+    return None if cursor is None or cursor is OMIT else str(cursor)
 
 
 def _handshake_headers(
@@ -891,6 +1189,7 @@ class ClientWrapper(BaseClientWrapper):
         if httpx_client is not None:
             self._client = httpx_client
         else:
+            self._owns_client = True
             self._client = httpx.Client(
                 base_url=base_url,
                 timeout=httpx.Timeout(timeout),
@@ -926,33 +1225,135 @@ class ClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs)
+        self._prepare_request_kwargs(request_options, kwargs, method)
+        url = self.url(path)
 
+        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
-            if stream:
-                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-                http_request = self._client.build_request(
-                    method, path, timeout=timeout, **kwargs
-                )
-                response = self._client.send(http_request, stream=True)
-                if not response.is_success:
-                    try:
-                        response.read()
-                    finally:
-                        response.close()
-                    _raise_for_status(response)
-                return response
-
-            # Make the request
-            response = self._client.request(method, path, **kwargs)
+            http_request = self._client.build_request(
+                method, url, timeout=timeout, **kwargs
+            )
+            response = self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
-        # Handle errors
-        if not response.is_success:
-            _raise_for_status(response)
+        if response.is_success:
+            if not stream:
+                try:
+                    response.read()
+                except httpx.TransportError as e:
+                    raise _transport_error(e) from e
+                finally:
+                    response.close()
+            return response
 
-        return response
+        # The status counts, also when the body is cut short.
+        try:
+            response.read()
+        except httpx.TransportError:
+            response.close()
+            response = _without_body(response)
+        finally:
+            response.close()
+        _raise_for_status(response)
+
+    def send(
+        self,
+        method: str,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        retry: Retry = "never",
+        idempotency_key: Optional[str] = None,
+        timeout: Optional[float] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> httpx.Response:
+        """
+        Send one operation of the API, again if ``retry`` allows it.
+
+        Args:
+            method: HTTP method
+            path: Path, with its ids as ``{name}``
+            path_params: The ids, by name
+            query: Query parameters. OMIT and None are not sent
+            body: JSON body. At its top level OMIT is not sent; None is null
+            form: Form fields. OMIT and None are not sent
+            files: Files of a multipart form
+            retry: When the request is sent again
+            idempotency_key: The caller's key, for ``retry="idempotency"``
+            timeout: Seconds, for an operation slower than the client's default
+            request_options: Request-level overrides
+
+        Raises:
+            APIError, APIConnectionError: As ``request``, for the last attempt
+        """
+        path, kwargs = self._prepare_send(
+            path,
+            path_params=path_params,
+            query=query,
+            body=body,
+            form=form,
+            files=files,
+            retry=retry,
+            idempotency_key=idempotency_key,
+            timeout=timeout,
+            default_timeout=self._client.timeout,
+            request_options=request_options,
+        )
+        resent = 0
+        reached = False
+        while True:
+            try:
+                return self.request(
+                    method, path, request_options=request_options, **kwargs
+                )
+            except (APIError, APIConnectionError) as error:
+                reached = reached or _reached(error)
+                delay = retry_delay(error, retry, resent)
+                if delay is None or resent >= _max_retries(request_options):
+                    if retry != "read":
+                        _warn_if_processed(error, reached)
+                    raise
+            time.sleep(delay)
+            resent += 1
+
+    def send_list(
+        self,
+        path: str,
+        *,
+        items: str,
+        model: type[M],
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Page[M]:
+        """GET a list. ``items`` is the field of the response that holds the
+        items, each a ``model``."""
+        start, options = _list_options(query, request_options)
+
+        def fetch(cursor: Optional[str]) -> Page[M]:
+            response = self.send(
+                "GET",
+                path,
+                path_params=path_params,
+                query=_page_query(start, cursor),
+                retry="read",
+                request_options=options,
+            )
+            data = json_object(response)
+            return Page(
+                data,
+                items=parse_items(response, data, items, model),
+                items_key=items,
+                cursor=cursor or _first_cursor(start),
+                fetch=fetch,
+            )
+
+        return fetch(None)
 
     @property
     def client(self) -> httpx.Client:
@@ -960,8 +1361,9 @@ class ClientWrapper(BaseClientWrapper):
         return self._client
 
     def close(self) -> None:
-        """Close the HTTP client."""
-        self._client.close()
+        """Close the HTTP client, unless it was supplied."""
+        if self._owns_client:
+            self._client.close()
 
     def __enter__(self):
         return self
@@ -986,6 +1388,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         if httpx_client is not None:
             self._client = httpx_client
         else:
+            self._owns_client = True
             self._client = httpx.AsyncClient(
                 base_url=base_url,
                 timeout=httpx.Timeout(timeout),
@@ -1021,33 +1424,135 @@ class AsyncClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs)
+        self._prepare_request_kwargs(request_options, kwargs, method)
+        url = self.url(path)
 
+        timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
-            if stream:
-                timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
-                http_request = self._client.build_request(
-                    method, path, timeout=timeout, **kwargs
-                )
-                response = await self._client.send(http_request, stream=True)
-                if not response.is_success:
-                    try:
-                        await response.aread()
-                    finally:
-                        await response.aclose()
-                    _raise_for_status(response)
-                return response
-
-            # Make the request
-            response = await self._client.request(method, path, **kwargs)
+            http_request = self._client.build_request(
+                method, url, timeout=timeout, **kwargs
+            )
+            response = await self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
-        # Handle errors
-        if not response.is_success:
-            _raise_for_status(response)
+        if response.is_success:
+            if not stream:
+                try:
+                    await response.aread()
+                except httpx.TransportError as e:
+                    raise _transport_error(e) from e
+                finally:
+                    await response.aclose()
+            return response
 
-        return response
+        # The status counts, also when the body is cut short.
+        try:
+            await response.aread()
+        except httpx.TransportError:
+            await response.aclose()
+            response = _without_body(response)
+        finally:
+            await response.aclose()
+        _raise_for_status(response)
+
+    async def send(
+        self,
+        method: str,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        retry: Retry = "never",
+        idempotency_key: Optional[str] = None,
+        timeout: Optional[float] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> httpx.Response:
+        """
+        Send one operation of the API, again if ``retry`` allows it.
+
+        Args:
+            method: HTTP method
+            path: Path, with its ids as ``{name}``
+            path_params: The ids, by name
+            query: Query parameters. OMIT and None are not sent
+            body: JSON body. At its top level OMIT is not sent; None is null
+            form: Form fields. OMIT and None are not sent
+            files: Files of a multipart form
+            retry: When the request is sent again
+            idempotency_key: The caller's key, for ``retry="idempotency"``
+            timeout: Seconds, for an operation slower than the client's default
+            request_options: Request-level overrides
+
+        Raises:
+            APIError, APIConnectionError: As ``request``, for the last attempt
+        """
+        path, kwargs = self._prepare_send(
+            path,
+            path_params=path_params,
+            query=query,
+            body=body,
+            form=form,
+            files=files,
+            retry=retry,
+            idempotency_key=idempotency_key,
+            timeout=timeout,
+            default_timeout=self._client.timeout,
+            request_options=request_options,
+        )
+        resent = 0
+        reached = False
+        while True:
+            try:
+                return await self.request(
+                    method, path, request_options=request_options, **kwargs
+                )
+            except (APIError, APIConnectionError) as error:
+                reached = reached or _reached(error)
+                delay = retry_delay(error, retry, resent)
+                if delay is None or resent >= _max_retries(request_options):
+                    if retry != "read":
+                        _warn_if_processed(error, reached)
+                    raise
+            await anyio.sleep(delay)
+            resent += 1
+
+    def send_list(
+        self,
+        path: str,
+        *,
+        items: str,
+        model: type[M],
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AsyncPager[M]:
+        """GET a list. ``items`` is the field of the response that holds the
+        items, each a ``model``."""
+        start, options = _list_options(query, request_options)
+
+        async def fetch(cursor: Optional[str]) -> AsyncPage[M]:
+            response = await self.send(
+                "GET",
+                path,
+                path_params=path_params,
+                query=_page_query(start, cursor),
+                retry="read",
+                request_options=options,
+            )
+            data = json_object(response)
+            return AsyncPage(
+                data,
+                items=parse_items(response, data, items, model),
+                items_key=items,
+                cursor=cursor or _first_cursor(start),
+                fetch=fetch,
+            )
+
+        return AsyncPager(lambda: fetch(None))
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -1055,8 +1560,9 @@ class AsyncClientWrapper(BaseClientWrapper):
         return self._client
 
     async def close(self) -> None:
-        """Close the HTTP client."""
-        await self._client.aclose()
+        """Close the HTTP client, unless it was supplied."""
+        if self._owns_client:
+            await self._client.aclose()
 
     async def __aenter__(self):
         return self
