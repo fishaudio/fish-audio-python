@@ -1,6 +1,6 @@
 # Fish Audio Python SDK guide
 
-The full guide to the SDK: every feature with working examples. The [README](https://github.com/fishaudio/fish-audio-python#readme) is the short version. The same guide is on the docs site as the [Python SDK overview](https://docs.fish.audio/api-reference/sdk/python/overview), next to the generated [API reference](https://docs.fish.audio/api-reference/sdk/python/client).
+Every feature of the SDK with working examples. The [README](https://github.com/fishaudio/fish-audio-python#readme) is the short version, and the generated [API reference](https://docs.fish.audio/api-reference/sdk/python/client) lists every class and method. Package: [PyPI](https://pypi.org/project/fish-audio-sdk/) · [GitHub](https://github.com/fishaudio/fish-audio-python).
 
 **Contents:** [Installation](#installation) · [Authentication](#authentication) · [Quick start](#quick-start) · [Text-to-speech](#text-to-speech) · [Speech-to-text](#speech-to-text) · [Real-time streaming](#real-time-streaming) · [Voice cloning](#voice-cloning) · [Agents](#agents) · [Resource clients](#resource-clients) · [Webhooks](#webhooks) · [Tracing](#tracing) · [Error handling](#error-handling) · [Upgrading from 2025.x](#upgrading-from-2025x)
 
