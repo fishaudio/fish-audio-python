@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/fish-audio-sdk.svg)](https://pypi.org/project/fish-audio-sdk/)
 [![Python Version](https://img.shields.io/badge/python-3.9+-blue)](https://pypi.org/project/fish-audio-sdk/)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/fish-audio-sdk)](https://pypi.org/project/fish-audio-sdk/)
-[![codecov](https://img.shields.io/codecov/c/github/fishaudio/fish-audio-python)](https://codecov.io/gh/fishaudio/fish-audio-python)
+[![codecov](https://codecov.io/gh/fishaudio/fish-audio-python/branch/main/graph/badge.svg)](https://codecov.io/gh/fishaudio/fish-audio-python)
 [![License](https://img.shields.io/github/license/fishaudio/fish-audio-python)](https://github.com/fishaudio/fish-audio-python/blob/main/LICENSE)
 
 The official Python library for the [Fish Audio](https://fish.audio/?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=intro) API: text-to-speech, speech-to-text, voice cloning and voice agents.
@@ -72,7 +72,7 @@ Or point it at [docs.fish.audio/llms.txt](https://docs.fish.audio/llms.txt), or 
 
 ## Coming from ElevenLabs or an older version?
 
-- **ElevenLabs:** the [migration guide](https://docs.fish.audio/developer-guide/compat/migrate-from-elevenlabs?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=migrate) shows how to run your existing ElevenLabs code on Fish Audio by changing the base URL and API key.
+- **ElevenLabs:** the [migration guide](https://docs.fish.audio/developer-guide/compat/migrate-from-elevenlabs?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=migrate) shows how to point the official ElevenLabs SDK at Fish Audio by changing the base URL and API key. Your `model_id` values keep working; voice IDs become your Fish voice IDs (or `default`).
 - **`fish-audio-sdk` 2025.x:** versions restarted at `1.0.0`. See [upgrading from 2025.x](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#upgrading-from-2025x).
 
 ## Contributing · Support · License
