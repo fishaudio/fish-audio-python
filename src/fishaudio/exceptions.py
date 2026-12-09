@@ -1,10 +1,18 @@
 """Custom exceptions for the Fish Audio SDK."""
 
 import contextlib
+import datetime as dt
+import json
+import re
 from collections.abc import Mapping
-from typing import Any, Optional, TypeVar, cast
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+from typing import TYPE_CHECKING, Any, Optional, TypeVar, cast
 
 import httpx
+
+if TYPE_CHECKING:
+    from .types.agents import AgentTestBatch
 
 
 def _builds_as(error: BaseException, cls: type) -> bool:
@@ -154,6 +162,61 @@ class FishAudioError(Exception):
     error_code: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class FieldError:
+    """One invalid field of a request, from ``APIError.errors``.
+
+    Attributes:
+        field: Path of the field, such as ``prompt.first_message``
+        message: What is wrong with it
+        code: A machine-readable code
+        in_: The part of the request it is in: ``body``, ``query`` or ``header``
+    """
+
+    field: str
+    message: str
+    code: Optional[str] = None
+    in_: Optional[str] = None
+
+
+def _parse_json(body: Optional[str]) -> Any:
+    try:
+        return json.loads(body) if body else None
+    except Exception:  # noqa: BLE001 - a body that is not JSON becomes None
+        return None
+
+
+def _first_string(*values: Any) -> Optional[str]:
+    return next((v for v in values if isinstance(v, str) and v), None)
+
+
+def _field_errors(entries: Any) -> list[FieldError]:
+    return [
+        FieldError(entry["field"], entry["message"], entry.get("code"), entry.get("in"))
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+        and isinstance(entry.get("field"), str)
+        and isinstance(entry.get("message"), str)
+    ]
+
+
+def _retry_after(header: Optional[str], body: Any) -> Optional[float]:
+    """Seconds, from the ``Retry-After`` header (seconds or a date) or else the
+    body's ``retry_after``."""
+    if header is not None:
+        if re.fullmatch(r"[0-9]+(\.[0-9]+)?", header.strip()):
+            return float(header)
+        with contextlib.suppress(Exception):  # not a date either
+            date = parsedate_to_datetime(header)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=dt.timezone.utc)
+            return max(0.0, (date - dt.datetime.now(dt.timezone.utc)).total_seconds())
+    if isinstance(body, (int, float)) and not isinstance(body, bool) and body >= 0:
+        with contextlib.suppress(OverflowError):
+            return float(body)
+    return None
+
+
 class APIError(FishAudioError):
     """Raised when the API returns an error response.
 
@@ -165,6 +228,14 @@ class APIError(FishAudioError):
         headers: Headers of the error response (empty if there are none)
         trace_id: ``headers["x-fish-trace-id"]``, or None
         error_code: ``headers["x-fish-error-code"]``, or None
+        data: The body parsed as JSON, or None if it is not JSON
+        reason: Machine-readable reason from the body's ``reason`` or ``code``,
+            such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
+        errors: The invalid fields the body names (usually a 422), or an empty
+            list
+        retry_after: Seconds to wait before calling again, if the API said so
+        request_id: ``headers["x-request-id"]`` or the body's ``request_id``,
+            or None
     """
 
     def __init__(
@@ -184,6 +255,16 @@ class APIError(FishAudioError):
             self.headers = httpx.Headers(headers, encoding="utf-8")
         self.trace_id = self.headers.get("x-fish-trace-id")
         self.error_code = self.headers.get("x-fish-error-code")
+        self.data = _parse_json(body)
+        fields = self.data if isinstance(self.data, dict) else {}
+        self.reason = _first_string(fields.get("reason"), fields.get("code"))
+        self.errors = _field_errors(fields.get("errors"))
+        self.retry_after = _retry_after(
+            self.headers.get("retry-after"), fields.get("retry_after")
+        )
+        self.request_id = _first_string(
+            self.headers.get("x-request-id"), fields.get("request_id")
+        )
         super().__init__(f"HTTP {status}: {message}")
 
     def __reduce__(self) -> Any:
@@ -218,6 +299,13 @@ class NotFoundError(APIError):
     """Raised when a resource is not found (404)."""
 
 
+class ConflictError(APIError):
+    """Raised when the request conflicts with the current state (409).
+
+    ``reason`` says with what, such as ``draft_changed``.
+    """
+
+
 class UnprocessableEntityError(APIError):
     """Raised when the API cannot process the request's values (422)."""
 
@@ -249,6 +337,23 @@ class APITimeoutError(APIConnectionError, httpx.TimeoutException):
 
     Also an ``httpx.TimeoutException``.
     """
+
+
+class BatchTimeoutError(FishAudioError, TimeoutError):
+    """Raised when a test batch is still running after the time that
+    ``client.agents.tests.batches.wait`` was given. The batch goes on running.
+
+    Also a ``TimeoutError``.
+
+    Attributes:
+        batch: The batch as it was last read, with its counts
+    """
+
+    batch: "AgentTestBatch"
+
+    def __init__(self, message: str, batch: Any = None) -> None:
+        self.batch = batch
+        super().__init__(message)
 
 
 class WebSocketError(FishAudioError):

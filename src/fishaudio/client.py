@@ -1,10 +1,11 @@
 """Main Fish Audio client classes."""
 
-from typing import Optional
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
 
-from .core import AsyncClientWrapper, ClientWrapper
+from .core import AsyncClientWrapper, ClientWrapper, FileInput, RequestOptions
 from .resources import (
     AccountClient,
     ASRClient,
@@ -15,6 +16,17 @@ from .resources import (
     TTSClient,
     VoicesClient,
 )
+
+if TYPE_CHECKING:
+    from .resources.agents import AgentsClient, AsyncAgentsClient
+
+
+def _check_path(path: str) -> None:
+    """The client sends the API key along, so only to its own base URL."""
+    if not path.startswith("/") or path.startswith("//"):
+        raise ValueError(f"path must start with one '/', such as '/model': {path!r}")
+    if "?" in path:
+        raise ValueError(f"Pass the query parameters of the path as query: {path!r}")
 
 
 class FishAudio:
@@ -52,8 +64,10 @@ class FishAudio:
         Args:
             api_key: API key (can also use FISH_API_KEY env var)
             base_url: API base URL
-            timeout: Request timeout in seconds
-            httpx_client: Optional custom HTTP client
+            timeout: Seconds to wait for a connection, or for the next bytes of
+                a response
+            httpx_client: Optional custom HTTP client. It keeps its own timeout,
+                and its own base URL if it has one
         """
         self._client_wrapper = ClientWrapper(
             api_key=api_key,
@@ -67,6 +81,7 @@ class FishAudio:
         self._asr: Optional[ASRClient] = None
         self._voices: Optional[VoicesClient] = None
         self._account: Optional[AccountClient] = None
+        self._agents: Optional[AgentsClient] = None
 
     @property
     def tts(self) -> TTSClient:
@@ -96,8 +111,65 @@ class FishAudio:
             self._account = AccountClient(self._client_wrapper)
         return self._account
 
+    @property
+    def agents(self) -> "AgentsClient":
+        """Access voice agent operations."""
+        if self._agents is None:
+            # Imported on first use: its many types would slow `import fishaudio`.
+            from .resources.agents import AgentsClient
+
+            self._agents = AgentsClient(self._client_wrapper)
+        return self._agents
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, FileInput]] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> httpx.Response:
+        """
+        Call an endpoint of the API that this version of the SDK has no method
+        for. It is authenticated and raises the same errors as any other call.
+
+        Args:
+            method: HTTP method
+            path: Path of the endpoint, such as ``/v1/agent/agents``
+            query: Query parameters
+            body: JSON body. Not together with a form or files
+            form: Form fields
+            files: Files to upload, by form field: a ``Path``, the content, an open
+                binary file, or a tuple of file name, content and content type
+            request_options: Request-level overrides. A GET is sent again up to
+                ``max_retries`` times, anything else is sent once
+
+        Returns:
+            The successful response
+
+        Example:
+            ```python
+            response = client.request("GET", "/v1/agent/llm-models")
+            print(response.json())
+            ```
+        """
+        _check_path(path)
+        return self._client_wrapper.send(
+            method,
+            path,
+            query=query,
+            body=body,
+            form=form,
+            files=files,
+            retry="read" if method.upper() == "GET" else "never",
+            request_options=request_options,
+        )
+
     def close(self) -> None:
-        """Close the HTTP client."""
+        """Close the HTTP client. One you passed in stays open: close it yourself."""
         self._client_wrapper.close()
 
     def __enter__(self):
@@ -147,8 +219,10 @@ class AsyncFishAudio:
         Args:
             api_key: API key (can also use FISH_API_KEY env var)
             base_url: API base URL
-            timeout: Request timeout in seconds
-            httpx_client: Optional custom async HTTP client
+            timeout: Seconds to wait for a connection, or for the next bytes of
+                a response
+            httpx_client: Optional custom async HTTP client. It keeps its own
+                timeout, and its own base URL if it has one
         """
         self._client_wrapper = AsyncClientWrapper(
             api_key=api_key,
@@ -162,6 +236,7 @@ class AsyncFishAudio:
         self._asr: Optional[AsyncASRClient] = None
         self._voices: Optional[AsyncVoicesClient] = None
         self._account: Optional[AsyncAccountClient] = None
+        self._agents: Optional[AsyncAgentsClient] = None
 
     @property
     def tts(self) -> AsyncTTSClient:
@@ -191,8 +266,65 @@ class AsyncFishAudio:
             self._account = AsyncAccountClient(self._client_wrapper)
         return self._account
 
+    @property
+    def agents(self) -> "AsyncAgentsClient":
+        """Access voice agent operations."""
+        if self._agents is None:
+            # Imported on first use: its many types would slow `import fishaudio`.
+            from .resources.agents import AsyncAgentsClient
+
+            self._agents = AsyncAgentsClient(self._client_wrapper)
+        return self._agents
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, FileInput]] = None,
+        request_options: Optional[RequestOptions] = None,
+    ) -> httpx.Response:
+        """
+        Call an endpoint of the API that this version of the SDK has no method
+        for. It is authenticated and raises the same errors as any other call.
+
+        Args:
+            method: HTTP method
+            path: Path of the endpoint, such as ``/v1/agent/agents``
+            query: Query parameters
+            body: JSON body. Not together with a form or files
+            form: Form fields
+            files: Files to upload, by form field: a ``Path``, the content, an open
+                binary file, or a tuple of file name, content and content type
+            request_options: Request-level overrides. A GET is sent again up to
+                ``max_retries`` times, anything else is sent once
+
+        Returns:
+            The successful response
+
+        Example:
+            ```python
+            response = await client.request("GET", "/v1/agent/llm-models")
+            print(response.json())
+            ```
+        """
+        _check_path(path)
+        return await self._client_wrapper.send(
+            method,
+            path,
+            query=query,
+            body=body,
+            form=form,
+            files=files,
+            retry="read" if method.upper() == "GET" else "never",
+            request_options=request_options,
+        )
+
     async def close(self) -> None:
-        """Close the HTTP client."""
+        """Close the HTTP client. One you passed in stays open: close it yourself."""
         await self._client_wrapper.close()
 
     async def __aenter__(self):

@@ -34,6 +34,8 @@ from .core.iterators import (
     AudioStream,
     TTSTimestampStream,
 )
+from .core.omit import OMIT
+from .core.request_options import RequestOptions
 from .core.websocket_options import WebSocketOptions
 from .exceptions import (
     APIConnectionError,
@@ -42,6 +44,8 @@ from .exceptions import (
     ASRRealtimeError,
     AuthenticationError,
     BadRequestError,
+    BatchTimeoutError,
+    ConflictError,
     DependencyError,
     FishAudioError,
     NotFoundError,
@@ -95,6 +99,8 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "ASRRealtimeConfig",
     "ASRResults",
     "ASRTurnDetection",
+    "RequestOptions",
+    "OMIT",
     "TTSConfig",
     "WebSocketOptions",
     # Types
@@ -114,6 +120,8 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "ASRRealtimeError",
     "AuthenticationError",
     "BadRequestError",
+    "BatchTimeoutError",
+    "ConflictError",
     "DependencyError",
     "FishAudioError",
     "NotFoundError",
