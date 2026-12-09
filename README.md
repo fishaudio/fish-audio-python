@@ -529,8 +529,12 @@ agent_id = agents.create(
 agents.publish(agent_id)  # only a published agent takes conversations
 session = agents.sessions.create(agent_id=agent_id)
 print(session.to_dict())  # give this to the browser SDK to join
+```
 
-# When you are done:
+When the conversation is over, end the session and delete the agent. A session ended before anyone joined is cancelled.
+
+<!-- example: skip needs the session and agent from the block above -->
+```python
 agents.sessions.end(session.session_id)
 agents.delete(agent_id)
 ```
