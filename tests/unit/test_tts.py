@@ -401,6 +401,7 @@ class TestTTSClient:
         call_args = mock_client_wrapper.request.call_args
         payload = ormsgpack.unpackb(call_args[1]["content"])
         assert payload["format"] == "opus"
+        assert payload["opus_bitrate"] == -1000
 
     def test_convert_with_latency_parameter(self, tts_client, mock_client_wrapper):
         """Test TTS with latency as direct parameter."""

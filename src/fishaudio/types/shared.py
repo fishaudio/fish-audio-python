@@ -154,7 +154,7 @@ AudioFormat = Literal["wav", "pcm", "mp3", "opus"]
 Visibility = Literal["public", "unlist", "private"]
 
 # Training mode types
-TrainMode = Literal["fast"]
+TrainMode = Literal["fast", "full"]
 
 # Model state types
 ModelState = Literal["created", "training", "trained", "failed"]

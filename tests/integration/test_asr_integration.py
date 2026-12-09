@@ -31,7 +31,8 @@ class TestASRIntegration:
         for segment in result.segments:
             assert segment.text
             assert segment.start >= 0
-            assert segment.end > segment.start
+            # transcribe-1 gives some short words, such as "a", no length.
+            assert segment.end >= segment.start
 
     def test_asr_with_language(self, client, sample_audio):
         """Test ASR with language specification."""

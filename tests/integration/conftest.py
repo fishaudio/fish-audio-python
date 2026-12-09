@@ -18,7 +18,7 @@ def pytest_collection_modifyitems(items):
     for item in items:
         # Check if test is in the integration directory
         if "integration" in str(item.fspath):
-            item.add_marker(pytest.mark.flaky(reruns=9, reruns_delay=1))
+            item.add_marker(pytest.mark.flaky(reruns=2, reruns_delay=5))
 
 
 # Create output directory for test audio files
