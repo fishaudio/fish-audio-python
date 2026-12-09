@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.13.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.12.1...fish-audio-sdk-v1.13.0) (2026-12-09)
+
+
+### Features
+
+* **agents:** all Agent API operations in client.agents, and tests.batches.wait() ([#242](https://github.com/fishaudio/fish-audio-python/issues/242)) ([bbdf7cb](https://github.com/fishaudio/fish-audio-python/commit/bbdf7cbe63252132a3ef25f94346104ea52dc042))
+* client.request() calls any API path directly, with the client's key, retries and errors ([#241](https://github.com/fishaudio/fish-audio-python/issues/241)) ([1843717](https://github.com/fishaudio/fish-audio-python/commit/1843717df0661267959bfd231f5ec30cc6d773ac))
+* **webhooks:** unwrap() and verify() in fishaudio.webhooks check that webhook, inbound-call and webhook-tool requests come from Fish Audio ([#240](https://github.com/fishaudio/fish-audio-python/issues/240)) ([d24c505](https://github.com/fishaudio/fish-audio-python/commit/d24c505b1a59a871cbfbe3c5ad74d4f95c608130))
+
+
+### Bug Fixes
+
+* **docs:** escape what MDX reads as code in the reference pages ([#247](https://github.com/fishaudio/fish-audio-python/issues/247)) ([6a1d07d](https://github.com/fishaudio/fish-audio-python/commit/6a1d07d22ccf8fbfdb4fea194437a81a46e56610))
+
+
+### Documentation
+
+* **readme:** how to rotate a webhook secret, refuse an inbound call and serve webhooks and tools on one route; the first agent example ends its session in a separate step ([#246](https://github.com/fishaudio/fish-audio-python/issues/246)) ([bf9cde5](https://github.com/fishaudio/fish-audio-python/commit/bf9cde551b566beaab3b0a57ef44a99094c43bf6))
+* **readme:** render the same on PyPI as on GitHub, link docs pages directly ([#244](https://github.com/fishaudio/fish-audio-python/issues/244)) ([a8e0600](https://github.com/fishaudio/fish-audio-python/commit/a8e0600b6fe0e9c3d342b89063a26ae4b8198ceb))
+* **types:** keep each default on its parameter's entry in the generated reference ([#243](https://github.com/fishaudio/fish-audio-python/issues/243)) ([fa6f6f3](https://github.com/fishaudio/fish-audio-python/commit/fa6f6f31a4cea1f27e6ea73727aa253bdd00c238))
+
 ## [1.12.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.12.0...fish-audio-sdk-v1.12.1) (2026-12-09)
 
 
