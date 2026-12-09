@@ -5,7 +5,7 @@
 
 # Fish Audio Python SDK
 
-[![PyPI version](https://img.shields.io/pypi/v/fish-audio-sdk.svg)](https://pypi.org/project/fish-audio-sdk/)
+[![PyPI version](https://img.shields.io/pypi/v/fish-audio-sdk)](https://pypi.org/project/fish-audio-sdk/)
 [![Python Version](https://img.shields.io/badge/python-3.9+-blue)](https://pypi.org/project/fish-audio-sdk/)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/fish-audio-sdk)](https://pypi.org/project/fish-audio-sdk/)
 [![codecov](https://codecov.io/gh/fishaudio/fish-audio-python/branch/main/graph/badge.svg)](https://codecov.io/gh/fishaudio/fish-audio-python)
