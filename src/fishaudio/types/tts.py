@@ -71,7 +71,8 @@ class TTSConfig(BaseModel):
         format: Audio output format. Options: "mp3", "wav", "pcm", "opus". Default: "mp3"
         sample_rate: Audio sample rate in Hz. If None, uses format-specific default.
         mp3_bitrate: MP3 bitrate in kbps. Options: 64, 128, 192. Default: 128
-        opus_bitrate: Opus bitrate in kbps. Options: -1000, 24, 32, 48, 64. Default: 32
+        opus_bitrate: Opus bitrate in kbps. Options: -1000 (automatic), 24, 32, 48, 64.
+            Default: -1000, the same as the API
         normalize: Whether to normalize/clean the input text. Default: True
         language: BCP-47 tag of the text's language, such as "en", "es-MX" or "zh-CN".
             Only changes how text normalization spells out numbers, dates, units
@@ -100,7 +101,7 @@ class TTSConfig(BaseModel):
     format: AudioFormat = "mp3"
     sample_rate: Optional[int] = None
     mp3_bitrate: Literal[64, 128, 192] = 128
-    opus_bitrate: Literal[-1000, 24, 32, 48, 64] = 32
+    opus_bitrate: Literal[-1000, 24, 32, 48, 64] = -1000
     normalize: bool = True
     language: Optional[str] = None
 
@@ -138,7 +139,8 @@ class TTSRequest(BaseModel):
         format: Audio output format. Options: "mp3", "wav", "pcm", "opus". Default: "mp3"
         sample_rate: Audio sample rate in Hz. If None, uses format-specific default
         mp3_bitrate: MP3 bitrate in kbps. Options: 64, 128, 192. Default: 128
-        opus_bitrate: Opus bitrate in kbps. Options: -1000, 24, 32, 48, 64. Default: 32
+        opus_bitrate: Opus bitrate in kbps. Options: -1000 (automatic), 24, 32, 48, 64.
+            Default: -1000, the same as the API
         references: List of reference audio samples for voice cloning. Default: []
         reference_id: Voice model ID for using a specific voice. Default: None
         normalize: Whether to normalize/clean the input text. Default: True
@@ -161,7 +163,7 @@ class TTSRequest(BaseModel):
     format: AudioFormat = "mp3"
     sample_rate: Optional[int] = None
     mp3_bitrate: Literal[64, 128, 192] = 128
-    opus_bitrate: Literal[-1000, 24, 32, 48, 64] = 32
+    opus_bitrate: Literal[-1000, 24, 32, 48, 64] = -1000
     references: list[ReferenceAudio] = []
     reference_id: Optional[str] = None
     normalize: bool = True
