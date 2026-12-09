@@ -81,6 +81,7 @@ pages = [
     {title = "Client", name="fishaudio/client", contents = ["fishaudio.client.*"] },
     {title = "Resources", name="fishaudio/resources", contents = ["fishaudio.resources.*"] },
     {title = "Types", name="fishaudio/types", contents = ["fishaudio.types.*"] },
+    {title = "Webhooks", name="fishaudio/webhooks", contents = ["fishaudio.webhooks.*"] },
     {title = "Core", name="fishaudio/core", contents = ["fishaudio.core.*"] },
     {title = "Utils", name="fishaudio/utils", contents = ["fishaudio.utils.*"] },
     {title = "Exceptions", name="fishaudio/exceptions", contents = ["fishaudio.exceptions.*"] },

@@ -1,0 +1,1109 @@
+{
+  "about": "Requests as the Fish Audio platform sends them, and what the SDK must answer. The same file, byte for byte, in fish-audio-python (tests/unit/webhook_vectors.json) and fish-audio-typescript (tests/webhook-vectors.json); each repository's test pins its SHA-256. `now` is the receiver's clock. `secret` is what the caller passed: one secret or a list. `body` is the raw body as UTF-8 text, or an object where the caller passed a parsed body by mistake. The vectors named \"captured\" were signed by the platform on 2026-12-08, with throwaway secrets; the others with `openssl dgst -sha256 -mac HMAC`.",
+  "vectors": [
+    {
+      "name": "valid call.ended",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "valid call.analyzed",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=fa274277f0628c342bbd33b94d68b38773b3fab32f20a00b82806edf81fd19aa"
+      },
+      "body": "{\"event\":\"call.analyzed\",\"event_id\":\"evt_2\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"analysis\":{\"status\":\"completed\",\"summary\":\"ok\"},\"items\":null}",
+      "expect": {
+        "kind": "call.analyzed",
+        "payload": {
+          "event": "call.analyzed",
+          "event_id": "evt_2",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "analysis": {
+            "status": "completed",
+            "summary": "ok"
+          },
+          "items": null
+        }
+      }
+    },
+    {
+      "name": "valid phone_call.dial_finished",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=1a06d2215164758814d966f258e2563df73fe7817661456547f7930b36310f2a"
+      },
+      "body": "{\"event\":\"phone_call.dial_finished\",\"event_id\":\"evt_4\",\"dial_status\":\"busy\",\"dial_sip_status\":486,\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}}}",
+      "expect": {
+        "kind": "phone_call.dial_finished",
+        "payload": {
+          "event": "phone_call.dial_finished",
+          "event_id": "evt_4",
+          "dial_status": "busy",
+          "dial_sip_status": 486,
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "valid call.inbound",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=289fbf865c66dfd9770ab2dbdf26f447ff195f467dfb850f4abc1c8cd4d04114"
+      },
+      "body": "{\"event\":\"call.inbound\",\"call\":{\"caller_number\":\"\",\"caller_id_withheld\":true,\"dialed_number\":\"+14155550100\",\"session_id\":\"sess_1\"}}",
+      "expect": {
+        "kind": "call.inbound",
+        "payload": {
+          "event": "call.inbound",
+          "call": {
+            "caller_number": "",
+            "caller_id_withheld": true,
+            "dialed_number": "+14155550100",
+            "session_id": "sess_1"
+          }
+        }
+      }
+    },
+    {
+      "name": "an event this SDK does not know",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=9bfcfbfe2d5747375fb1f8eb7a7c9919442e599f3e16d11453c4ffe70fbe65bf"
+      },
+      "body": "{\"event\":\"call.not_invented_yet\",\"event_id\":\"evt_5\",\"anything\":[1,null]}",
+      "expect": {
+        "kind": "call.not_invented_yet",
+        "payload": {
+          "event": "call.not_invented_yet",
+          "event_id": "evt_5",
+          "anything": [
+            1,
+            null
+          ]
+        }
+      }
+    },
+    {
+      "name": "header name in lower case",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "x-fish-webhook-signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "header name in upper case",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "X-FISH-WEBHOOK-SIGNATURE": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "rotation: only the first v1 matches",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35,v1=f8ec855932b6913b1c58630ac0adae3bd85b2760e244e8bb5ddbf4c87a269d5a"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "rotation: only the second v1 matches",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=f8ec855932b6913b1c58630ac0adae3bd85b2760e244e8bb5ddbf4c87a269d5a,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "an element of a future scheme is ignored",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35,v2=abc"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "300 s old",
+      "call": "unwrap",
+      "now": 1796741700,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "300 s ahead",
+      "call": "unwrap",
+      "now": 1796741100,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "301 s old",
+      "call": "unwrap",
+      "now": 1796741701,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "301 s ahead",
+      "call": "unwrap",
+      "now": 1796741099,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "stale, with t moved to now but not signed again",
+      "call": "unwrap",
+      "now": 1796742000,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796742000,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "body tampered",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"agent_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "same JSON, serialized again with spaces",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\": \"call.ended\", \"event_id\": \"evt_1\", \"session\": {\"session_id\": \"sess_1\", \"agent_id\": \"agent_1\", \"status\": \"completed\", \"metadata\": {\"name\": \"Zoë ☕\"}}, \"ended_reason\": \"user_hangup\", \"llm_endpoint_errors\": []}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "signed with another secret",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=f8ec855932b6913b1c58630ac0adae3bd85b2760e244e8bb5ddbf4c87a269d5a"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: empty",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": ""
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: not the scheme",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "hello"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: no t",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: no v1",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: empty v1",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1="
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: v1 cut short",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: v1 not ASCII",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: t not a number",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=now,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: t in full-width digits",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=１７９６７４１４００,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: t too long to be a time",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: two t",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: right digest under another scheme",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v0=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "malformed header: a second t without a value",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35,t"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "no signature header",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "empty secret",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "blank secret",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "\n",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=0c3eee46e23b6e96864c02d02facb0e2aa547fd2e5e2734344b5212ccab81bd7"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "two secrets: signed with the old one only",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "two secrets: signed with the new one only",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=2a0a1c4bafcefb9cb893b38b227fe88a8868cef2e82e33cb69cab99a73e69d3b"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "two secrets: signed with both",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=2a0a1c4bafcefb9cb893b38b227fe88a8868cef2e82e33cb69cab99a73e69d3b,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "kind": "call.ended",
+        "payload": {
+          "event": "call.ended",
+          "event_id": "evt_1",
+          "session": {
+            "session_id": "sess_1",
+            "agent_id": "agent_1",
+            "status": "completed",
+            "metadata": {
+              "name": "Zoë ☕"
+            }
+          },
+          "ended_reason": "user_hangup",
+          "llm_endpoint_errors": []
+        }
+      }
+    },
+    {
+      "name": "two secrets: signed with neither",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "new-secret-for-tests",
+        "endpoint-secret-for-tests"
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=f8ec855932b6913b1c58630ac0adae3bd85b2760e244e8bb5ddbf4c87a269d5a"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "no secret in the list",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "an empty secret in the list",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "endpoint-secret-for-tests",
+        ""
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "an unset secret in the list",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": [
+        "endpoint-secret-for-tests",
+        null
+      ],
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": "{\"event\":\"call.ended\",\"event_id\":\"evt_1\",\"session\":{\"session_id\":\"sess_1\",\"agent_id\":\"agent_1\",\"status\":\"completed\",\"metadata\":{\"name\":\"Zoë ☕\"}},\"ended_reason\":\"user_hangup\",\"llm_endpoint_errors\":[]}",
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "parsed body instead of the raw body",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": {
+        "event": "call.ended",
+        "event_id": "evt_1",
+        "session": {
+          "session_id": "sess_1",
+          "agent_id": "agent_1",
+          "status": "completed",
+          "metadata": {
+            "name": "Zoë ☕"
+          }
+        },
+        "ended_reason": "user_hangup",
+        "llm_endpoint_errors": []
+      },
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "parsed body instead of the raw body, tool request",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=5d93ad7e0d0b3c4b550dc250e40a834e0a5ca72a20f79d71af0058ddac1a0b35"
+      },
+      "body": {
+        "order_number": "SO-1042"
+      },
+      "expect": {
+        "error": "usage"
+      }
+    },
+    {
+      "name": "signed, but not an event: not JSON",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=db6441101488f43e591569399bb62364f8fd33557da19ba6bc4dfe6b306c9280"
+      },
+      "body": "hello",
+      "expect": {
+        "error": "payload"
+      }
+    },
+    {
+      "name": "signed, but not an event: empty",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=f85794b95a3d98c00dd7db6a30f95cbb292aee95d27afe9bccbf858cb6adc2ef"
+      },
+      "body": "",
+      "expect": {
+        "error": "payload"
+      }
+    },
+    {
+      "name": "signed, but not an event: not an object",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=efe033d6354f25cff89969b19e4480cb11b055503ba0a57fe8c528560fcbad65"
+      },
+      "body": "[]",
+      "expect": {
+        "error": "payload"
+      }
+    },
+    {
+      "name": "signed, but not an event: no event field",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=47108dd354316fc29b1665f5ec9704479f08e289339250ae7a08dfe6564066dd"
+      },
+      "body": "{\"order_number\":\"SO-1042\"}",
+      "expect": {
+        "error": "payload"
+      }
+    },
+    {
+      "name": "signed, but not an event: event is not a string",
+      "call": "unwrap",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=06f03ef395b5fb066baac4220c10b6970e598d00d2f40c93972ff0c4c5e9e36b"
+      },
+      "body": "{\"event\":1}",
+      "expect": {
+        "error": "payload"
+      }
+    },
+    {
+      "name": "tool request: JSON",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=47108dd354316fc29b1665f5ec9704479f08e289339250ae7a08dfe6564066dd"
+      },
+      "body": "{\"order_number\":\"SO-1042\"}",
+      "expect": {
+        "body": {
+          "order_number": "SO-1042"
+        }
+      }
+    },
+    {
+      "name": "tool request: JSON with a charset",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=dab1f9498729262702c767e926896c25e40e852080e4d3643128064077f80c9d"
+      },
+      "body": "{\"a\":1}",
+      "expect": {
+        "body": {
+          "a": 1
+        }
+      }
+    },
+    {
+      "name": "tool request: text stays text",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "text/plain",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=22e6c0fdcae8cd0ba953565415ff2d3e4e44ca5679fc6a2473ea0f615655ce92"
+      },
+      "body": "007",
+      "expect": {
+        "body": "007"
+      }
+    },
+    {
+      "name": "tool request: empty body",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=f85794b95a3d98c00dd7db6a30f95cbb292aee95d27afe9bccbf858cb6adc2ef"
+      },
+      "body": "",
+      "expect": {
+        "body": null
+      }
+    },
+    {
+      "name": "tool request: says JSON, is not",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=eb12cd44dcfc2c6415c22f2e42aa1738d8f1548bc459e5e9a7bd64d813e73122"
+      },
+      "body": "order SO-1042",
+      "expect": {
+        "error": "payload"
+      }
+    },
+    {
+      "name": "tool request: body tampered",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Fish-Webhook-Signature": "t=1796741400,v1=555a2eedfadfd04097661f47a436fbff987726cf54549523a7b2ae8628d358b3"
+      },
+      "body": "{\"order_number\":\"SO-1\"}",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "tool request: unsigned empty body",
+      "call": "verify",
+      "now": 1796741400,
+      "secret": "endpoint-secret-for-tests",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "",
+      "expect": {
+        "error": "signature"
+      }
+    },
+    {
+      "name": "captured from the platform: POST tool request",
+      "call": "verify",
+      "now": 1796741402,
+      "secret": "dGVzdC1zZWNyZXQtMS11c2VkLWFzLXRleHQ=",
+      "headers": {
+        "x-fish-webhook-signature": "t=1796741402,v1=1e56d4f52c989a1817bfc02da1453ec5d2dda903ba29e08bb32d8129ed460094",
+        "content-type": "application/json",
+        "user-agent": "platform-api-agent-webhook-test/1.0"
+      },
+      "body": "{\"order_number\": \"SO-1042\", \"note\": \"café ☕\"}",
+      "expect": {
+        "body": {
+          "order_number": "SO-1042",
+          "note": "café ☕"
+        }
+      }
+    },
+    {
+      "name": "captured from the platform: POST tool request, rotation, new secret",
+      "call": "verify",
+      "now": 1796741405,
+      "secret": "dGVzdC1zZWNyZXQtMi11c2VkLWFzLXRleHQ=",
+      "headers": {
+        "x-fish-webhook-signature": "t=1796741405,v1=efd99420884e3c7c8945d475521d26f8b6f2daceae420bcd4634d58fbb4aeeda,v1=ed00919fefc860279cea824fa84ea07ab05ae4d5f4e712b30a5688ee12ca91c1",
+        "content-type": "application/json",
+        "user-agent": "platform-api-agent-webhook-test/1.0"
+      },
+      "body": "{\"order_number\": \"SO-1042\", \"note\": \"café ☕\"}",
+      "expect": {
+        "body": {
+          "order_number": "SO-1042",
+          "note": "café ☕"
+        }
+      }
+    },
+    {
+      "name": "captured from the platform: POST tool request, rotation, old secret",
+      "call": "verify",
+      "now": 1796741405,
+      "secret": "dGVzdC1zZWNyZXQtMS11c2VkLWFzLXRleHQ=",
+      "headers": {
+        "x-fish-webhook-signature": "t=1796741405,v1=efd99420884e3c7c8945d475521d26f8b6f2daceae420bcd4634d58fbb4aeeda,v1=ed00919fefc860279cea824fa84ea07ab05ae4d5f4e712b30a5688ee12ca91c1",
+        "content-type": "application/json",
+        "user-agent": "platform-api-agent-webhook-test/1.0"
+      },
+      "body": "{\"order_number\": \"SO-1042\", \"note\": \"café ☕\"}",
+      "expect": {
+        "body": {
+          "order_number": "SO-1042",
+          "note": "café ☕"
+        }
+      }
+    },
+    {
+      "name": "captured from the platform: GET tool request",
+      "call": "verify",
+      "now": 1796741413,
+      "secret": "dGVzdC1zZWNyZXQtMS11c2VkLWFzLXRleHQ=",
+      "headers": {
+        "x-fish-webhook-signature": "t=1796741413,v1=496ee3456bbe2f38c0b06deb3bb71d40ce8debfed6a745d63deca166c80770c1",
+        "content-type": "application/json",
+        "user-agent": "platform-api-agent-webhook-test/1.0"
+      },
+      "body": "",
+      "expect": {
+        "body": null
+      }
+    },
+    {
+      "name": "captured from the platform: GET tool request, rotation, new secret",
+      "call": "verify",
+      "now": 1796741415,
+      "secret": "dGVzdC1zZWNyZXQtMi11c2VkLWFzLXRleHQ=",
+      "headers": {
+        "x-fish-webhook-signature": "t=1796741415,v1=d6438ad4110cf0e6b50b9160a2deeedf47e7cca1d6ca31d03ba1e690fc69df84,v1=77065849218ef25361f947492ad48b0624d13f0f4e1961e4019c09673d042cc6",
+        "content-type": "application/json",
+        "user-agent": "platform-api-agent-webhook-test/1.0"
+      },
+      "body": "",
+      "expect": {
+        "body": null
+      }
+    },
+    {
+      "name": "captured from the platform: GET tool request, rotation, old secret",
+      "call": "verify",
+      "now": 1796741415,
+      "secret": "dGVzdC1zZWNyZXQtMS11c2VkLWFzLXRleHQ=",
+      "headers": {
+        "x-fish-webhook-signature": "t=1796741415,v1=d6438ad4110cf0e6b50b9160a2deeedf47e7cca1d6ca31d03ba1e690fc69df84,v1=77065849218ef25361f947492ad48b0624d13f0f4e1961e4019c09673d042cc6",
+        "content-type": "application/json",
+        "user-agent": "platform-api-agent-webhook-test/1.0"
+      },
+      "body": "",
+      "expect": {
+        "body": null
+      }
+    }
+  ]
+}
