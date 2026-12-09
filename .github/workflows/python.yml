@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check that no generated file was edited by hand
+      - name: Check that the generated files match generated.sha256
         run: sha256sum --check --quiet generated.sha256
 
       - name: Install uv
