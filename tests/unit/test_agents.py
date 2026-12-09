@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from fishaudio import (
+    OMIT,
     APIConnectionError,
     APIError,
     APITimeoutError,
@@ -84,6 +85,7 @@ def waits(monkeypatch):
     return seconds
 
 
+NO_RESEND = RequestOptions(max_retries=0)
 CALL = {"agent_id": "a", "phone_number_id": "p", "to_number": "+14155550123"}
 QUEUED = (201, {"session_id": "s", "status": "queued"})
 IN_FLIGHT = (409, {"reason": "idempotency_key_conflict", "message": "in flight"})
@@ -301,6 +303,11 @@ class TestSending:
         assert request.headers["Content-Type"].startswith("multipart/form-data")
         assert request.content == f"--{boundary}--\r\n".encode()
 
+    def test_omit_as_a_body_sends_none(self):
+        api = API(200)
+        api.client().request("POST", "/x", body=OMIT)
+        assert api.requests[0].content == b""
+
     def test_a_path_as_text_is_not_uploaded_as_content(self):
         with pytest.raises(TypeError, match="Path"):
             API().client().request("POST", "/x", files={"source": "README.md"})
@@ -401,8 +408,15 @@ class TestReceiving:
         assert api.client().agents.delete("a") is None
         assert api.client().agents.delete("a") is None
 
-    async def test_an_error_with_a_cut_body_keeps_its_status(self):
+    async def test_a_cut_body_keeps_the_status_and_frees_the_connection(self):
+        streams = []
+
         class Cut(httpx.SyncByteStream, httpx.AsyncByteStream):
+            closed = False
+
+            def __init__(self):
+                streams.append(self)
+
             def __iter__(self):
                 yield b'{"message":'
                 raise httpx.ReadError("cut")
@@ -411,17 +425,27 @@ class TestReceiving:
                 yield b'{"message":'
                 raise httpx.ReadError("cut")
 
-        headers = {"Retry-After": "90", "X-Request-Id": "r1"}
+            def close(self):
+                self.closed = True
+
+            async def aclose(self):
+                self.closed = True
+
+        headers = [(b"Retry-After", b"90"), (b"X-Request-Id", b"r1"), (b"X", b"\xff")]
         api = API(
             httpx.Response(429, headers=headers, stream=Cut()),
             httpx.Response(429, headers=headers, stream=Cut()),
+            httpx.Response(200, stream=Cut()),
         )
         with pytest.raises(RateLimitError) as error:
             api.client().agents.sessions.get("s")
         assert (error.value.retry_after, error.value.request_id) == (90, "r1")
         with pytest.raises(RateLimitError):
             await api.async_client().agents.sessions.get("s")
-        assert len(api.requests) == 2
+        with pytest.raises(APIConnectionError):
+            api.client().agents.sessions.get("s", request_options=NO_RESEND)
+        assert len(api.requests) == 3
+        assert all(stream.closed for stream in streams)
 
     def test_the_fields_of_an_error(self):
         body = {

@@ -11,7 +11,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import IO, Any, Optional, TypeVar, Union
+from typing import IO, Any, NoReturn, Optional, TypeVar, Union
 from urllib.parse import quote
 
 import anyio
@@ -629,7 +629,7 @@ def _compose_message(
     return _status_phrase(response)
 
 
-def _raise_for_status(response: httpx.Response) -> None:
+def _raise_for_status(response: httpx.Response) -> NoReturn:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
     A body that is cut short is read as none, so the status still counts. A body
@@ -962,6 +962,8 @@ class BaseClientWrapper:
     ) -> tuple[str, dict[str, Any]]:
         """The path and the ``request`` arguments of every attempt of a
         ``send``."""
+        if body is OMIT:
+            body = None
         if body is not None and (form is not None or files is not None):
             raise TypeError("A request has a JSON body or a form, not both")
         kwargs: dict[str, Any] = {"params": _given(query, none=False)}
@@ -1094,8 +1096,8 @@ def _without_body(response: httpx.Response) -> httpx.Response:
         response.status_code,
         headers=[
             (name, value)
-            for name, value in response.headers.multi_items()
-            if name.lower() not in ("content-encoding", "content-length")
+            for name, value in response.headers.raw
+            if name.lower() not in (b"content-encoding", b"content-length")
         ],
         request=response.request,
     )
@@ -1232,22 +1234,28 @@ class ClientWrapper(BaseClientWrapper):
                 method, url, timeout=timeout, **kwargs
             )
             response = self._client.send(http_request, stream=True)
-            if response.is_success and not stream:
-                response.read()
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
-        if not response.is_success:
-            # The status counts, also when the body is cut short.
-            try:
-                response.read()
-            except httpx.TransportError:
-                response = _without_body(response)
-            finally:
-                response.close()
-            _raise_for_status(response)
+        if response.is_success:
+            if not stream:
+                try:
+                    response.read()
+                except httpx.TransportError as e:
+                    raise _transport_error(e) from e
+                finally:
+                    response.close()
+            return response
 
-        return response
+        # The status counts, also when the body is cut short.
+        try:
+            response.read()
+        except httpx.TransportError:
+            response.close()
+            response = _without_body(response)
+        finally:
+            response.close()
+        _raise_for_status(response)
 
     def send(
         self,
@@ -1425,22 +1433,28 @@ class AsyncClientWrapper(BaseClientWrapper):
                 method, url, timeout=timeout, **kwargs
             )
             response = await self._client.send(http_request, stream=True)
-            if response.is_success and not stream:
-                await response.aread()
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
-        if not response.is_success:
-            # The status counts, also when the body is cut short.
-            try:
-                await response.aread()
-            except httpx.TransportError:
-                response = _without_body(response)
-            finally:
-                await response.aclose()
-            _raise_for_status(response)
+        if response.is_success:
+            if not stream:
+                try:
+                    await response.aread()
+                except httpx.TransportError as e:
+                    raise _transport_error(e) from e
+                finally:
+                    await response.aclose()
+            return response
 
-        return response
+        # The status counts, also when the body is cut short.
+        try:
+            await response.aread()
+        except httpx.TransportError:
+            await response.aclose()
+            response = _without_body(response)
+        finally:
+            await response.aclose()
+        _raise_for_status(response)
 
     async def send(
         self,
