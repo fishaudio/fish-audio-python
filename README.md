@@ -754,7 +754,9 @@ Each kind of request has its own URL and signing secret:
 | Inbound call: `call.inbound` | `webhooks.conversation_init` in the agent's config | You choose it and set it as `secret` next to the URL | `unwrap()` |
 | Webhook tool | `url` of the tool | `client.agents.tools.rotate_signing_secret()` turns signing on and returns the secret, only this once | `verify()` |
 
-A change to the agent's config takes effect when you publish the agent. Without a secret the platform does not sign the request, and both functions refuse it. If you point all three at one route, give the tool a secret of its own, call `unwrap()` with the other secrets and, when it raises `WebhookSignatureError`, `verify()` with the tool's: the secret tells you what a request is, the content of a tool's body does not.
+A change to the agent's config takes effect when you publish the agent. Without a secret the platform does not sign the request, and both functions refuse it.
+
+All three can share one route. Give the tool a secret of its own. Call `unwrap()` with the other secrets first; if it raises `WebhookSignatureError`, call `verify()` with the tool's secret. Tell the requests apart by the secret that matched, not by the body: a tool's body can hold anything.
 
 <!-- example: skip needs a web framework and a request from the platform -->
 ```python
@@ -847,7 +849,13 @@ def webhooks():
 
 A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeout_seconds` in the config, at most 8) and then connects the call without your variables. It tries once more, at once, after a failed connection or an answer that is not 2xx, but not after a timeout. This request has no `event_id`.
 
-**Rotating a secret.** Accept both secrets, `secret=[new, old]`, from the change until two days after it; for webhooks and inbound calls, the change is when you publish the agent. The old secret alone is enough only while the platform still signs new calls with both: 24 hours by default for a tool (`previous_secret_expires_in_seconds`), and for webhooks and inbound calls only as long as you ask for (`keep_previous_secret_for_seconds`, counted from the config update). The new secret alone is not enough at first: a call that started before the change keeps using the old one only, for its tool requests and for its webhooks with all their retries. This is also true of `call.analyzed` when you run the analysis of such a call again later.
+**Rotating a secret.**
+
+1. Get the new secret. For webhooks and inbound calls, you choose it. For a tool, `rotate_signing_secret()` returns it; for 24 hours (`previous_secret_expires_in_seconds`) the platform signs new tool requests with both secrets, so the old one keeps working meanwhile.
+2. Let your server accept both: `secret=[new, old]`.
+3. For webhooks and inbound calls, set the new secret in the agent's config and publish the agent. To have the platform sign with both for a while, set `keep_previous_secret_for_seconds` (counted from the config update).
+4. Keep accepting both for two days after the change. A call that started before it keeps signing with the old secret only: its tool requests, its webhooks with all their retries, and `call.analyzed` when you run its analysis again later.
+5. Then accept only the new one: `secret=new`.
 
 ## Tracing
 
