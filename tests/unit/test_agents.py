@@ -1,5 +1,6 @@
 """What every method of ``client.agents`` relies on, on the generated methods."""
 
+import io
 import json
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
@@ -15,6 +16,7 @@ from fishaudio import (
     AsyncFishAudio,
     ConflictError,
     FishAudio,
+    RateLimitError,
     RequestOptions,
     ServerError,
     UnprocessableEntityError,
@@ -150,6 +152,21 @@ class TestResending:
         await api.async_client().agents.calls.create(**CALL, idempotency_key="mine")
         assert [r.headers["Idempotency-Key"] for r in api.requests] == ["mine"] * 2
 
+    def test_a_key_of_a_supplied_client_is_used(self):
+        api = API(QUEUED, QUEUED, QUEUED)
+        client = FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                headers={"Idempotency-Key": "job-1"},
+                transport=httpx.MockTransport(api),
+            ),
+        )
+        client.agents.calls.create(**CALL)
+        client.agents.calls.create(**CALL)
+        client.agents.calls.create(**CALL, idempotency_key="mine")
+        keys = [r.headers.get_list("Idempotency-Key") for r in api.requests]
+        assert keys == [["job-1"], ["job-1"], ["mine"]]
+
     @pytest.mark.parametrize(
         ("answer", "error"),
         [
@@ -171,11 +188,15 @@ class TestResending:
 
     def test_a_lost_write_says_that_it_may_have_been_done(self):
         lost, refused = httpx.ReadTimeout("slow"), httpx.ConnectError("refused")
-        api = API(lost, refused, lost)
+        api = API(lost, refused, lost, refused, refused, refused)
         agents = api.client().agents
         with pytest.raises(APITimeoutError, match="check before you send it again"):
             agents.delete("a")
-        for call in (lambda: agents.delete("a"), lambda: agents.sessions.get("s")):
+        for call in (
+            lambda: agents.delete("a"),
+            lambda: agents.sessions.get("s"),
+            lambda: agents.calls.create(**CALL),
+        ):
             with pytest.raises(APIConnectionError) as error:
                 call()
             assert "processed" not in str(error.value)
@@ -237,6 +258,27 @@ class TestSending:
         assert b'name="name"\r\n\r\nHours' in request.content
         assert b"folder_id" not in request.content
 
+    def test_a_form_is_labelled_multipart_whatever_the_client_says(self):
+        api = API((201, {}))
+        FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                headers={"Content-Type": "application/json"},
+                transport=httpx.MockTransport(api),
+            ),
+        ).agents.knowledge.sources.create(source=("hours.md", b"Hi"))
+        request = api.requests[0]
+        boundary = request.headers["Content-Type"].split("boundary=")[1]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert request.content.startswith(f"--{boundary}".encode())
+
+    @pytest.mark.parametrize("source", [b"FAQ", io.BytesIO(b"FAQ")])
+    def test_a_file_without_a_name_is_refused(self, source):
+        api = API()
+        with pytest.raises(TypeError, match=r'\("faq.md", content\)'):
+            api.client().agents.knowledge.sources.create(source=source)
+        assert not api.requests
+
     @pytest.mark.parametrize("agent_id", ["", " ", "..", None])
     def test_an_empty_id_is_refused(self, agent_id):
         with pytest.raises(ValueError, match="agent_id"):
@@ -250,6 +292,14 @@ class TestSending:
         request = api.requests[0]
         assert request.headers["Content-Type"].startswith("multipart/form-data")
         assert b'name="name"\r\n\r\nHours' in request.content
+
+    def test_a_form_without_any_part_is_still_multipart(self):
+        api = API(200)
+        api.client().request("PATCH", "/x", form={"name": None}, files={"f": None})
+        request = api.requests[0]
+        boundary = request.headers["Content-Type"].split("boundary=")[1]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert request.content == f"--{boundary}--\r\n".encode()
 
     def test_a_path_as_text_is_not_uploaded_as_content(self):
         with pytest.raises(TypeError, match="Path"):
@@ -351,6 +401,28 @@ class TestReceiving:
         assert api.client().agents.delete("a") is None
         assert api.client().agents.delete("a") is None
 
+    async def test_an_error_with_a_cut_body_keeps_its_status(self):
+        class Cut(httpx.SyncByteStream, httpx.AsyncByteStream):
+            def __iter__(self):
+                yield b'{"message":'
+                raise httpx.ReadError("cut")
+
+            async def __aiter__(self):
+                yield b'{"message":'
+                raise httpx.ReadError("cut")
+
+        headers = {"Retry-After": "90", "X-Request-Id": "r1"}
+        api = API(
+            httpx.Response(429, headers=headers, stream=Cut()),
+            httpx.Response(429, headers=headers, stream=Cut()),
+        )
+        with pytest.raises(RateLimitError) as error:
+            api.client().agents.sessions.get("s")
+        assert (error.value.retry_after, error.value.request_id) == (90, "r1")
+        with pytest.raises(RateLimitError):
+            await api.async_client().agents.sessions.get("s")
+        assert len(api.requests) == 2
+
     def test_the_fields_of_an_error(self):
         body = {
             "status": 422,
@@ -393,6 +465,11 @@ class TestPages:
         assert sessions.to_dict() == body
         with pytest.raises(AttributeError, match="items"):
             sessions.sessions  # noqa: B018
+
+    @pytest.mark.parametrize("body", [{"error": "misrouted"}, {"sessions": "x"}])
+    def test_a_page_without_its_list_is_an_api_error(self, body):
+        with pytest.raises(APIError, match='no list in "sessions"'):
+            API((200, body)).client().agents.sessions.list()
 
     def test_a_cursor_that_comes_back_ends_the_loop(self):
         api = API(page("1", after=5), page("2", after="a"))

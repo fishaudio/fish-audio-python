@@ -127,10 +127,21 @@ def no_content(response: httpx.Response) -> None:
             raise _unexpected(response) from None
 
 
-def parse_items(items: Any, model: type[M]) -> list[M]:
-    """Each of ``items`` as ``model``; one that is not an object is kept."""
+def parse_items(
+    response: httpx.Response, data: dict[str, Any], key: str, model: type[M]
+) -> list[M]:
+    """Each item of the list ``data[key]`` as ``model``; one that is not an
+    object is kept. A page without that list is not the API's answer."""
+    items = data.get(key)
     if not isinstance(items, list):
-        return []
+        request = response.request
+        raise APIError(
+            response.status_code,
+            f"{request.method} {request.url.path} answered "
+            f'{response.status_code} with no list in "{key}"',
+            response.text,
+            response.headers,
+        )
     return [model.model_validate(i) if isinstance(i, dict) else i for i in items]
 
 
