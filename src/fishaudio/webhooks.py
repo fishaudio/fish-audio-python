@@ -77,7 +77,7 @@ class WebhookEvent:
             ``CallAnalyzedEvent``, ``PhoneCallDialFinishedEvent`` or
             ``CallInboundEvent``. An event this version of the SDK has no model
             for is a plain ``APIModel``. Check the type with ``isinstance()``.
-            A field the model does not know is an attribute too, and
+            A field or a value the model does not know is kept:
             ``payload.to_dict()`` is the body exactly as it was sent.
     """
 
