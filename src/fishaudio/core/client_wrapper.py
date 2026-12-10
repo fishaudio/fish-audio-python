@@ -1289,7 +1289,8 @@ class ClientWrapper(BaseClientWrapper):
             request_options: Request-level overrides
 
         Raises:
-            APIError, APIConnectionError: As ``request``, for the last attempt
+            APIError: As ``request``, for the last attempt
+            APIConnectionError: As ``request``, for the last attempt
         """
         path, kwargs = self._prepare_send(
             path,
@@ -1488,7 +1489,8 @@ class AsyncClientWrapper(BaseClientWrapper):
             request_options: Request-level overrides
 
         Raises:
-            APIError, APIConnectionError: As ``request``, for the last attempt
+            APIError: As ``request``, for the last attempt
+            APIConnectionError: As ``request``, for the last attempt
         """
         path, kwargs = self._prepare_send(
             path,

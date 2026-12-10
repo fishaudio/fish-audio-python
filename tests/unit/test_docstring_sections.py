@@ -1,42 +1,57 @@
-"""The API reference is built from the docstrings by pydoc-markdown, whose
-Google processor starts a new entry at any line of an Args, Attributes or
-Raises section that reads as ``name: text``. A continuation line of that form
-shows up in the reference as an entry that does not exist."""
+"""The API reference is built from the docstrings by pydoc-markdown. Its Google
+processor reads a docstring line by line: after a section heading such as
+``Args:`` every line until the next heading is matched against its entry
+patterns, whatever its indentation, and a match starts a new entry. Only fenced
+code is skipped. A continuation line that matches shows up in the reference as
+an entry that does not exist."""
 
 import ast
-import re
 from pathlib import Path
+
+from pydoc_markdown.contrib.processors.google import GoogleProcessor
 
 import fishaudio
 
+# The sections whose every line at the entries' indentation must be an entry.
+ENTRY_SECTIONS = {
+    heading
+    for heading, kind in GoogleProcessor._keywords_map.items()
+    if kind in ("Arguments", "Attributes", "Raises")
+}
+
 SRC = Path(fishaudio.__file__).parent
-SECTIONS = ("Args:", "Arguments:", "Attributes:", "Raises:")
-# The forms of an entry in pydoc_markdown/contrib/processors/google.py.
-ENTRY = re.compile(r"^\S+:\s+\S|^\S+\s+\([^)]+\):\s+\S|^\S+\s+--\s+\S")
 
 
-def continuations_read_as_entries(doc: str) -> list[str]:
-    found, section, entry_indent = [], False, None
-    for line in doc.splitlines():
+def false_entries(doc: str) -> list[str]:
+    """Lines the processor reads as an entry although they are not written at
+    the indentation of the section's entries, and, in the sections of
+    arguments, attributes and exceptions, entries it does not read as one."""
+    found: list[str] = []
+    section, entry_indent, in_code = None, None, False
+    for line in doc.split("\n"):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            continue
         text = line.strip()
-        if not text:
+        if in_code or not text:
+            continue
+        if text in GoogleProcessor._keywords_map:
+            section, entry_indent = text, None
+            continue
+        if section is None:
             continue
         indent = len(line) - len(line.lstrip())
-        if text in SECTIONS:
-            section, entry_indent = True, None
-        elif not section:
-            continue
-        elif entry_indent is None:
+        if entry_indent is None:
             entry_indent = indent
-        elif indent < entry_indent:
-            section = text in SECTIONS
-            entry_indent = None
-        elif indent > entry_indent and ENTRY.match(text):
+        matched = any(p.match(text) for p in GoogleProcessor._param_res)
+        stray = matched and indent != entry_indent
+        unread = not matched and indent == entry_indent and section in ENTRY_SECTIONS
+        if stray or unread:
             found.append(text)
     return found
 
 
-def test_no_continuation_line_reads_as_an_entry() -> None:
+def test_no_docstring_line_becomes_a_false_entry() -> None:
     found = []
     for path in sorted(SRC.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -44,13 +59,12 @@ def test_no_continuation_line_reads_as_an_entry() -> None:
                 node,
                 (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
             ):
-                doc = ast.get_docstring(node, clean=False)
-                for text in continuations_read_as_entries(doc or ""):
-                    found.append(f"{path.relative_to(SRC)}: {text}")
+                doc = ast.get_docstring(node, clean=False) or ""
+                found += [f"{path.relative_to(SRC)}: {t}" for t in false_entries(doc)]
     assert found == []
 
 
-def test_the_check_sees_a_continuation_that_reads_as_an_entry() -> None:
+def test_a_continuation_that_matches_is_found() -> None:
     doc = """Do it.
 
     Args:
@@ -58,4 +72,44 @@ def test_the_check_sees_a_continuation_that_reads_as_an_entry() -> None:
             existed): no check.
         other: Fine
     """
-    assert continuations_read_as_entries(doc) == ["existed): no check."]
+    assert false_entries(doc) == ["existed): no check."]
+
+
+def test_a_dedented_line_after_the_entries_is_found() -> None:
+    doc = """Do it.
+
+    Args:
+        mode: How.
+
+    Note: the processor keeps reading the section here.
+    """
+    assert false_entries(doc) == ["Note: the processor keeps reading the section here."]
+
+
+def test_an_entry_the_processor_does_not_read_is_found() -> None:
+    doc = """Do it.
+
+    Args:
+        parameters:
+            https://example.org/schema/v4 Note: applies to all tools.
+
+    Raises:
+        APIError, APIConnectionError: When it fails.
+    """
+    assert false_entries(doc) == [
+        "parameters:",
+        "APIError, APIConnectionError: When it fails.",
+    ]
+
+
+def test_fenced_code_is_skipped() -> None:
+    doc = """Do it.
+
+    Example:
+        Call it so.
+
+        ```yaml
+            retries: 3
+        ```
+    """
+    assert false_entries(doc) == []
