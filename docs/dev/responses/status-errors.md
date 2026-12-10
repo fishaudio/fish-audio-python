@@ -17,7 +17,7 @@ An HTTP error status gives one error type, chosen by the status alone: the same 
 | 429 | `RateLimitError` | `RateLimitError` | `TooManyRequestsError` | `*RateLimitError` |
 | 5xx | `ServerError` | `ServerError` | `ServerError` | `*ServerError` |
 | Any other | `APIError` | `APIError` | `FishAudioError` | `*APIError` |
-| HTTP call, no response: connection failed or lost | `APIConnectionError` | `APIConnectionError` | `FishAudioError` with no `statusCode`; `FishAudioConnectionError` from `client.agents` and `client.request()` | none: the `net/http` error, wrapped; from `client.Agents` it also says, for a write, that the API may have processed it |
+| HTTP call, no response: connection failed or lost | `APIConnectionError` | `APIConnectionError` | `FishAudioError` with no `statusCode`; `FishAudioConnectionError` from `client.agents` and `client.request()` | the `net/http` error, wrapped; from `client.Agents` and `Client.Request` it is a `FishAudioError` and also says, for a write, that the API may have processed it |
 | HTTP call, no response in time | `APITimeoutError`, an `APIConnectionError` | `APITimeoutError` | `FishAudioTimeoutError` | none: a wrapped `net.Error` whose `Timeout()` is true; from `client.Agents`, an error for which `errors.Is(err, context.DeadlineExceeded)` and `Timeout()` are true |
 
 Go keeps the language's own errors for the last two rows. A new error type takes its target name in all three SDKs from the start. Where a name in use differs from the target, the target is added and the name in use stays as a deprecated alias until a major version. A change to this table is made in the three SDKs together.
