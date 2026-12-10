@@ -1,7 +1,7 @@
 """Response models that accept whatever the API sends."""
 
 import copy
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Optional, TypeVar
@@ -22,6 +22,9 @@ from typing_extensions import Self
 
 from fishaudio.exceptions import APIError
 
+HIDDEN = "**********"
+"""How a credential in a response is shown when the model is printed."""
+
 
 class APIModel(BaseModel):
     """A response object of the API.
@@ -37,6 +40,19 @@ class APIModel(BaseModel):
     )
 
     _body: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    def __repr_args__(self) -> Iterator[tuple[Optional[str], Any]]:
+        # A field declared with repr=False holds a credential (a signed URL, a
+        # token, a secret): printing or logging the model shows it masked, and
+        # the attribute, to_dict() and model_dump() keep the value.
+        shown = dict(super().__repr_args__())
+        for name, field in type(self).model_fields.items():
+            if not field.repr:
+                value = getattr(self, name, None)
+                yield name, value if value is None else HIDDEN
+            elif name in shown:
+                yield name, shown.pop(name)
+        yield from shown.items()
 
     def to_dict(self) -> dict[str, Any]:
         """The JSON object exactly as the API sent it, as a new dict."""
