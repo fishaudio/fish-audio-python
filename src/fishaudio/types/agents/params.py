@@ -346,15 +346,15 @@ class AgentReengagePatchParam(TypedDict, total=False):
     The follow-ups the agent makes while the caller stays silent, in order, 1 to 10
     steps. Used only while `enabled` is true. A new agent starts with two steps, after 8
     and 10 seconds. When the caller speaks, the sequence starts over from the first
-    step. Agents created before these settings existed keep their earlier behavior until
-    changed: follow-ups after 5 and 10 seconds, then a hangup 10 seconds later. Replaces
-    the whole list. Cannot be sent together with `schedule`.
+    step. Agents created before these settings existed keep their earlier behavior
+    until changed: follow-ups after 5 and 10 seconds, then a hangup 10 seconds later.
+    Replaces the whole list. Cannot be sent together with `schedule`.
     """
     exhausted_action: Optional[Union[Literal["wait", "hangup"], str]]
     """
     What happens when the last follow-up goes unanswered. `wait` (what a new agent
-    starts with): the agent stays quiet until hangup_after_seconds ends the call.
-    `hangup`: the agent hangs up after `exhausted_after_seconds` more seconds of
+    starts with): the agent stays quiet until hangup_after_seconds ends the
+    call. `hangup`: the agent hangs up after `exhausted_after_seconds` more seconds of
     silence. hangup_farewell_mode applies to either hangup. Agents created before this
     setting existed are on `hangup` until changed.
     """
@@ -414,8 +414,8 @@ class AgentTransferDestinationPatchParam(TypedDict, total=False):
     Destination for type `sip`: the SIP address to transfer the call to, written
     `sip:user@host[:port][;transport=udp|tcp|tls]`, for example
     `sip:support@pbx.example.com`. The host must be a public domain name or IP address,
-    and a `sips:` URI uses TLS. The URI holds only the address, in at most 512
-    characters: a password, headers or any other parameter is rejected, so use
+    and a `sips:` URI uses TLS. The URI holds only the address, in at most
+    512 characters: a password, headers or any other parameter is rejected, so use
     `auth_username` and `auth_password` for credentials and `headers` for SIP headers.
     Dynamic variables are not supported in the URI.
     """
@@ -1012,8 +1012,8 @@ class AgentCreateTemplateParam(TypedDict, total=False):
     """
     version: Optional[int]
     """
-    The template version you read. Optional. Only the latest version is supported for
-    now: when sent it must equal the template's current version, else 409 with the
+    The template version you read. Optional. Only the latest version is supported
+    for now: when sent it must equal the template's current version, else 409 with the
     current version in the message. Reading and creating from an earlier version will be
     supported later.
     """
@@ -1274,10 +1274,10 @@ class AgentSessionOverridesParam(TypedDict, total=False):
     first_message_prompt: Optional[str]
     first_message_start: Optional[Union[Literal["agent_first", "wait_for_caller"], str]]
     """
-    When the opener plays in this session instead of the agent's
-    `prompt.first_message_start`: `agent_first` or `wait_for_caller`. Rides the same
-    `first_message` override switch. `wait_for_caller` is rejected with 422 when the
-    agent's opener is off and the session brings no `first_message` or
+    When the opener plays in this session instead of the
+    agent's `prompt.first_message_start`: `agent_first` or `wait_for_caller`. Rides the
+    same `first_message` override switch. `wait_for_caller` is rejected with 422 when
+    the agent's opener is off and the session brings no `first_message` or
     `first_message_prompt`.
     """
     first_message_max_wait_ms: Optional[int]
@@ -1459,9 +1459,9 @@ class AgentTestToolMockParam(TypedDict, total=False):
 
 class AgentTestToolMocksParam(TypedDict, total=False):
     """
-    all: every tool answers from a mock, except real_tools, which run for real.
-    selected: only the listed tools do, the rest follow fallback. none: every tool hits
-    its real endpoint.
+    all: every tool answers from a mock, except real_tools, which run for
+    real. selected: only the listed tools do, the rest follow fallback. none: every tool
+    hits its real endpoint.
     """
 
     strategy: Union[Literal["all", "selected", "none"], str]

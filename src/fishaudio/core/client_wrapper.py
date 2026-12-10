@@ -35,7 +35,14 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
-from .models import M, json_object, parse_items
+from .models import (
+    M,
+    _endpoint,
+    _operation,
+    _record_operation,
+    json_object,
+    parse_items,
+)
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
 from .request_options import RequestOptions
@@ -629,6 +636,30 @@ def _compose_message(
     return _status_phrase(response)
 
 
+def _shown_location(location: str, request_url: httpx.URL) -> str:
+    """A redirect's ``Location`` as a message shows it: resolved against the
+    request's URL as httpx resolves a redirect; for http and https only the
+    scheme, host, port and path, as the user info, query and fragment can
+    hold credentials (signed URLs, tokens); ``a <scheme>: address`` for any
+    other scheme; ``an address that is not a URL`` for one that does not
+    resolve or has no host. At most 300 characters."""
+    try:
+        url = request_url.join(location)
+        if url.scheme not in ("http", "https"):
+            shown = f"a {url.scheme}: address"
+        elif not url.host:
+            shown = "an address that is not a URL"
+        else:
+            port = f":{url.port}" if url.port is not None else ""
+            # The path as sent, still percent-encoded: decoding it would put
+            # control characters in the message and change its meaning.
+            path = url.raw_path.split(b"?", 1)[0].decode("ascii")
+            shown = f"{url.scheme}://{url.host}{port}{path}"
+    except Exception:  # noqa: BLE001 - any failure means it is no URL
+        shown = "an address that is not a URL"
+    return f"{shown[:299]}…" if len(shown) > 300 else shown
+
+
 def _raise_for_status(response: httpx.Response) -> NoReturn:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
@@ -637,16 +668,22 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
 
     The message is ``_error_message``: one bounded line, from the API's own
     message, its validation entries' ``loc`` and ``msg``, the text of a
-    plain-text or HTML body, or the status phrase. ``body`` is always the full text
-    as received.
+    plain-text or HTML body, or the status phrase. A redirect with a
+    ``Location`` names the operation and where it goes instead: the SDK does
+    not follow it. ``body`` is always the full text as received.
     """
     data, text, parsed = _read_error_body(response)
-    raise _api_error(
-        response.status_code,
-        _error_message(response, data, text, parsed),
-        text,
-        response.headers,
-    )
+    location = response.headers.get("location")
+    if 300 <= response.status_code < 400 and location is not None:
+        # As in the Go and TypeScript SDKs.
+        shown = _shown_location(location, response.request.url)
+        message = (
+            f"{_fit([_endpoint(response)], _MESSAGE_LIMIT)} is redirected to "
+            f"{shown}, which the SDK does not follow. Check base_url."
+        )
+    else:
+        message = _error_message(response, data, text, parsed)
+    raise _api_error(response.status_code, message, text, response.headers)
 
 
 def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
@@ -804,6 +841,20 @@ def _check_headers(headers: Mapping[str, Any]) -> None:
             )
 
 
+def _sendable_api_key(api_key: str) -> str:
+    """``api_key`` without the whitespace around it, as it can be sent. A key
+    read from a file or an environment variable often ends with a newline;
+    httpx and h11 refuse a value they cannot send with an error that prints
+    the whole Authorization header."""
+    api_key = api_key.strip()
+    if not _HEADER_VALUE.fullmatch(api_key):
+        raise ValueError(
+            "The API key has a line break or a character that is not ASCII. "
+            "Copy it again from https://fish.audio/app/api-keys"
+        )
+    return api_key
+
+
 class BaseClientWrapper:
     """Base wrapper with shared logic for sync/async clients."""
 
@@ -815,19 +866,12 @@ class BaseClientWrapper:
         api_key: Optional[str] = None,
         base_url: str = "https://api.fish.audio",
     ):
-        # Without the whitespace around it: a key read from a file or an
-        # environment variable often ends with a newline, which httpx refuses
-        # with an error that prints the whole Authorization header.
         self.api_key = (api_key or os.getenv("FISH_API_KEY") or "").strip()
         if not self.api_key:
             raise ValueError(
                 "API key must be provided either as argument or via FISH_API_KEY environment variable"
             )
-        if not _HEADER_VALUE.fullmatch(self.api_key):
-            raise ValueError(
-                "The API key has a line break or a character that is not ASCII. "
-                "Copy it again from https://fish.audio/app/api-keys"
-            )
+        self.api_key = _sendable_api_key(self.api_key)
         self.base_url = base_url
 
     @property
@@ -966,7 +1010,12 @@ class BaseClientWrapper:
             body = None
         if body is not None and (form is not None or files is not None):
             raise TypeError("A request has a JSON body or a form, not both")
-        kwargs: dict[str, Any] = {"params": _given(query, none=False)}
+        kwargs: dict[str, Any] = {}
+        params = _given(query, none=False)
+        if params:
+            # Without params httpx keeps a query in the client's base_url, as
+            # request() does.
+            kwargs["params"] = params
         if body is not None:
             kwargs["json"] = _given(body) if isinstance(body, dict) else body
         if form is not None:
@@ -1110,14 +1159,21 @@ def _reached(error: FishAudioError) -> bool:
     )
 
 
-def _warn_if_processed(error: FishAudioError, reached: bool) -> None:
+_READS = ("GET", "HEAD", "OPTIONS")
+
+
+def _warn_if_processed(error: FishAudioError, method: str, reached: bool) -> None:
     """Add to the message of a lost connection that the write may have been
-    done, unless no attempt reached the API."""
-    if isinstance(error, APIConnectionError) and reached:
+    done, unless the call is a read or no attempt reached the API."""
+    if (
+        isinstance(error, APIConnectionError)
+        and reached
+        and method.upper() not in _READS
+    ):
         advice = (
             "The API may have processed the request: check before you send it again."
         )
-        error.args = (f"{error}. {advice}",)
+        error.args = (f"{str(error).rstrip('.')}. {advice}",)
 
 
 def _list_options(
@@ -1233,6 +1289,7 @@ class ClientWrapper(BaseClientWrapper):
             http_request = self._client.build_request(
                 method, url, timeout=timeout, **kwargs
             )
+            _record_operation(http_request, path)
             response = self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
@@ -1289,8 +1346,10 @@ class ClientWrapper(BaseClientWrapper):
             request_options: Request-level overrides
 
         Raises:
-            APIError, APIConnectionError: As ``request``, for the last attempt
+            APIError: As ``request``, for the last attempt
+            APIConnectionError: As ``request``, for the last attempt
         """
+        operation = path
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1308,15 +1367,15 @@ class ClientWrapper(BaseClientWrapper):
         reached = False
         while True:
             try:
-                return self.request(
-                    method, path, request_options=request_options, **kwargs
-                )
+                with _operation(operation):
+                    return self.request(
+                        method, path, request_options=request_options, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
-                    if retry != "read":
-                        _warn_if_processed(error, reached)
+                    _warn_if_processed(error, method, reached)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1432,6 +1491,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             http_request = self._client.build_request(
                 method, url, timeout=timeout, **kwargs
             )
+            _record_operation(http_request, path)
             response = await self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
@@ -1488,8 +1548,10 @@ class AsyncClientWrapper(BaseClientWrapper):
             request_options: Request-level overrides
 
         Raises:
-            APIError, APIConnectionError: As ``request``, for the last attempt
+            APIError: As ``request``, for the last attempt
+            APIConnectionError: As ``request``, for the last attempt
         """
+        operation = path
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1507,15 +1569,15 @@ class AsyncClientWrapper(BaseClientWrapper):
         reached = False
         while True:
             try:
-                return await self.request(
-                    method, path, request_options=request_options, **kwargs
-                )
+                with _operation(operation):
+                    return await self.request(
+                        method, path, request_options=request_options, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
-                    if retry != "read":
-                        _warn_if_processed(error, reached)
+                    _warn_if_processed(error, method, reached)
                     raise
             await anyio.sleep(delay)
             resent += 1

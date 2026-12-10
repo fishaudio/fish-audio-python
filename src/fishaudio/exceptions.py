@@ -147,8 +147,8 @@ class FishAudioError(Exception):
     """Base exception for all Fish Audio SDK errors.
 
     Attributes:
-        trace_id: The ``x-fish-trace-id`` of the response the error belongs
-            to: the error response, or the handshake of the WebSocket session
+        trace_id: The ``x-fish-trace-id`` of the response the error belongs to,
+            which is the error response or the handshake of the WebSocket session
             it happened in. Quote it when you contact support. None when
             there was no response (the connection failed) or the server sent
             none.

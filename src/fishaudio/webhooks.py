@@ -72,7 +72,7 @@ class WebhookEvent:
 
     Attributes:
         kind: The event's name, ``payload.event``. The platform can add
-            events: ignore the ones you do not handle.
+            new events, so ignore the ones you do not handle.
         payload: The body as the model of its event: ``CallEndedEvent``,
             ``CallAnalyzedEvent``, ``PhoneCallDialFinishedEvent`` or
             ``CallInboundEvent``. An event this version of the SDK has no model

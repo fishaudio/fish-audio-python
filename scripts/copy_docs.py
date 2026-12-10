@@ -47,7 +47,7 @@ def html_comments_to_mdx(content: str) -> str:
     Rewrite HTML comments as MDX comments.
 
     MDX does not accept ``<!-- ... -->``: a page that contains one does not
-    build. The README carries such comments (the markers of the docs
+    build. The guide (docs/guide.md) carries such comments (the markers of the docs
     repository's examples check), so they are rewritten as ``{/* ... */}``,
     which MDX accepts and that check reads the same way.
 
@@ -63,6 +63,132 @@ def html_comments_to_mdx(content: str) -> str:
         content,
         flags=re.DOTALL,
     )
+
+
+# HTML that the pages may carry on purpose: pydoc-markdown's anchors and the
+# README's logo. Any other "<" is text.
+_HTML_TAG = re.compile(
+    r"</?(?:a|picture|source|img|br|p|div|sup|sub|kbd|span)(?=[\s/>])[^<>]*>"
+)
+# MDX has no indented code blocks, so a fence counts at any indentation, in a
+# block quote and after a list marker (the examples in docstrings sit inside
+# list items).
+_FENCE = re.compile(r"^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})")
+
+
+def _escape_text(text: str) -> str:
+    """Escape one paragraph of Markdown, leaving its code spans as they are."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and i + 1 < len(text):
+            out.append(text[i : i + 2])
+            i += 2
+        elif c == "`":
+            run = len(text) - i - len(text[i:].lstrip("`"))
+            closing = re.compile(r"(?<!`)" + "`" * run + r"(?!`)")
+            end = closing.search(text, i + run)
+            if end:
+                out.append(text[i : end.end()])
+                i = end.end()
+            else:
+                out.append("`" * run)
+                i += run
+        elif c in "{}":
+            out.append("\\" + c)
+            i += 1
+        elif c == "<":
+            if text.startswith("<!--", i):
+                end = text.find("-->", i)
+                end = len(text) if end < 0 else end + 3
+                out.append(text[i:end])
+                i = end
+                continue
+            link = re.compile(r"<(https?://[^\s<>]+)>").match(text, i)
+            if link and text.endswith("](", 0, i):
+                # The destination of a Markdown link, [text](<url>): MDX reads
+                # it as Markdown.
+                out.append(link.group(0))
+                i = link.end()
+                continue
+            tag = _HTML_TAG.match(text, i)
+            if link:
+                url = link.group(1)
+                label = url.replace("{", "\\{").replace("}", "\\}")
+                out.append(f"[{label}](<{url}>)")
+                i = link.end()
+            elif tag:
+                out.append(tag.group(0))
+                i = tag.end()
+            else:
+                out.append("\\<")
+                i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def escape_mdx(content: str) -> str:
+    """
+    Escape the characters that MDX reads as code in Markdown text.
+
+    The pages are written as Markdown but published as MDX, where ``{...}`` is
+    a JavaScript expression and ``<name>`` a component. Docstrings say
+    ``{{placeholders}}``, ``{agent_id}`` and ``<provider_key>``: as they are,
+    the page does not compile, and the docs site drops parts of it. Outside
+    code blocks and code spans, ``{`` and ``}`` become ``\\{`` and ``\\}``, and
+    a ``<`` that starts no allowed HTML tag becomes ``\\<``; ``<https://...>``
+    becomes a Markdown link. Code is left as it is.
+
+    Args:
+        content: Markdown content
+
+    Returns:
+        Content that MDX reads as the same text
+    """
+    lines = content.split("\n")
+    out: list[str] = []
+    text: list[str] = []
+    fence: str | None = None
+
+    def flush() -> None:
+        # A code span does not cross a blank line, so each paragraph is one unit.
+        paragraph: list[str] = []
+        for line in text + [""]:
+            if line.strip():
+                paragraph.append(line)
+            else:
+                if paragraph:
+                    out.extend(_escape_text("\n".join(paragraph)).split("\n"))
+                    paragraph = []
+                out.append(line)
+        out.pop()
+        text.clear()
+
+    for line in lines:
+        m = _FENCE.match(line)
+        if fence is None:
+            # A backtick fence cannot have a backtick after it on its line:
+            # ```x``` is a code span in a paragraph.
+            if m and not (m.group(1)[0] == "`" and "`" in line[m.end() :]):
+                flush()
+                fence = m.group(1)
+                out.append(line)
+            else:
+                text.append(line)
+        else:
+            out.append(line)
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and not line[m.end() :].strip()
+            ):
+                fence = None
+    flush()
+    return "\n".join(out)
 
 
 def copy_file_with_extension_change(
@@ -102,9 +228,9 @@ def copy_files_from_directory(
         return
 
     print(f"Copying files from {source_dir} to {dest_dir}")
-    for file in source_dir.glob(pattern):
+    for file in sorted(source_dir.glob(pattern)):
         dest = dest_dir / file.with_suffix(new_extension).name
-        shutil.copy2(file, dest)
+        dest.write_text(escape_mdx(file.read_text(encoding="utf-8")), encoding="utf-8")
         print(f"  ✓ {file.name} -> {dest.name}")
 
 
@@ -167,7 +293,7 @@ def copy_docs(sdk_root: Path, docs_root: Path) -> None:
         index_file,
         python_sdk_dir,
         lambda content: add_frontmatter(
-            html_comments_to_mdx(content),
+            html_comments_to_mdx(escape_mdx(content)),
             title="Overview",
             description="Fish Audio Python SDK for text-to-speech and voice cloning",
             icon="python",
