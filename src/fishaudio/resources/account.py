@@ -61,6 +61,9 @@ class AccountClient:
         """
         Get package information.
 
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
         Args:
             request_options: Request-level overrides
 
@@ -74,9 +77,10 @@ class AccountClient:
             print(f"Balance: {package.balance}/{package.total}")
             ```
         """
-        response = self._client.request(
+        response = self._client.send(
             "GET",
             "/wallet/self/package",
+            retry="read",
             request_options=request_options,
         )
         return Package.model_validate(json_object(response))
@@ -136,6 +140,9 @@ class AsyncAccountClient:
         """
         Get package information (async).
 
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
         Args:
             request_options: Request-level overrides
 
@@ -149,9 +156,10 @@ class AsyncAccountClient:
             print(f"Balance: {package.balance}/{package.total}")
             ```
         """
-        response = await self._client.request(
+        response = await self._client.send(
             "GET",
             "/wallet/self/package",
+            retry="read",
             request_options=request_options,
         )
         return Package.model_validate(json_object(response))

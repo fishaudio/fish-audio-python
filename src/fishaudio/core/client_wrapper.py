@@ -1010,7 +1010,12 @@ class BaseClientWrapper:
             body = None
         if body is not None and (form is not None or files is not None):
             raise TypeError("A request has a JSON body or a form, not both")
-        kwargs: dict[str, Any] = {"params": _given(query, none=False)}
+        kwargs: dict[str, Any] = {}
+        params = _given(query, none=False)
+        if params:
+            # Without params httpx keeps a query in the client's base_url, as
+            # request() does.
+            kwargs["params"] = params
         if body is not None:
             kwargs["json"] = _given(body) if isinstance(body, dict) else body
         if form is not None:
@@ -1154,14 +1159,21 @@ def _reached(error: FishAudioError) -> bool:
     )
 
 
-def _warn_if_processed(error: FishAudioError, reached: bool) -> None:
+_READS = ("GET", "HEAD", "OPTIONS")
+
+
+def _warn_if_processed(error: FishAudioError, method: str, reached: bool) -> None:
     """Add to the message of a lost connection that the write may have been
-    done, unless no attempt reached the API."""
-    if isinstance(error, APIConnectionError) and reached:
+    done, unless the call is a read or no attempt reached the API."""
+    if (
+        isinstance(error, APIConnectionError)
+        and reached
+        and method.upper() not in _READS
+    ):
         advice = (
             "The API may have processed the request: check before you send it again."
         )
-        error.args = (f"{error}. {advice}",)
+        error.args = (f"{str(error).rstrip('.')}. {advice}",)
 
 
 def _list_options(
@@ -1362,8 +1374,7 @@ class ClientWrapper(BaseClientWrapper):
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
-                    if retry != "read":
-                        _warn_if_processed(error, reached)
+                    _warn_if_processed(error, method, reached)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1564,8 +1575,7 @@ class AsyncClientWrapper(BaseClientWrapper):
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
-                    if retry != "read":
-                        _warn_if_processed(error, reached)
+                    _warn_if_processed(error, method, reached)
                     raise
             await anyio.sleep(delay)
             resent += 1
