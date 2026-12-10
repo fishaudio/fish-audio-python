@@ -15,6 +15,7 @@ from fishaudio import (
     AsyncFishAudio,
     BadRequestError,
     FishAudio,
+    NotFoundError,
     ServerError,
 )
 from fishaudio.core import RequestOptions
@@ -59,13 +60,14 @@ def _wire(request: httpx.Request) -> tuple[Any, ...]:
         str(request.url),
         sorted(request.headers.multi_items()),
         request.read(),
+        request.extensions.get("timeout"),
     )
 
 
 OPTIONS = [
     None,
     RequestOptions(
-        timeout=5.0,
+        timeout=7.5,  # not the client's
         additional_headers={"X-Extra": "1", "model": "s1"},
         additional_query_params={"q": "1"},
     ),
@@ -94,7 +96,8 @@ async def test_a_moved_call_sends_what_it_sent_before(
     sent, sync, a = _clients(lambda r: httpx.Response(200, json=PACKAGE))
     for client in (sync, a):
         await _run(old(client._client_wrapper, options))
-        await _run(new(client, options))
+        result = await _run(new(client, options))
+        assert (result.id, result.balance) == ("p", 5)
     assert len(sent) == 4
     assert _wire(sent[0]) == _wire(sent[1])
     assert _wire(sent[2]) == _wire(sent[3])
@@ -178,7 +181,7 @@ async def test_a_moved_read_is_not_sent_again_after(
         assert len(sent) == 1
 
 
-@pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
 async def test_a_read_sent_once_does_not_say_it_may_have_been_processed(
     method: str,
 ) -> None:
@@ -204,3 +207,38 @@ async def test_a_lost_write_says_it_may_have_been_processed_once() -> None:
     with pytest.raises(APIConnectionError) as caught:
         await a._client_wrapper.send("POST", "/w", body={})
     assert str(caught.value) == expected
+
+
+async def test_a_query_in_the_base_url_is_kept_as_before() -> None:
+    sent: list[httpx.Request] = []
+    transport = httpx.MockTransport(
+        lambda r: sent.append(r) or httpx.Response(200, json=PACKAGE)
+    )
+    base = "https://x/base?tenant=abc"
+    client = FishAudio(
+        api_key="k", httpx_client=httpx.Client(transport=transport, base_url=base)
+    )
+    client._client_wrapper.request("GET", "/wallet/self/package")
+    client.account.get_package()
+    assert str(sent[0].url) == str(sent[1].url)
+
+
+@pytest.mark.parametrize("call", MOVED)
+async def test_a_moved_read_keeps_the_error_it_raised(call: str) -> None:
+    new, old, _ = MOVED[call]
+    failure = httpx.Response(
+        404, headers={"x-fish-trace-id": "t-1"}, json={"message": "No package"}
+    )
+    _, sync, a = _clients(_sequence(failure, failure))
+    errors = []
+    for run in (lambda: old(sync._client_wrapper, None), lambda: new(sync, None)):
+        with pytest.raises(NotFoundError) as caught:
+            run()
+        errors.append(caught.value)
+    before, after = errors
+    assert (str(after), after.status, after.body, after.trace_id) == (
+        str(before),
+        before.status,
+        before.body,
+        before.trace_id,
+    )
