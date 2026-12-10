@@ -38,7 +38,7 @@ from fishaudio import (
     RequestOptions,
     ServerError,
 )
-from fishaudio.types import ReferenceAudio, Voice
+from fishaudio.types import Prosody, ReferenceAudio, Voice
 
 BASE = "https://eu.example"
 VOICE = {
@@ -688,6 +688,25 @@ class TestMessagePackBodyFields:
         sent = ormsgpack.unpackb(api.last.content)
         assert sent["audio"] == b"\x09"
         assert sent["n"] == 1.5
+
+    @ASYNC
+    async def test_asr_bytearray_goes_as_bytes(self, monkeypatch, is_async):
+        api = API(monkeypatch, ASR_REPLY)
+        options = {"additional_body_params": {"audio": bytearray(b"\x07")}}
+        await _run(
+            _client(is_async).asr.transcribe(
+                audio=b"\x01", model="transcribe-2-pro", request_options=options
+            )
+        )
+        assert ormsgpack.unpackb(api.last.content)["audio"] == b"\x07"
+
+    @ASYNC
+    async def test_tts_model_value_goes_as_its_fields(self, monkeypatch, is_async):
+        api = API(monkeypatch)
+        options = {"additional_body_params": {"prosody": Prosody(speed=1.5)}}
+        await _run(_client(is_async).tts.convert(text="hi", request_options=options))
+        sent = ormsgpack.unpackb(api.last.content)["prosody"]
+        assert sent == Prosody(speed=1.5).model_dump(exclude_none=True)
 
     @ASYNC
     @pytest.mark.parametrize("name", BODY_NAMES)

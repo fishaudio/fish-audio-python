@@ -17,7 +17,6 @@ from urllib.parse import quote
 import anyio
 import httpx
 import ormsgpack
-import pydantic
 
 from fishaudio._version import __version__
 from fishaudio.exceptions import (
@@ -1139,8 +1138,6 @@ def _msgpack_body(
         try:
             if encode is not None:
                 value = encode(name, value)
-            elif isinstance(value, pydantic.BaseModel):
-                value = value.model_dump(exclude_none=True)
             ormsgpack.packb(value)
         except (TypeError, ValueError, ormsgpack.MsgpackEncodeError) as e:
             raise TypeError(f"{option}: field {name!r} cannot be sent: {e}") from e
