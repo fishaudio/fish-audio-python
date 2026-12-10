@@ -474,6 +474,7 @@ class TestReceiving:
         ("../login", "https://api.test/v1/login"),
         ("//cdn.test/x", "https://cdn.test/x"),
         ("https://cdn.test//files/a", "https://cdn.test//files/a"),
+        ("/a%0Ab%09c%1B%5B31m%3Fq%23f", "https://api.test/a%0Ab%09c%1B%5B31m%3Fq%23f"),
         ("https://cdn.test//[/x", "https://cdn.test//[/x"),
         ("/" + "a" * 400, "https://api.test/" + "a" * (299 - 17) + "…"),
     )
@@ -487,6 +488,7 @@ class TestReceiving:
             "dot-dot",
             "no-scheme",
             "double-slash",
+            "encoded",
             "bracket",
             "long",
         ],

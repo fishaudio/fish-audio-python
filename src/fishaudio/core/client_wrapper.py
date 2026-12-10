@@ -651,7 +651,10 @@ def _shown_location(location: str, request_url: httpx.URL) -> str:
             shown = "an address that is not a URL"
         else:
             port = f":{url.port}" if url.port is not None else ""
-            shown = f"{url.scheme}://{url.host}{port}{url.path}"
+            # The path as sent, still percent-encoded: decoding it would put
+            # control characters in the message and change its meaning.
+            path = url.raw_path.split(b"?", 1)[0].decode("ascii")
+            shown = f"{url.scheme}://{url.host}{port}{path}"
     except Exception:  # noqa: BLE001 - any failure means it is no URL
         shown = "an address that is not a URL"
     return f"{shown[:299]}…" if len(shown) > 300 else shown
