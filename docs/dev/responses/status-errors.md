@@ -1,0 +1,54 @@
+# Status errors
+
+## Rule
+
+An HTTP error status gives one error type, chosen by the status alone: the same for every endpoint and method, and the same when a WebSocket handshake is refused with that status. Errors on an open WebSocket connection are not covered here. Every type in the status rows is a `FishAudioError`. A caller matches a type with `isinstance`, `instanceof` or Go's `errors.As`: a refused handshake may give a subclass (Python) or a wrapper (Go).
+
+| Status | Target name | Python | TypeScript | Go |
+| --- | --- | --- | --- | --- |
+| 400 | `BadRequestError` | `BadRequestError` | `BadRequestError` | `*BadRequestError` |
+| 401 | `AuthenticationError` | `AuthenticationError` | `UnauthorizedError` | `*AuthenticationError` |
+| 402 | `PaymentRequiredError` | `PaymentRequiredError` | `PaymentRequiredError` | `*PaymentRequiredError` |
+| 403 | `PermissionDeniedError` | `PermissionError` | `ForbiddenError` | `*PermissionError` |
+| 404 | `NotFoundError` | `NotFoundError` | `NotFoundError` | `*NotFoundError` |
+| 409 | `ConflictError` | `ConflictError` | `ConflictError` | `*APIError` |
+| 422 | `UnprocessableEntityError` | `UnprocessableEntityError` | `UnprocessableEntityError` | `*ValidationError` |
+| 425 | none: `APIError` | `APIError` | `TooEarlyError` | `*APIError` |
+| 429 | `RateLimitError` | `RateLimitError` | `TooManyRequestsError` | `*RateLimitError` |
+| 5xx | `ServerError` | `ServerError` | `ServerError` | `*ServerError` |
+| Any other | `APIError` | `APIError` | `FishAudioError` | `*APIError` |
+| HTTP call, no response: connection failed or lost | `APIConnectionError` | `APIConnectionError` | `FishAudioError` with no `statusCode`; `FishAudioConnectionError` from `client.agents` and `client.request()` | none: the `net/http` error, wrapped |
+| HTTP call, no response in time | `APITimeoutError`, an `APIConnectionError` | `APITimeoutError` | `FishAudioTimeoutError` | none: a wrapped `net.Error` whose `Timeout()` is true |
+
+Go keeps the language's own errors for the last two rows. A new error type takes its target name in all three SDKs from the start. Where a name in use differs from the target, the target is added and the name in use stays as a deprecated alias until a major version. A change to this table is made in the three SDKs together.
+
+The SDK itself sends a failed HTTP call again at most twice by default, after a wait:
+
+| HTTP calls | Python | TypeScript | Go |
+| --- | --- | --- | --- |
+| Text to speech, speech to text, voices, account | never | on 408, 429 and 5xx, whatever the method | never |
+| `client.agents` reads and `client.request("GET")` | on 408, 429, 5xx and a lost connection | as Python | no such calls |
+| `agents.calls.create` | as a read, with one `Idempotency-Key`, and also on a 409 with reason `idempotency_key_conflict` | as Python | no such call |
+| Other writes, other `client.request()` methods | never | never | no such calls |
+
+A call with no response in time is not sent again. In TypeScript, a connect timeout of `client.agents` and `client.request()` counts as a lost connection.
+
+## Language differences
+
+| | Python | TypeScript | Go |
+| --- | --- | --- | --- |
+| Catch any status error | `APIError` | `FishAudioError` with a `statusCode`; there is no `APIError` | `errors.As(err, &apiErr)` with `*APIError` |
+| Status | `status` | `statusCode` | `StatusCode` |
+
+## Verification
+
+| | Python (`tests/unit/`) | TypeScript (`tests/`) | Go |
+| --- | --- | --- | --- |
+| 400–404, 422, 429, 5xx, any other | `test_error_mapping.py`: `test_http_status_raises_its_class` | `http-errors.test.ts`: "%i is a %O with the API's reason", "keeps a text body in body, gives the status phrase, and another status as FishAudioError" | `errors_test.go`: `TestNewAPIError`; `errors_status_types_test.go`: `TestNewAPIError_OtherStatusesUnchanged` (400–599) |
+| Refused handshake | `test_error_mapping.py`: `test_refused_handshake_raises_the_same_class` | `tts-realtime-errors.test.ts`: "maps %i to its class, exactly as realtime speech-to-text does" | `errors_status_types_test.go`: `TestStatusTypes_EveryPath` (400, 402); `error_header_test.go`: `TestStreamWebSocket_RefusedHandshake` (401) |
+| 409 | `test_agents.py`: `test_a_dial_is_not_resent_after` | `agents.test.ts`: "does not dial again on another 409" | `errors_status_types_test.go`: `TestNewAPIError_OtherStatusesUnchanged` |
+| 425 | not covered | `http-errors.test.ts`: "throws TooEarlyError for 425" | `errors_status_types_test.go`: `TestNewAPIError_OtherStatusesUnchanged` |
+| Connection failed | `test_error_mapping.py`: `test_refused_http_connection` | `agents-fetch-failures.test.ts`: "is left out when the connection was refused"; speech and voice calls not covered | `client_test.go`: `TestClient_DoRequest_NetworkError` (an error only) |
+| Timeout | `test_error_mapping.py`: `test_http_timeout` | `http-errors.test.ts`: "throws FishAudioTimeoutError on a timeout" | `client_timeout_test.go`: `TestWithHTTPClient_KeepsItsTimeout` |
+| Sent again | `test_agents.py`: `test_a_read_is_resent_and_waits_as_told`, `test_a_write_is_sent_once`, `test_a_dial_keeps_its_key` | `http-errors.test.ts`: "still retries 429 and 5xx twice by default" (503 only); `agents.test.ts`: "sends a read again after the wait the server asks for", "sends a write once on %s, also when the caller's options ask for retries", "dials with one idempotency key on every attempt, also while the first is in flight" | `client_timeout_test.go`: `TestWithHTTPClient_KeepsItsTimeout` (one request) |
+| Speech and voice calls sent once | not covered | n/a | not covered |
