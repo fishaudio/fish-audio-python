@@ -2,13 +2,13 @@
 that is not an operation of the API. The generated clients inherit it."""
 
 import time
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional
 
 import anyio
 
 from fishaudio.exceptions import BatchTimeoutError
 
-from .request_options import RequestOptions, RequestOptionsDict, as_request_options
+from .request_options import RequestOptionsLike, as_request_options
 
 if TYPE_CHECKING:
     from fishaudio.resources.agents import (
@@ -49,7 +49,7 @@ class BatchWait:
         *,
         timeout: float = 1800,
         poll_interval: float = 3,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> "AgentTestBatch":
         """
         Wait until every run of a test batch has finished, and return the batch
@@ -94,7 +94,7 @@ class AsyncBatchWait:
         *,
         timeout: float = 1800,
         poll_interval: float = 3,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> "AgentTestBatch":
         """
         Wait until every run of a test batch has finished, and return the batch

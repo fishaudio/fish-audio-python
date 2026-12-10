@@ -1,9 +1,11 @@
 """Request-level options for API calls."""
 
 from collections.abc import Mapping
-from typing import Any, Optional, TypedDict, Union
+from typing import Any, Optional, TypedDict, Union, cast
 
 import httpx
+
+from .omit import OMIT
 
 
 class RequestOptions:
@@ -18,8 +20,9 @@ class RequestOptions:
     effect: ``timeout_in_seconds`` for ``timeout``,
     ``additional_query_parameters`` for ``additional_query_params`` and
     ``additional_body_parameters`` for ``additional_body_params``. Both names
-    of one option together raise ValueError; a dict key that is neither name
-    of an option (such as ElevenLabs' ``chunk_size``) raises TypeError.
+    of one option together raise ValueError, also when one is None; a dict
+    key that is neither name of an option (such as ElevenLabs'
+    ``chunk_size``) raises TypeError.
 
     Attributes:
         timeout: Override the client's default timeout (in seconds). It limits
@@ -59,14 +62,14 @@ class RequestOptions:
     def __init__(
         self,
         *,
-        timeout: Optional[float] = None,
+        timeout: Optional[float] = OMIT,
         max_retries: Optional[int] = None,
         additional_headers: Optional[dict[str, str]] = None,
-        additional_query_params: Optional[dict[str, Any]] = None,
-        additional_body_params: Optional[dict[str, Any]] = None,
-        timeout_in_seconds: Optional[float] = None,
-        additional_query_parameters: Optional[dict[str, Any]] = None,
-        additional_body_parameters: Optional[dict[str, Any]] = None,
+        additional_query_params: Optional[dict[str, str]] = OMIT,
+        additional_body_params: Optional[dict[str, Any]] = OMIT,
+        timeout_in_seconds: Optional[float] = OMIT,
+        additional_query_parameters: Optional[dict[str, Any]] = OMIT,
+        additional_body_parameters: Optional[dict[str, Any]] = OMIT,
     ):
         """
         Args:
@@ -82,14 +85,14 @@ class RequestOptions:
                 ``additional_body_params``
 
         Raises:
-            ValueError: If both names of one option are given
+            ValueError: If both names of one option are given, None included
         """
-        self.timeout = _one(
+        self.timeout: Optional[float] = _one(
             "timeout", timeout, "timeout_in_seconds", timeout_in_seconds
         )
         self.max_retries = max_retries
         self.additional_headers = additional_headers or {}
-        self.additional_query_params = (
+        self.additional_query_params: dict[str, str] = (
             _one(
                 "additional_query_params",
                 additional_query_params,
@@ -98,7 +101,7 @@ class RequestOptions:
             )
             or {}
         )
-        self.additional_body_params = (
+        self.additional_body_params: dict[str, Any] = (
             _one(
                 "additional_body_params",
                 additional_body_params,
@@ -123,7 +126,7 @@ class RequestOptionsDict(TypedDict, total=False):
     timeout: float
     max_retries: int
     additional_headers: dict[str, str]
-    additional_query_params: dict[str, Any]
+    additional_query_params: dict[str, str]
     additional_body_params: dict[str, Any]
     timeout_in_seconds: float
     additional_query_parameters: dict[str, Any]
@@ -132,35 +135,39 @@ class RequestOptionsDict(TypedDict, total=False):
 
 _NAMES = frozenset(RequestOptionsDict.__annotations__)
 
+RequestOptionsLike = Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]
+"""What a ``request_options`` argument takes: a ``RequestOptions``, or a dict
+with our names or the ElevenLabs names. ``RequestOptionsDict`` lists the keys
+for autocomplete; any mapping, such as a dict stored in a variable or one
+typed with the ElevenLabs ``RequestOptions``, is accepted too."""
+
 
 def _one(name: str, value: Any, alias: str, alias_value: Any) -> Any:
-    """The value of an option given under one of its two names."""
-    if value is not None and alias_value is not None:
+    """The value of an option given under one of its two names, or None. An
+    explicit None counts as given."""
+    if value is not OMIT and alias_value is not OMIT:
         raise ValueError(
             f"request_options has both {name} and {alias}, which are the same "
             f"option: give only one"
         )
-    return alias_value if value is None else value
+    if value is not OMIT:
+        return value
+    return None if alias_value is OMIT else alias_value
 
 
 def as_request_options(
-    request_options: Optional[Union[RequestOptions, Mapping[str, Any]]],
+    request_options: Optional[RequestOptionsLike],
 ) -> Optional[RequestOptions]:
-    """``request_options`` as a ``RequestOptions``: a dict is converted, with
-    our names or the ElevenLabs names.
+    """``request_options`` as a ``RequestOptions``: a mapping is converted, with
+    our names or the ElevenLabs names. Anything else is returned as it is.
 
     Raises:
-        TypeError: For a key that is not an option, or a value that is neither
-            a RequestOptions nor a dict
+        TypeError: For a key of a mapping that is not an option
         ValueError: If both names of one option are given
     """
-    if request_options is None or isinstance(request_options, RequestOptions):
-        return request_options
     if not isinstance(request_options, Mapping):
-        raise TypeError(
-            "request_options must be a RequestOptions or a dict, not "
-            f"{type(request_options).__name__}"
-        )
+        # A RequestOptions, None, or an object with the same attributes.
+        return cast("Optional[RequestOptions]", request_options)
     for key in request_options:
         if key not in _NAMES:
             raise TypeError(

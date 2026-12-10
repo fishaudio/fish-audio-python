@@ -1,13 +1,12 @@
 """Account namespace client for billing and credits."""
 
-from typing import Optional, Union
+from typing import Optional
 
 from fishaudio.core import (
     OMIT,
     AsyncClientWrapper,
     ClientWrapper,
-    RequestOptions,
-    RequestOptionsDict,
+    RequestOptionsLike,
 )
 from fishaudio.core.models import json_object
 from fishaudio.types import Credits, Package
@@ -23,7 +22,7 @@ class AccountClient:
         self,
         *,
         check_free_credit: Optional[bool] = OMIT,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Credits:
         """
         Get API credit balance.
@@ -69,7 +68,7 @@ class AccountClient:
     def get_package(
         self,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Package:
         """
         Get package information.
@@ -109,7 +108,7 @@ class AsyncAccountClient:
         self,
         *,
         check_free_credit: Optional[bool] = OMIT,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Credits:
         """
         Get API credit balance (async).
@@ -155,7 +154,7 @@ class AsyncAccountClient:
     async def get_package(
         self,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Package:
         """
         Get package information (async).

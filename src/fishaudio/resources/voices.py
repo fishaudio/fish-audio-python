@@ -7,8 +7,7 @@ from fishaudio.core import (
     OMIT,
     AsyncClientWrapper,
     ClientWrapper,
-    RequestOptions,
-    RequestOptionsDict,
+    RequestOptionsLike,
 )
 from fishaudio.core.client_wrapper import _fill_path
 from fishaudio.core.models import _operation, json_object, no_content
@@ -56,7 +55,7 @@ class VoicesClient:
         language: Optional[Union[list[str], str]] = OMIT,
         title_language: Optional[Union[list[str], str]] = OMIT,
         sort_by: Optional[str] = OMIT,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> PaginatedResponse[Voice]:
         """
         List available voices/models.
@@ -136,7 +135,7 @@ class VoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """
         Get voice by ID.
@@ -179,7 +178,7 @@ class VoicesClient:
         visibility: Visibility = "private",
         train_mode: str = "fast",
         enhance_audio_quality: bool = True,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """
         Create/clone a new voice.
@@ -252,7 +251,7 @@ class VoicesClient:
         cover_image: Optional[bytes] = OMIT,
         visibility: Optional[Visibility] = OMIT,
         tags: Optional[builtins.list[str]] = OMIT,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """
         Update voice metadata.
@@ -306,7 +305,7 @@ class VoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """
         Delete a voice.
@@ -348,7 +347,7 @@ class AsyncVoicesClient:
         language: Optional[Union[list[str], str]] = OMIT,
         title_language: Optional[Union[list[str], str]] = OMIT,
         sort_by: Optional[str] = OMIT,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> PaginatedResponse[Voice]:
         """List available voices/models (async). See sync version for details."""
         params = _filter_none(
@@ -383,7 +382,7 @@ class AsyncVoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """Get voice by ID (async). See sync version for details."""
         response = await self._client.send(
@@ -407,7 +406,7 @@ class AsyncVoicesClient:
         visibility: Visibility = "private",
         train_mode: str = "fast",
         enhance_audio_quality: bool = True,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Voice:
         """Create/clone a new voice (async). See sync version for details."""
         data = _filter_none(
@@ -446,7 +445,7 @@ class AsyncVoicesClient:
         cover_image: Optional[bytes] = OMIT,
         visibility: Optional[Visibility] = OMIT,
         tags: Optional[builtins.list[str]] = OMIT,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """Update voice metadata (async). See sync version for details."""
         data = _filter_none(
@@ -476,7 +475,7 @@ class AsyncVoicesClient:
         self,
         voice_id: str,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """Delete a voice (async). See sync version for details."""
         with _operation(_VOICE_PATH):

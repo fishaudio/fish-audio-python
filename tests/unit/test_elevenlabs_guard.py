@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import sys
 import warnings
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -494,6 +495,56 @@ class TestElevenLabsOptionNames:
                 _client(is_async).asr.transcribe(audio=b"a", request_options=options)
             )
         assert api.last.headers["model"] == "transcribe-2-pro"
+
+    @ASYNC
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["object", "dict"])
+    @pytest.mark.parametrize("option", list(ALIASES))
+    @pytest.mark.parametrize("none", ["ours", "theirs", "both"])
+    async def test_an_explicit_none_counts_as_given(
+        self, monkeypatch, is_async, as_dict, option, none
+    ):
+        ours, theirs, value = ALIASES[option]
+        api = API(monkeypatch, CALLS["account.get_package (send)"][1])
+        options = {
+            ours: None if none in ("ours", "both") else value,
+            theirs: None if none in ("theirs", "both") else value,
+        }
+        with pytest.raises(ValueError, match=f"{ours} and {theirs}"):
+            if not as_dict:
+                options = RequestOptions(**options)
+            await _run(_client(is_async).account.get_package(request_options=options))
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(CALLS))
+    async def test_an_object_with_the_attributes_is_used_as_it_is(
+        self, monkeypatch, is_async, call
+    ):
+        run, reply = CALLS[call]
+        api = API(monkeypatch, reply)
+        options = SimpleNamespace(**vars(RequestOptions(timeout=5)))
+        await _run(run(_client(is_async), options))
+        assert api.last.extensions["timeout"] == _timeouts(5)
+
+    @ASYNC
+    async def test_transcribe_converts_a_dict_once(self, monkeypatch, is_async):
+        API(
+            monkeypatch,
+            httpx.Response(200, json={"text": "hi", "duration": 1.0, "segments": []}),
+        )
+        made: list[Any] = []
+        init = RequestOptions.__init__
+
+        def counted(self: RequestOptions, **kwargs: Any) -> None:
+            made.append(kwargs)
+            init(self, **kwargs)
+
+        monkeypatch.setattr(RequestOptions, "__init__", counted)
+        options = {"additional_headers": {"model": "transcribe-2-pro"}}
+        await _run(
+            _client(is_async).asr.transcribe(audio=b"a", request_options=options)
+        )
+        assert len(made) == 1
 
     def test_play_takes_notebook_and_use_ffmpeg_by_position(self, monkeypatch):
         from fishaudio import play

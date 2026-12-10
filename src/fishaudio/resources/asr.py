@@ -13,7 +13,7 @@ from fishaudio.core import (
     AsyncClientWrapper,
     ClientWrapper,
     RequestOptions,
-    RequestOptionsDict,
+    RequestOptionsLike,
     WebSocketOptions,
 )
 from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
@@ -44,12 +44,11 @@ from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStre
 
 def _requested_model(
     model: Optional[str],
-    request_options: Optional[Union[RequestOptions, RequestOptionsDict]],
+    options: Optional[RequestOptions],
 ) -> Optional[str]:
     """Return the model the request names: the argument, else a model header."""
     if model is not None:
         return model
-    options = as_request_options(request_options)
     if options is None:
         return None
     for name, value in options.additional_headers.items():
@@ -60,7 +59,7 @@ def _requested_model(
 
 def _sent_model(
     model: Optional[str],
-    request_options: Optional[Union[RequestOptions, RequestOptionsDict]],
+    options: Optional[RequestOptions],
     client_headers: httpx.Headers,
 ) -> Optional[str]:
     """Return the model header the request sends, as httpx will merge it.
@@ -69,7 +68,7 @@ def _sent_model(
     model header on the httpx client itself. Each one is skipped only when it
     is absent (None), so an empty value is sent as it is.
     """
-    requested = _requested_model(model, request_options)
+    requested = _requested_model(model, options)
     if requested is not None:
         return requested
     return client_headers.get("model")
@@ -188,7 +187,7 @@ class ASRClient:
         verbatim: Optional[bool] = None,
         keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> ASRResponse:
         """
         Transcribe audio to text.
@@ -261,11 +260,10 @@ class ASRClient:
             print(plain.text)
             ```
         """
-        requested = _requested_model(model, request_options)
+        options = as_request_options(request_options)
+        requested = _requested_model(model, options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        warn_if_no_asr_model(
-            _sent_model(model, request_options, self._client.client.headers)
-        )
+        warn_if_no_asr_model(_sent_model(model, options, self._client.client.headers))
 
         # Build request payload
         payload = {
@@ -293,7 +291,7 @@ class ASRClient:
                 **({"model": model} if model is not None else {}),
             },
             content=ormsgpack.packb(payload),
-            request_options=request_options,
+            request_options=options,
         )
 
         # Parse and return response
@@ -481,7 +479,7 @@ class AsyncASRClient:
         verbatim: Optional[bool] = None,
         keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> ASRResponse:
         """
         Transcribe audio to text (async).
@@ -554,11 +552,10 @@ class AsyncASRClient:
             print(plain.text)
             ```
         """
-        requested = _requested_model(model, request_options)
+        options = as_request_options(request_options)
+        requested = _requested_model(model, options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        warn_if_no_asr_model(
-            _sent_model(model, request_options, self._client.client.headers)
-        )
+        warn_if_no_asr_model(_sent_model(model, options, self._client.client.headers))
 
         # Build request payload
         payload = {
@@ -586,7 +583,7 @@ class AsyncASRClient:
                 **({"model": model} if model is not None else {}),
             },
             content=ormsgpack.packb(payload),
-            request_options=request_options,
+            request_options=options,
         )
 
         # Parse and return response

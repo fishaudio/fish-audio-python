@@ -16,8 +16,7 @@ from httpx_ws import WebSocketSession, aconnect_ws, connect_ws
 from fishaudio.core import (
     AsyncClientWrapper,
     ClientWrapper,
-    RequestOptions,
-    RequestOptionsDict,
+    RequestOptionsLike,
     WebSocketOptions,
 )
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
@@ -201,7 +200,7 @@ class TTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> AudioStream:
         """
         Stream text-to-speech audio chunks.
@@ -297,7 +296,7 @@ class TTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> bytes:
         """
         Convert text to speech and return complete audio as bytes.
@@ -364,7 +363,7 @@ class TTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> TTSTimestampStream:
         """
         Stream text-to-speech audio together with word-level timestamps.
@@ -456,7 +455,7 @@ class TTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> TTSTimestampResult:
         """
         Convert text to speech and return the audio with word-level timestamps.
@@ -744,7 +743,7 @@ class AsyncTTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> AsyncAudioStream:
         """
         Stream text-to-speech audio chunks (async).
@@ -843,7 +842,7 @@ class AsyncTTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> bytes:
         """
         Convert text to speech and return complete audio as bytes (async).
@@ -911,7 +910,7 @@ class AsyncTTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> AsyncTTSTimestampStream:
         """
         Stream text-to-speech audio together with word-level timestamps (async).
@@ -1004,7 +1003,7 @@ class AsyncTTSClient:
         language: Optional[str] = None,
         config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
         model: Union[Model, str] = "s3-pro",
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> TTSTimestampResult:
         """
         Convert text to speech and return the audio with word-level timestamps (async).

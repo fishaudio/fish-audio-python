@@ -45,7 +45,7 @@ from .models import (
 )
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
-from .request_options import RequestOptions, RequestOptionsDict, as_request_options
+from .request_options import RequestOptions, RequestOptionsLike, as_request_options
 from .retry import DEFAULT_MAX_RETRIES, Retry, retry_delay
 from .websocket_options import WebSocketOptions
 
@@ -1257,7 +1257,7 @@ class ClientWrapper(BaseClientWrapper):
         method: str,
         path: str,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
@@ -1328,7 +1328,7 @@ class ClientWrapper(BaseClientWrapper):
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1388,7 +1388,7 @@ class ClientWrapper(BaseClientWrapper):
         model: type[M],
         path_params: Optional[Mapping[str, Union[str, int]]] = None,
         query: Optional[Mapping[str, Any]] = None,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Page[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
@@ -1459,7 +1459,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         method: str,
         path: str,
         *,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
@@ -1530,7 +1530,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1592,7 +1592,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         model: type[M],
         path_params: Optional[Mapping[str, Union[str, int]]] = None,
         query: Optional[Mapping[str, Any]] = None,
-        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> AsyncPager[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
