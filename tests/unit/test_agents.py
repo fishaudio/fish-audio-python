@@ -374,7 +374,10 @@ class TestReceiving:
         assert session.to_dict() == body
 
     def test_a_background_sound_preview_is_its_own_type(self):
-        body = {"url": "https://r2.test/clip.ogg?sig=1", "expires_at": "2026-01-01T00:10:00Z"}
+        body = {
+            "url": "https://r2.test/clip.ogg?sig=1",
+            "expires_at": "2026-01-01T00:10:00Z",
+        }
         preview = API((200, body)).client().agents.background_sounds.get_preview("c")
 
         assert isinstance(preview, AgentBackgroundSoundPreview)
