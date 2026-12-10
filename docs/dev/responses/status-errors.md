@@ -2,7 +2,7 @@
 
 ## Rule
 
-An HTTP error status gives one error type, chosen by the status alone: the same for every endpoint and method, and the same when a WebSocket handshake is refused with that status. Errors on an open WebSocket connection are not covered here. Every type in the status rows is a `FishAudioError`. A caller matches a type with `isinstance`, `instanceof` or Go's `errors.As`: a refused handshake may give a subclass (Python) or a wrapper (Go).
+An HTTP error status gives one error type, chosen by the status alone: the same for every endpoint and method, and the same when a WebSocket handshake is refused with that status. Errors on an open WebSocket connection are not covered here. Every type in the status rows is a `FishAudioError` (in Go, it implements the `FishAudioError` interface). A caller matches a type with `isinstance`, `instanceof` or Go's `errors.As`: a refused handshake may give a subclass (Python) or a wrapper (Go).
 
 | Status | Target name | Python | TypeScript | Go |
 | --- | --- | --- | --- | --- |
