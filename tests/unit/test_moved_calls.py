@@ -229,7 +229,7 @@ async def test_a_moved_read_keeps_the_error_it_raised(call: str) -> None:
     failure = httpx.Response(
         404, headers={"x-fish-trace-id": "t-1"}, json={"message": "No package"}
     )
-    _, sync, a = _clients(_sequence(failure, failure))
+    _, sync, _ = _clients(_sequence(failure, failure))
     errors = []
     for run in (lambda: old(sync._client_wrapper, None), lambda: new(sync, None)):
         with pytest.raises(NotFoundError) as caught:
