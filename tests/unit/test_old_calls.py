@@ -18,7 +18,9 @@ HTML = httpx.Response(200, content=b"<html>Sign in</html>")
 EMPTY = httpx.Response(200)
 
 
-def _clients(reply: httpx.Response) -> tuple[list[httpx.Request], Any, Any]:
+def _clients(
+    reply: httpx.Response, base_url: str = "https://x"
+) -> tuple[list[httpx.Request], Any, Any]:
     sent: list[httpx.Request] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -30,11 +32,11 @@ def _clients(reply: httpx.Response) -> tuple[list[httpx.Request], Any, Any]:
     transport = httpx.MockTransport(answer)
     sync = FishAudio(
         api_key="k",
-        httpx_client=httpx.Client(transport=transport, base_url="https://x"),
+        httpx_client=httpx.Client(transport=transport, base_url=base_url),
     )
     a = AsyncFishAudio(
         api_key="k",
-        httpx_client=httpx.AsyncClient(transport=transport, base_url="https://x"),
+        httpx_client=httpx.AsyncClient(transport=transport, base_url=base_url),
     )
     return sent, sync, a
 
@@ -85,15 +87,50 @@ NON_JSON: dict[str, Callable[[Any], Any]] = {
     "asr.transcribe": lambda c: c.asr.transcribe(audio=b"a"),
 }
 
+# The message of each, which names the operation as the API reference does.
+NON_JSON_MESSAGE = {
+    "voices.list": "GET /model answered 200 with a body that is not a JSON object.",
+    "voices.get": "GET /model/{voice_id} answered 200 with a body that is not a "
+    "JSON object.",
+    "voices.create": "POST /model answered 200 with a body that is not a JSON object.",
+    "voices.update": "PATCH /model/{voice_id} answered 200 with a body that is "
+    "not JSON.",
+    "voices.delete": "DELETE /model/{voice_id} answered 200 with a body that is "
+    "not JSON.",
+    "account.get_credits": "GET /wallet/self/api-credit answered 200 with a body "
+    "that is not a JSON object.",
+    "account.get_package": "GET /wallet/self/package answered 200 with a body "
+    "that is not a JSON object.",
+    "asr.transcribe": "POST /v1/asr answered 200 with a body that is not a JSON "
+    "object.",
+}
+
 
 @pytest.mark.parametrize("call", NON_JSON)
 async def test_a_200_that_is_not_json_raises_api_error(call: str) -> None:
-    _, sync, a = _clients(HTML)
+    _, sync, a = _clients(HTML, base_url="https://x/base")
     with pytest.raises(APIError) as error:
         NON_JSON[call](sync)
     assert error.value.body == "<html>Sign in</html>"
-    with pytest.raises(APIError):
+    assert str(error.value) == f"HTTP 200: {NON_JSON_MESSAGE[call]}"
+    with pytest.raises(APIError) as error:
         await NON_JSON[call](a)
+    assert str(error.value) == f"HTTP 200: {NON_JSON_MESSAGE[call]}"
+
+
+async def test_a_redirect_names_the_operation_and_where_it_goes() -> None:
+    moved = httpx.Response(308, headers={"Location": "https://y/model/v"})
+    _, sync, a = _clients(moved, base_url="https://x/base")
+    message = (
+        "HTTP 308: GET /model/{voice_id} is redirected to https://y/model/v, "
+        "which the SDK does not follow. Check base_url."
+    )
+    with pytest.raises(APIError) as error:
+        sync.voices.get("v")
+    assert (str(error.value), error.value.status) == (message, 308)
+    with pytest.raises(APIError) as error:
+        await a.voices.get("v")
+    assert str(error.value) == message
 
 
 @pytest.mark.parametrize("call", ["account.get_credits", "voices.delete"])

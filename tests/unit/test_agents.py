@@ -56,19 +56,19 @@ class API:
         )
         return httpx.Response(status, json=body, headers=headers)
 
-    def client(self) -> FishAudio:
+    def client(self, base_url: str = "https://api.test") -> FishAudio:
         return FishAudio(
             api_key="key",
             httpx_client=httpx.Client(
-                base_url="https://api.test", transport=httpx.MockTransport(self)
+                base_url=base_url, transport=httpx.MockTransport(self)
             ),
         )
 
-    def async_client(self) -> AsyncFishAudio:
+    def async_client(self, base_url: str = "https://api.test") -> AsyncFishAudio:
         return AsyncFishAudio(
             api_key="key",
             httpx_client=httpx.AsyncClient(
-                base_url="https://api.test",
+                base_url=base_url,
                 transport=httpx.MockTransport(self.async_call),
             ),
         )
@@ -393,6 +393,78 @@ class TestReceiving:
         with pytest.raises(APIError) as error:
             client.agents.sessions.get("s")
         assert error.value.body == "<html>Sign in</html>"
+
+    async def test_an_unexpected_answer_names_the_operation(self):
+        # The operation's path as the API reference writes it: without the
+        # base URL's own path and the ids, as in the Go and TypeScript SDKs.
+        page = "<p>Sign in</p>"
+        api = API(
+            httpx.Response(200, html=page),
+            httpx.Response(200, html=page),
+            httpx.Response(200, html=page),
+            (200, {"error": "x"}),
+        )
+        base = "https://api.test/py"
+        with pytest.raises(APIError) as error:
+            api.client(base).agents.get("a b")
+        assert str(error.value) == (
+            "HTTP 200: GET /v1/agent/agents/{agent_id} answered 200 with a body "
+            "that is not a JSON object."
+        )
+        assert (error.value.status, error.value.body) == (200, page)
+        with pytest.raises(APIError) as error:
+            await api.async_client(base).agents.get("a b")
+        assert str(error.value) == (
+            "HTTP 200: GET /v1/agent/agents/{agent_id} answered 200 with a body "
+            "that is not a JSON object."
+        )
+        with pytest.raises(APIError) as error:
+            api.client(base).agents.delete("a")
+        assert str(error.value) == (
+            "HTTP 200: DELETE /v1/agent/agents/{agent_id} answered 200 with a body "
+            "that is not JSON."
+        )
+        with pytest.raises(APIError) as error:
+            api.client(base).agents.sessions.list()
+        assert str(error.value) == (
+            'HTTP 200: GET /v1/agent/sessions answered 200 with no list in "sessions".'
+        )
+        assert [r.url.raw_path for r in api.requests] == [
+            b"/py/v1/agent/agents/a%20b",
+            b"/py/v1/agent/agents/a%20b",
+            b"/py/v1/agent/agents/a",
+            b"/py/v1/agent/sessions",
+        ]
+
+    @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+    async def test_a_redirect_names_the_operation_and_where_it_goes(self, status):
+        moved = (status, {"moved": True}, {"Location": "https://other.test/v1"})
+        api = API(moved, moved, moved)
+        message = (
+            f"HTTP {status}: GET /v1/agent/agents/{{agent_id}} is redirected to "
+            "https://other.test/v1, which the SDK does not follow. Check base_url."
+        )
+        for call in (
+            lambda: api.client("https://api.test/py").agents.get("a"),
+            lambda: api.async_client().agents.get("a"),
+        ):
+            with pytest.raises(APIError) as error:
+                result = call()
+                if hasattr(result, "__await__"):
+                    await result
+            assert str(error.value) == message
+            assert type(error.value) is APIError
+            assert (error.value.status, error.value.data) == (status, {"moved": True})
+        with pytest.raises(APIError) as error:
+            api.client().request("POST", "/v1/anything")
+        assert str(error.value) == message.replace(
+            "GET /v1/agent/agents/{agent_id}", "POST /v1/anything"
+        )
+
+    def test_a_redirect_without_a_location_keeps_the_status_phrase(self):
+        with pytest.raises(APIError) as error:
+            API((307, None)).client().agents.get("a")
+        assert str(error.value) == "HTTP 307: Temporary Redirect"
 
     async def test_a_delete_answered_by_a_sign_in_page_is_an_api_error(self):
         page = "<p>Sign in</p>"

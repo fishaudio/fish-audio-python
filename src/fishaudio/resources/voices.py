@@ -14,8 +14,11 @@ def _filter_none(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None and v is not OMIT}
 
 
+_VOICE_PATH = "/model/{voice_id}"
+
+
 def _voice_path(voice_id: str) -> str:
-    return _fill_path("/model/{voice_id}", {"voice_id": voice_id})
+    return _fill_path(_VOICE_PATH, {"voice_id": voice_id})
 
 
 def _default_sort(
@@ -145,6 +148,7 @@ class VoicesClient:
         response = self._client.request(
             "GET",
             _voice_path(voice_id),
+            operation=_VOICE_PATH,
             request_options=request_options,
         )
         return Voice.model_validate(json_object(response))
@@ -277,6 +281,7 @@ class VoicesClient:
         response = self._client.request(
             "PATCH",
             _voice_path(voice_id),
+            operation=_VOICE_PATH,
             data=data,
             files=files if files else None,
             request_options=request_options,
@@ -305,6 +310,7 @@ class VoicesClient:
         response = self._client.request(
             "DELETE",
             _voice_path(voice_id),
+            operation=_VOICE_PATH,
             request_options=request_options,
         )
         no_content(response)
@@ -368,6 +374,7 @@ class AsyncVoicesClient:
         response = await self._client.request(
             "GET",
             _voice_path(voice_id),
+            operation=_VOICE_PATH,
             request_options=request_options,
         )
         return Voice.model_validate(json_object(response))
@@ -442,6 +449,7 @@ class AsyncVoicesClient:
         response = await self._client.request(
             "PATCH",
             _voice_path(voice_id),
+            operation=_VOICE_PATH,
             data=data,
             files=files if files else None,
             request_options=request_options,
@@ -458,6 +466,7 @@ class AsyncVoicesClient:
         response = await self._client.request(
             "DELETE",
             _voice_path(voice_id),
+            operation=_VOICE_PATH,
             request_options=request_options,
         )
         no_content(response)

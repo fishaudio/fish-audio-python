@@ -95,11 +95,30 @@ def one_of(key: str, models: Mapping[str, type[APIModel]]) -> PlainValidator:
     return PlainValidator(choose)
 
 
-def _unexpected(response: httpx.Response) -> APIError:
+_OPERATION = "fishaudio_operation"
+"""The request extension that holds the operation of a request, such as
+``GET /v1/agent/agents/{agent_id}``: its method and its path as the API
+reference writes it. Error messages name it: without the base URL's own
+path and the ids, it reads as the reference does."""
+
+
+def _endpoint(response: httpx.Response) -> str:
+    """The operation ``response`` answers (``_OPERATION``). For a request the
+    SDK did not send, its method and path."""
+    try:
+        request = response.request
+    except RuntimeError:  # a response built without its request
+        return "The API"
+    operation = request.extensions.get(_OPERATION)
+    if isinstance(operation, str):
+        return operation
+    return f"{request.method} {request.url.path}"
+
+
+def _unexpected(response: httpx.Response, problem: str) -> APIError:
     return APIError(
         response.status_code,
-        "The API did not answer with a JSON object. Check the client's "
-        "base_url and any proxy in between; the answer is in `body`.",
+        f"{_endpoint(response)} answered {response.status_code} with {problem}.",
         response.text,
         response.headers,
     )
@@ -112,7 +131,7 @@ def json_object(response: httpx.Response) -> dict[str, Any]:
     except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
-        raise _unexpected(response)
+        raise _unexpected(response, "a body that is not a JSON object")
     return data
 
 
@@ -124,7 +143,7 @@ def no_content(response: httpx.Response) -> None:
         try:
             response.json()
         except (ValueError, RecursionError):
-            raise _unexpected(response) from None
+            raise _unexpected(response, "a body that is not JSON") from None
 
 
 def parse_items(
@@ -134,14 +153,7 @@ def parse_items(
     object is kept. A page without that list is not the API's answer."""
     items = data.get(key)
     if not isinstance(items, list):
-        request = response.request
-        raise APIError(
-            response.status_code,
-            f"{request.method} {request.url.path} answered "
-            f'{response.status_code} with no list in "{key}"',
-            response.text,
-            response.headers,
-        )
+        raise _unexpected(response, f'no list in "{key}"')
     return [model.model_validate(i) if isinstance(i, dict) else i for i in items]
 
 

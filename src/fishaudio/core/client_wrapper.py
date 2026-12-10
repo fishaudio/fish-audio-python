@@ -35,7 +35,7 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
-from .models import M, json_object, parse_items
+from .models import _OPERATION, M, _endpoint, json_object, parse_items
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
 from .request_options import RequestOptions
@@ -637,16 +637,21 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
 
     The message is ``_error_message``: one bounded line, from the API's own
     message, its validation entries' ``loc`` and ``msg``, the text of a
-    plain-text or HTML body, or the status phrase. ``body`` is always the full text
-    as received.
+    plain-text or HTML body, or the status phrase. A redirect with a
+    ``Location`` names the operation and where it goes instead: the SDK does
+    not follow it. ``body`` is always the full text as received.
     """
     data, text, parsed = _read_error_body(response)
-    raise _api_error(
-        response.status_code,
-        _error_message(response, data, text, parsed),
-        text,
-        response.headers,
-    )
+    location = response.headers.get("location")
+    if 300 <= response.status_code < 400 and location:
+        # As in the Go and TypeScript SDKs.
+        message = (
+            f"{_endpoint(response)} is redirected to {location}, which the SDK "
+            "does not follow. Check base_url."
+        )
+    else:
+        message = _error_message(response, data, text, parsed)
+    raise _api_error(response.status_code, message, text, response.headers)
 
 
 def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
@@ -1210,6 +1215,7 @@ class ClientWrapper(BaseClientWrapper):
         *,
         request_options: Optional[RequestOptions] = None,
         stream: bool = False,
+        operation: Optional[str] = None,
         **kwargs: Any,
     ) -> httpx.Response:
         """
@@ -1222,6 +1228,8 @@ class ClientWrapper(BaseClientWrapper):
             stream: If True, return as soon as the response headers arrive and
                 leave the body unread. The caller must consume it with
                 `iter_bytes()` and then call `close()` on the response.
+            operation: ``path`` with its ids as ``{name}``, as the API
+                reference writes it, for error messages. Defaults to ``path``
             **kwargs: Additional arguments to pass to httpx.request
 
         Returns:
@@ -1234,6 +1242,10 @@ class ClientWrapper(BaseClientWrapper):
         """
         self._prepare_request_kwargs(request_options, kwargs, method)
         url = self.url(path)
+        kwargs["extensions"] = {
+            **(kwargs.get("extensions") or {}),
+            _OPERATION: f"{method.upper()} {operation or path}",
+        }
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
@@ -1298,6 +1310,7 @@ class ClientWrapper(BaseClientWrapper):
         Raises:
             APIError, APIConnectionError: As ``request``, for the last attempt
         """
+        operation = path
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1316,7 +1329,11 @@ class ClientWrapper(BaseClientWrapper):
         while True:
             try:
                 return self.request(
-                    method, path, request_options=request_options, **kwargs
+                    method,
+                    path,
+                    request_options=request_options,
+                    operation=operation,
+                    **kwargs,
                 )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
@@ -1409,6 +1426,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         *,
         request_options: Optional[RequestOptions] = None,
         stream: bool = False,
+        operation: Optional[str] = None,
         **kwargs: Any,
     ) -> httpx.Response:
         """
@@ -1421,6 +1439,8 @@ class AsyncClientWrapper(BaseClientWrapper):
             stream: If True, return as soon as the response headers arrive and
                 leave the body unread. The caller must consume it with
                 `aiter_bytes()` and then call `aclose()` on the response.
+            operation: ``path`` with its ids as ``{name}``, as the API
+                reference writes it, for error messages. Defaults to ``path``
             **kwargs: Additional arguments to pass to httpx.request
 
         Returns:
@@ -1433,6 +1453,10 @@ class AsyncClientWrapper(BaseClientWrapper):
         """
         self._prepare_request_kwargs(request_options, kwargs, method)
         url = self.url(path)
+        kwargs["extensions"] = {
+            **(kwargs.get("extensions") or {}),
+            _OPERATION: f"{method.upper()} {operation or path}",
+        }
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
@@ -1497,6 +1521,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         Raises:
             APIError, APIConnectionError: As ``request``, for the last attempt
         """
+        operation = path
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1515,7 +1540,11 @@ class AsyncClientWrapper(BaseClientWrapper):
         while True:
             try:
                 return await self.request(
-                    method, path, request_options=request_options, **kwargs
+                    method,
+                    path,
+                    request_options=request_options,
+                    operation=operation,
+                    **kwargs,
                 )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
