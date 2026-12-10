@@ -27,7 +27,7 @@ from fishaudio import (
 from fishaudio.core import APIModel
 from fishaudio.core.client_wrapper import _shown_location
 from fishaudio.core.models import json_object
-from fishaudio.types.agents import AgentSessionMessageItem
+from fishaudio.types.agents import AgentBackgroundSoundPreview, AgentSessionMessageItem
 
 
 class API:
@@ -374,6 +374,16 @@ class TestReceiving:
 
         session.metadata["tags"].append("changed here")  # ty: ignore
         assert session.to_dict() == body
+
+    def test_a_background_sound_preview_is_its_own_type(self):
+        body = {
+            "url": "https://r2.test/clip.ogg?sig=1",
+            "expires_at": "2026-01-01T00:10:00Z",
+        }
+        preview = API((200, body)).client().agents.background_sounds.get_preview("c")
+
+        assert isinstance(preview, AgentBackgroundSoundPreview)
+        assert (preview.url, preview.expires_at) == (body["url"], body["expires_at"])
 
     def test_an_error_takes_any_body(self):
         body = {"reason": 1, "errors": [None, {"field": 1}], "retry_after": 10**400}
