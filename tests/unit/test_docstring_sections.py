@@ -51,17 +51,50 @@ def false_entries(doc: str) -> list[str]:
     return found
 
 
+def docstrings(tree: ast.AST) -> list[str]:
+    """Every docstring pydoc-markdown renders: of modules, classes and
+    functions, and of attributes (a string right after an assignment)."""
+    docs = []
+    for node in ast.walk(tree):
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            docs.append(ast.get_docstring(node, clean=False) or "")
+        body = getattr(node, "body", None)
+        if isinstance(body, list):
+            for before, after in zip(body, body[1:]):
+                if (
+                    isinstance(before, (ast.Assign, ast.AnnAssign))
+                    and isinstance(after, ast.Expr)
+                    and isinstance(after.value, ast.Constant)
+                    and isinstance(after.value.value, str)
+                ):
+                    docs.append(after.value.value)
+    return docs
+
+
 def test_no_docstring_line_becomes_a_false_entry() -> None:
     found = []
     for path in sorted(SRC.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(
-                node,
-                (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
-            ):
-                doc = ast.get_docstring(node, clean=False) or ""
-                found += [f"{path.relative_to(SRC)}: {t}" for t in false_entries(doc)]
+        for doc in docstrings(ast.parse(path.read_text(encoding="utf-8"))):
+            found += [f"{path.relative_to(SRC)}: {t}" for t in false_entries(doc)]
     assert found == []
+
+
+def test_attribute_docstrings_are_read() -> None:
+    tree = ast.parse('''
+class Config:
+    mode: str
+    """How.
+
+    Args:
+        legacy: from before this field
+            existed): no check.
+    """
+''')
+    assert [t for d in docstrings(tree) for t in false_entries(d)] == [
+        "existed): no check."
+    ]
 
 
 def test_a_continuation_that_matches_is_found() -> None:
