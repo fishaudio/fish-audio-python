@@ -9,6 +9,7 @@ import pickle
 from fishaudio.core.models import HIDDEN
 from fishaudio.types.agents import (
     AgentBackgroundSoundPreview,
+    AgentSessionListenToken,
     AgentSessionRecording,
     AgentSessionToken,
     AgentToolSigningSecret,
@@ -79,3 +80,21 @@ def test_tokens_and_secrets_are_masked_and_the_rest_is_shown():
     assert "new_field=1" in repr(session)
     assert "secret3" not in repr(secret)
     assert (session.token, secret.secret) == ("eyJ.secret2", "whsec_secret3")
+
+
+def test_a_listen_token_is_masked():
+    listen = AgentSessionListenToken.model_validate(
+        {
+            "session_id": "s",
+            "expires_at": "x",
+            "transport": "livekit",
+            "livekit_url": "wss://lk.test",
+            "token": "eyJ.secret4",
+        }
+    )
+
+    for text in (repr(listen), str(listen)):
+        assert "secret4" not in text
+        assert f"token='{HIDDEN}'" in text
+        assert "livekit_url='wss://lk.test'" in text
+    assert listen.token == "eyJ.secret4"
