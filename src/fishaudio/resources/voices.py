@@ -5,7 +5,7 @@ from typing import Optional, Union
 
 from fishaudio.core import OMIT, AsyncClientWrapper, ClientWrapper, RequestOptions
 from fishaudio.core.client_wrapper import _fill_path
-from fishaudio.core.models import json_object, no_content
+from fishaudio.core.models import _operation, json_object, no_content
 from fishaudio.types import PaginatedResponse, Visibility, Voice
 
 
@@ -145,12 +145,12 @@ class VoicesClient:
             print(voice.title, voice.description)
             ```
         """
-        response = self._client.request(
-            "GET",
-            _voice_path(voice_id),
-            operation=_VOICE_PATH,
-            request_options=request_options,
-        )
+        with _operation(_VOICE_PATH):
+            response = self._client.request(
+                "GET",
+                _voice_path(voice_id),
+                request_options=request_options,
+            )
         return Voice.model_validate(json_object(response))
 
     def create(
@@ -278,14 +278,14 @@ class VoicesClient:
             files.append(("cover_image", cover_image))
 
         # Make request
-        response = self._client.request(
-            "PATCH",
-            _voice_path(voice_id),
-            operation=_VOICE_PATH,
-            data=data,
-            files=files if files else None,
-            request_options=request_options,
-        )
+        with _operation(_VOICE_PATH):
+            response = self._client.request(
+                "PATCH",
+                _voice_path(voice_id),
+                data=data,
+                files=files if files else None,
+                request_options=request_options,
+            )
         no_content(response)
 
     def delete(
@@ -307,12 +307,12 @@ class VoicesClient:
             client.voices.delete("voice_id_here")
             ```
         """
-        response = self._client.request(
-            "DELETE",
-            _voice_path(voice_id),
-            operation=_VOICE_PATH,
-            request_options=request_options,
-        )
+        with _operation(_VOICE_PATH):
+            response = self._client.request(
+                "DELETE",
+                _voice_path(voice_id),
+                request_options=request_options,
+            )
         no_content(response)
 
 
@@ -371,12 +371,12 @@ class AsyncVoicesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> Voice:
         """Get voice by ID (async). See sync version for details."""
-        response = await self._client.request(
-            "GET",
-            _voice_path(voice_id),
-            operation=_VOICE_PATH,
-            request_options=request_options,
-        )
+        with _operation(_VOICE_PATH):
+            response = await self._client.request(
+                "GET",
+                _voice_path(voice_id),
+                request_options=request_options,
+            )
         return Voice.model_validate(json_object(response))
 
     async def create(
@@ -446,14 +446,14 @@ class AsyncVoicesClient:
         if cover_image is not OMIT and cover_image is not None:
             files.append(("cover_image", cover_image))
 
-        response = await self._client.request(
-            "PATCH",
-            _voice_path(voice_id),
-            operation=_VOICE_PATH,
-            data=data,
-            files=files if files else None,
-            request_options=request_options,
-        )
+        with _operation(_VOICE_PATH):
+            response = await self._client.request(
+                "PATCH",
+                _voice_path(voice_id),
+                data=data,
+                files=files if files else None,
+                request_options=request_options,
+            )
         no_content(response)
 
     async def delete(
@@ -463,10 +463,10 @@ class AsyncVoicesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> None:
         """Delete a voice (async). See sync version for details."""
-        response = await self._client.request(
-            "DELETE",
-            _voice_path(voice_id),
-            operation=_VOICE_PATH,
-            request_options=request_options,
-        )
+        with _operation(_VOICE_PATH):
+            response = await self._client.request(
+                "DELETE",
+                _voice_path(voice_id),
+                request_options=request_options,
+            )
         no_content(response)

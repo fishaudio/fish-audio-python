@@ -12,7 +12,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import anyio
 import httpx
@@ -35,7 +35,14 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
-from .models import _OPERATION, M, _endpoint, json_object, parse_items
+from .models import (
+    M,
+    _endpoint,
+    _operation,
+    _record_operation,
+    json_object,
+    parse_items,
+)
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
 from .request_options import RequestOptions
@@ -629,6 +636,21 @@ def _compose_message(
     return _status_phrase(response)
 
 
+def _shown_location(location: str) -> str:
+    """A redirect's ``Location`` as a message shows it: its scheme, host and
+    path, without the user info, query and fragment, which can hold
+    credentials or a signature. ``""`` if nothing of it can be shown."""
+    try:
+        parts = urlsplit(location.strip())
+    except ValueError:
+        return ""
+    if not parts.netloc:
+        return parts.path
+    host = parts.netloc.rpartition("@")[2]
+    scheme = f"{parts.scheme}:" if parts.scheme else ""
+    return f"{scheme}//{host}{parts.path}"
+
+
 def _raise_for_status(response: httpx.Response) -> NoReturn:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
@@ -643,12 +665,14 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
     """
     data, text, parsed = _read_error_body(response)
     location = response.headers.get("location")
-    if 300 <= response.status_code < 400 and location:
+    shown = _shown_location(location) if location else ""
+    if 300 <= response.status_code < 400 and shown:
         # As in the Go and TypeScript SDKs.
-        message = (
-            f"{_endpoint(response)} is redirected to {location}, which the SDK "
+        redirect = (
+            f"{_endpoint(response)} is redirected to {shown}, which the SDK "
             "does not follow. Check base_url."
         )
+        message = _fit([redirect], _MESSAGE_LIMIT)
     else:
         message = _error_message(response, data, text, parsed)
     raise _api_error(response.status_code, message, text, response.headers)
@@ -1215,7 +1239,6 @@ class ClientWrapper(BaseClientWrapper):
         *,
         request_options: Optional[RequestOptions] = None,
         stream: bool = False,
-        operation: Optional[str] = None,
         **kwargs: Any,
     ) -> httpx.Response:
         """
@@ -1228,8 +1251,6 @@ class ClientWrapper(BaseClientWrapper):
             stream: If True, return as soon as the response headers arrive and
                 leave the body unread. The caller must consume it with
                 `iter_bytes()` and then call `close()` on the response.
-            operation: ``path`` with its ids as ``{name}``, as the API
-                reference writes it, for error messages. Defaults to ``path``
             **kwargs: Additional arguments to pass to httpx.request
 
         Returns:
@@ -1242,16 +1263,13 @@ class ClientWrapper(BaseClientWrapper):
         """
         self._prepare_request_kwargs(request_options, kwargs, method)
         url = self.url(path)
-        kwargs["extensions"] = {
-            **(kwargs.get("extensions") or {}),
-            _OPERATION: f"{method.upper()} {operation or path}",
-        }
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
             http_request = self._client.build_request(
                 method, url, timeout=timeout, **kwargs
             )
+            _record_operation(http_request, path)
             response = self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
@@ -1328,13 +1346,10 @@ class ClientWrapper(BaseClientWrapper):
         reached = False
         while True:
             try:
-                return self.request(
-                    method,
-                    path,
-                    request_options=request_options,
-                    operation=operation,
-                    **kwargs,
-                )
+                with _operation(operation):
+                    return self.request(
+                        method, path, request_options=request_options, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
@@ -1426,7 +1441,6 @@ class AsyncClientWrapper(BaseClientWrapper):
         *,
         request_options: Optional[RequestOptions] = None,
         stream: bool = False,
-        operation: Optional[str] = None,
         **kwargs: Any,
     ) -> httpx.Response:
         """
@@ -1439,8 +1453,6 @@ class AsyncClientWrapper(BaseClientWrapper):
             stream: If True, return as soon as the response headers arrive and
                 leave the body unread. The caller must consume it with
                 `aiter_bytes()` and then call `aclose()` on the response.
-            operation: ``path`` with its ids as ``{name}``, as the API
-                reference writes it, for error messages. Defaults to ``path``
             **kwargs: Additional arguments to pass to httpx.request
 
         Returns:
@@ -1453,16 +1465,13 @@ class AsyncClientWrapper(BaseClientWrapper):
         """
         self._prepare_request_kwargs(request_options, kwargs, method)
         url = self.url(path)
-        kwargs["extensions"] = {
-            **(kwargs.get("extensions") or {}),
-            _OPERATION: f"{method.upper()} {operation or path}",
-        }
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
         try:
             http_request = self._client.build_request(
                 method, url, timeout=timeout, **kwargs
             )
+            _record_operation(http_request, path)
             response = await self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
@@ -1539,13 +1548,10 @@ class AsyncClientWrapper(BaseClientWrapper):
         reached = False
         while True:
             try:
-                return await self.request(
-                    method,
-                    path,
-                    request_options=request_options,
-                    operation=operation,
-                    **kwargs,
-                )
+                with _operation(operation):
+                    return await self.request(
+                        method, path, request_options=request_options, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)

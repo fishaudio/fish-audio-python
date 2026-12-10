@@ -25,6 +25,7 @@ from fishaudio import (
     UnprocessableEntityError,
 )
 from fishaudio.core import APIModel
+from fishaudio.core.models import json_object
 from fishaudio.types.agents import AgentSessionMessageItem
 
 
@@ -460,6 +461,67 @@ class TestReceiving:
         assert str(error.value) == message.replace(
             "GET /v1/agent/agents/{agent_id}", "POST /v1/anything"
         )
+
+    def test_a_redirect_shows_no_credentials_of_where_it_goes(self):
+        secret = "user:pass@other.test/v1/x?X-Amz-Signature=sig#access_token=tok"
+        api = API(
+            (302, None, {"Location": f"https://{secret}"}),
+            (302, None, {"Location": "/v1/y?X-Amz-Signature=sig#access_token=tok"}),
+            (302, None, {"Location": "https://other.test/" + "a" * 1000}),
+        )
+        messages = []
+        for _ in range(3):
+            with pytest.raises(APIError) as error:
+                api.client().agents.get("a")
+            messages.append(str(error.value))
+        assert messages[0] == (
+            "HTTP 302: GET /v1/agent/agents/{agent_id} is redirected to "
+            "https://other.test/v1/x, which the SDK does not follow. Check base_url."
+        )
+        assert "redirected to /v1/y, which" in messages[1]
+        for message in messages[:2]:
+            assert not any(s in message for s in ("pass", "sig", "tok", "?", "#"))
+        # Bounded and escaped as every message built from a response.
+        assert len(messages[2]) == len("HTTP 302: ") + 300
+        assert messages[2].endswith("…")
+
+    def test_the_operation_has_no_query_or_fragment(self):
+        moved = (307, None, {"Location": "https://other.test/"})
+        api = API(moved, moved)
+        with pytest.raises(APIError) as error:
+            api.client().request("GET", "/download#note")
+        assert str(error.value).startswith("HTTP 307: GET /download is redirected")
+        with pytest.raises(APIError) as error:
+            api.client()._client_wrapper.request("GET", "/v1/x?a=secret")
+        assert str(error.value).startswith("HTTP 307: GET /v1/x is redirected")
+
+    def test_the_operation_needs_no_argument_of_request(self):
+        # A subclass that overrides request() with its signature of before
+        # still works, and the caller's request extensions stay as they are.
+        from fishaudio.core import ClientWrapper
+
+        seen = []
+
+        class Recording(ClientWrapper):
+            def request(self, method, path, *, request_options=None, **kwargs):
+                seen.append(kwargs)
+                return super().request(
+                    method, path, request_options=request_options, **kwargs
+                )
+
+        api = API(httpx.Response(200, html="<p>Sign in</p>"), (200, {}))
+        wrapper = Recording(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test", transport=httpx.MockTransport(api)
+            ),
+        )
+        with pytest.raises(APIError) as error:
+            json_object(wrapper.send("GET", "/v1/a/{id}", path_params={"id": "x"}))
+        assert str(error.value).startswith("HTTP 200: GET /v1/a/{id} answered")
+        assert "operation" not in seen[0]
+        wrapper.request("GET", "/v1/b", extensions={"mine": 1})
+        assert set(api.requests[1].extensions) == {"mine", "timeout"}
 
     def test_a_redirect_without_a_location_keeps_the_status_phrase(self):
         with pytest.raises(APIError) as error:

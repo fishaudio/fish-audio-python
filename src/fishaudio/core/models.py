@@ -1,8 +1,11 @@
 """Response models that accept whatever the API sends."""
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Optional, TypeVar
+from weakref import WeakKeyDictionary
 
 import httpx
 from pydantic import (
@@ -95,22 +98,44 @@ def one_of(key: str, models: Mapping[str, type[APIModel]]) -> PlainValidator:
     return PlainValidator(choose)
 
 
-_OPERATION = "fishaudio_operation"
-"""The request extension that holds the operation of a request, such as
-``GET /v1/agent/agents/{agent_id}``: its method and its path as the API
-reference writes it. Error messages name it: without the base URL's own
-path and the ids, it reads as the reference does."""
+_TEMPLATE: ContextVar[Optional[str]] = ContextVar("fishaudio_template", default=None)
+"""The path of the operation being sent, with its ids as ``{name}``, as the
+API reference writes it. ``send()`` sets it around ``request()``."""
+
+_OPERATIONS: "WeakKeyDictionary[httpx.Request, str]" = WeakKeyDictionary()
+"""The operation of each request the SDK sent, such as
+``GET /v1/agent/agents/{agent_id}``, for error messages: without the base
+URL's own path, the ids, a query or a fragment, it reads as the reference
+does."""
+
+
+@contextmanager
+def _operation(template: str) -> Generator[None, None, None]:
+    """Name the requests sent inside by their path ``template``."""
+    token = _TEMPLATE.set(template)
+    try:
+        yield
+    finally:
+        _TEMPLATE.reset(token)
+
+
+def _record_operation(request: httpx.Request, path: str) -> None:
+    """Record the operation of ``request``, sent to ``path``: the template
+    of ``_operation`` if one is set, else ``path``."""
+    template = _TEMPLATE.get() or path
+    template = template.split("#", 1)[0].split("?", 1)[0]
+    _OPERATIONS[request] = f"{request.method} {template}"
 
 
 def _endpoint(response: httpx.Response) -> str:
-    """The operation ``response`` answers (``_OPERATION``). For a request the
-    SDK did not send, its method and path."""
+    """The operation ``response`` answers (``_OPERATIONS``). For a request
+    the SDK did not send, its method and path."""
     try:
         request = response.request
     except RuntimeError:  # a response built without its request
         return "The API"
-    operation = request.extensions.get(_OPERATION)
-    if isinstance(operation, str):
+    operation = _OPERATIONS.get(request)
+    if operation is not None:
         return operation
     return f"{request.method} {request.url.path}"
 
