@@ -27,11 +27,11 @@ The SDK itself sends a failed HTTP call again at most twice by default, after a 
 | HTTP calls | Python | TypeScript | Go |
 | --- | --- | --- | --- |
 | Text to speech, speech to text, voices, account (Python `get_credits`) | never | on 408, 429 and 5xx, whatever the method | never |
-| `client.agents` reads, `client.request("GET")`, Python `account.get_package`, TypeScript `user.get_package` and `user.get_api_credit` | on 408, 429, 5xx and a lost connection | as Python | no such calls |
+| `client.agents` reads, `client.request("GET")`, Python `account.get_package`, TypeScript `user.get_package` and `user.get_api_credit` | on 408, 429, 5xx and a lost connection, but not when the API asks for a wait of more than 60 s | as Python | no such calls |
 | `agents.calls.create` | as a read, with one `Idempotency-Key`, and also on a 409 with reason `idempotency_key_conflict` | as Python | no such call |
 | Other writes, other `client.request()` methods | never | never | no such calls |
 
-A call with no response in time is not sent again. In TypeScript, a connect timeout of `client.agents` and `client.request()` counts as a lost connection.
+The wait is the one the API asks for (`Retry-After`; in TypeScript also `X-RateLimit-Reset`), else a short backoff. When the API asks for more than 60 s, the call in the second and third rows fails at once and the error has the wait (`retry_after` in Python, `retryAfter` in TypeScript). A call with no response in time is not sent again. In TypeScript, a connect timeout of `client.agents` and `client.request()` counts as a lost connection.
 
 ## Language differences
 
