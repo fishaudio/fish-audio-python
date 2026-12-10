@@ -329,9 +329,10 @@ async def test_a_moved_read_keeps_the_error_it_raised(call: str) -> None:
     _, sync, a = _clients(_sequence(failure, failure, failure, failure))
     for client in (sync, a):
         errors = []
-        for run in (lambda: old(client._client_wrapper, None), lambda: new(client, None)):
+        for run in (old, new):
+            target = client._client_wrapper if run is old else client
             with pytest.raises(NotFoundError) as caught:
-                await _run(run())
+                await _run(run(target, None))
             errors.append(caught.value)
         before, after = errors
         assert (str(after), after.status, after.body, after.trace_id) == (
