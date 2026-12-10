@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional, TypeVar, Union, cast
 import httpx
 import ormsgpack
 from httpx_ws import WebSocketSession, aconnect_ws, connect_ws
+from pydantic import BaseModel, TypeAdapter
 
 from fishaudio.core import (
     AsyncClientWrapper,
@@ -137,7 +138,7 @@ def _build_tts_payload(
     latency: Optional[LatencyMode],
     speed: Optional[float],
     language: Optional[str],
-) -> bytes:
+) -> dict[str, Any]:
     """Build the MessagePack request body; direct parameters override config."""
     request = _config_to_tts_request(config, text)
     if reference_id is not None:
@@ -152,7 +153,23 @@ def _build_tts_payload(
         request.prosody = Prosody.from_speed_override(speed, base=config.prosody)
     if language is not None:
         request.language = language
-    return ormsgpack.packb(request.model_dump(exclude_none=True))
+    return request.model_dump(exclude_none=True)
+
+
+_REFERENCES = TypeAdapter(list[ReferenceAudio])
+
+
+def _tts_field(name: str, value: Any) -> Any:
+    """An additional body field of a TTS request, encoded as the request's own
+    fields are: ``references`` as reference audio, so audio stays binary."""
+    if name == "references":
+        return [
+            reference.model_dump(exclude_none=True)
+            for reference in _REFERENCES.validate_python(value)
+        ]
+    if isinstance(value, BaseModel):
+        return value.model_dump(exclude_none=True)
+    return value
 
 
 def _parse_timestamp_event(
@@ -268,7 +285,8 @@ class TTSClient:
             "POST",
             "/v1/tts",
             headers={"Content-Type": "application/msgpack", "model": model},
-            content=ormsgpack.packb(payload),
+            msgpack=payload,
+            msgpack_field=_tts_field,
             request_options=request_options,
             stream=True,
         )
@@ -407,7 +425,7 @@ class TTSClient:
         """
         warn_if_deprecated_model(model)
 
-        content = _build_tts_payload(
+        payload = _build_tts_payload(
             text,
             config,
             reference_id=reference_id,
@@ -423,7 +441,8 @@ class TTSClient:
             "POST",
             _TIMESTAMP_PATH,
             headers={**_TIMESTAMP_HEADERS, "model": model},
-            content=content,
+            msgpack=payload,
+            msgpack_field=_tts_field,
             request_options=request_options,
             stream=True,
         )
@@ -812,7 +831,8 @@ class AsyncTTSClient:
             "POST",
             "/v1/tts",
             headers={"Content-Type": "application/msgpack", "model": model},
-            content=ormsgpack.packb(payload),
+            msgpack=payload,
+            msgpack_field=_tts_field,
             request_options=request_options,
             stream=True,
         )
@@ -955,7 +975,7 @@ class AsyncTTSClient:
         """
         warn_if_deprecated_model(model)
 
-        content = _build_tts_payload(
+        payload = _build_tts_payload(
             text,
             config,
             reference_id=reference_id,
@@ -971,7 +991,8 @@ class AsyncTTSClient:
             "POST",
             _TIMESTAMP_PATH,
             headers={**_TIMESTAMP_HEADERS, "model": model},
-            content=content,
+            msgpack=payload,
+            msgpack_field=_tts_field,
             request_options=request_options,
             stream=True,
         )

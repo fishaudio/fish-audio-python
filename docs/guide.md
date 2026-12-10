@@ -748,7 +748,7 @@ The [Agents guide](https://docs.fish.audio/agents/overview) on docs.fish.audio e
 
 ## Request options
 
-Every HTTP call takes `request_options` for that one request: `timeout` (seconds), `max_retries`, `additional_headers`, `additional_query_params` and `additional_body_params`. Pass a `RequestOptions` or a plain dict with the same names. The WebSocket calls, `tts.stream_websocket()` and `asr.stream_websocket()`, take `ws_options` (`WebSocketOptions`) instead.
+Every HTTP call takes `request_options` for that one request: `timeout` (seconds), `max_retries`, `additional_headers`, `additional_query_params` and `additional_body_params`. Pass a `RequestOptions` or a plain dict with the same names. `additional_body_params` sets top-level body fields, and replaces a field the call sets itself; it works on the MessagePack bodies of TTS and `asr.transcribe` too (`{"references": [...]}` is encoded as the `references` argument), and a GET takes none. The WebSocket calls, `tts.stream_websocket()` and `asr.stream_websocket()`, take `ws_options` (`WebSocketOptions`) instead.
 
 Code written for the ElevenLabs Python SDK keeps its names: `timeout_in_seconds`, `additional_query_parameters` and `additional_body_parameters` do the same as `timeout`, `additional_query_params` and `additional_body_params`. Give one name per option: both raise `ValueError`, also when one of them is `None`. A key that is no option, such as ElevenLabs' `chunk_size`, raises `TypeError`, so a typo is not ignored. `play(audio, notebook, use_ffmpeg)` also takes its arguments by position, as ElevenLabs' `play` does.
 

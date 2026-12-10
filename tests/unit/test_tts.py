@@ -3,7 +3,6 @@
 import typing
 from unittest.mock import AsyncMock, Mock
 
-import ormsgpack
 import pytest
 
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
@@ -68,7 +67,7 @@ class TestTTSClient:
         assert call_args[1]["headers"]["model"] == "s3-pro"  # default model
 
         # Check payload was msgpack encoded
-        assert "content" in call_args[1]
+        assert "msgpack" in call_args[1]
 
     def test_convert_basic(self, tts_client, mock_client_wrapper):
         """Test basic TTS conversion returns bytes."""
@@ -143,7 +142,7 @@ class TestTTSClient:
 
         # Verify reference_id in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_123"
 
     def test_convert_with_reference_id_parameter(self, tts_client, mock_client_wrapper):
@@ -156,7 +155,7 @@ class TestTTSClient:
 
         # Verify reference_id in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_456"
 
     def test_convert_parameter_reference_id_overrides_config(
@@ -172,7 +171,7 @@ class TestTTSClient:
 
         # Verify parameter reference_id takes precedence
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_from_param"
 
     def test_convert_with_references(self, tts_client, mock_client_wrapper):
@@ -191,7 +190,7 @@ class TestTTSClient:
 
         # Verify references in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 2
         assert payload["references"][0]["text"] == "Sample 1"
         assert payload["references"][1]["text"] == "Sample 2"
@@ -211,7 +210,7 @@ class TestTTSClient:
 
         # Verify references in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 2
         assert payload["references"][0]["text"] == "Sample 1"
         assert payload["references"][1]["text"] == "Sample 2"
@@ -232,7 +231,7 @@ class TestTTSClient:
 
         # Verify parameter references take precedence
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 1
         assert payload["references"][0]["text"] == "Param"
 
@@ -277,7 +276,7 @@ class TestTTSClient:
 
         # Verify prosody in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
         assert payload["prosody"]["volume"] == 0.5
 
@@ -302,7 +301,7 @@ class TestTTSClient:
 
         # Verify parameters in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
         assert payload["sample_rate"] == 48000
         assert payload["mp3_bitrate"] == 192
@@ -323,7 +322,7 @@ class TestTTSClient:
 
         # Verify None params not in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
 
         # These should NOT be in payload (are None by default)
         assert "reference_id" not in payload
@@ -386,7 +385,7 @@ class TestTTSClient:
 
         # Verify format in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
 
     def test_convert_with_opus_format(self, tts_client, mock_client_wrapper):
@@ -399,7 +398,7 @@ class TestTTSClient:
 
         # Verify opus format in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "opus"
         assert payload["opus_bitrate"] == -1000
 
@@ -413,7 +412,7 @@ class TestTTSClient:
 
         # Verify latency in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["latency"] == "normal"
 
     def test_convert_with_low_latency(self, tts_client, mock_client_wrapper):
@@ -423,12 +422,12 @@ class TestTTSClient:
         mock_client_wrapper.request.return_value = mock_response
 
         tts_client.convert(text="Hello", latency="low")
-        payload = ormsgpack.unpackb(mock_client_wrapper.request.call_args[1]["content"])
+        payload = mock_client_wrapper.request.call_args[1]["msgpack"]
         assert payload["latency"] == "low"
 
         mock_response.iter_bytes.return_value = iter([b"audio"])
         tts_client.convert(text="Hello", config=TTSConfig(latency="low"))
-        payload = ormsgpack.unpackb(mock_client_wrapper.request.call_args[1]["content"])
+        payload = mock_client_wrapper.request.call_args[1]["msgpack"]
         assert payload["latency"] == "low"
 
     def test_convert_with_speed_parameter(self, tts_client, mock_client_wrapper):
@@ -441,7 +440,7 @@ class TestTTSClient:
 
         # Verify speed creates prosody in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
 
     def test_convert_parameter_format_overrides_config(
@@ -457,7 +456,7 @@ class TestTTSClient:
 
         # Verify parameter format takes precedence
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "pcm"
 
     def test_convert_parameter_speed_overrides_config_prosody(
@@ -473,7 +472,7 @@ class TestTTSClient:
 
         # Verify parameter speed takes precedence but volume is preserved
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
         assert payload["prosody"]["volume"] == 0.5  # Preserved from config!
 
@@ -491,7 +490,7 @@ class TestTTSClient:
 
         # Verify all parameters in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
         assert payload["latency"] == "normal"
         assert payload["prosody"]["speed"] == 1.3
@@ -515,7 +514,7 @@ class TestTTSClient:
 
         # Verify new parameters in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["max_new_tokens"] == 2048
         assert payload["repetition_penalty"] == 1.5
         assert payload["min_chunk_length"] == 100
@@ -534,7 +533,7 @@ class TestTTSClient:
 
         # Verify default values for new parameters in payload
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["max_new_tokens"] == 1024
         assert payload["repetition_penalty"] == 1.2
         assert payload["min_chunk_length"] == 50
@@ -620,7 +619,7 @@ class TestAsyncTTSClient:
 
         # Verify reference_id in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_123"
 
     @pytest.mark.asyncio
@@ -641,7 +640,7 @@ class TestAsyncTTSClient:
 
         # Verify reference_id in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_456"
 
     @pytest.mark.asyncio
@@ -665,7 +664,7 @@ class TestAsyncTTSClient:
 
         # Verify parameter reference_id takes precedence
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_from_param"
 
     @pytest.mark.asyncio
@@ -691,7 +690,7 @@ class TestAsyncTTSClient:
 
         # Verify references in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 2
         assert payload["references"][0]["text"] == "Sample 1"
         assert payload["references"][1]["text"] == "Sample 2"
@@ -720,7 +719,7 @@ class TestAsyncTTSClient:
 
         # Verify parameter references take precedence
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 1
         assert payload["references"][0]["text"] == "Param"
 
@@ -745,7 +744,7 @@ class TestAsyncTTSClient:
 
         # Verify prosody in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 2.0
         assert payload["prosody"]["volume"] == 1.0
 
@@ -767,7 +766,7 @@ class TestAsyncTTSClient:
 
         # Verify OMIT params not in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
 
         assert "reference_id" not in payload
         assert "sample_rate" not in payload
@@ -810,7 +809,7 @@ class TestAsyncTTSClient:
 
         # Verify format in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
 
     @pytest.mark.asyncio
@@ -831,7 +830,7 @@ class TestAsyncTTSClient:
 
         # Verify latency in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["latency"] == "normal"
 
     @pytest.mark.asyncio
@@ -852,7 +851,7 @@ class TestAsyncTTSClient:
 
         # Verify speed creates prosody in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
 
     @pytest.mark.asyncio
@@ -874,7 +873,7 @@ class TestAsyncTTSClient:
 
         # Verify parameter format takes precedence
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "pcm"
 
     @pytest.mark.asyncio
@@ -896,7 +895,7 @@ class TestAsyncTTSClient:
 
         # Verify parameter speed takes precedence but volume is preserved
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
         assert payload["prosody"]["volume"] == 0.5  # Preserved from config!
 
@@ -920,7 +919,7 @@ class TestAsyncTTSClient:
 
         # Verify all parameters in payload
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
         assert payload["latency"] == "normal"
         assert payload["prosody"]["speed"] == 1.3

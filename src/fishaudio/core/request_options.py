@@ -46,9 +46,16 @@ class RequestOptions:
         additional_headers: Additional headers to include in the request
         additional_query_params: Additional query parameters to include. They
             replace a parameter of the call with the same name
-        additional_body_params: Additional top-level fields of the JSON or form
-            body, such as one this version of the SDK does not have yet. They
-            replace a field of the call with the same name
+        additional_body_params: Additional top-level fields of the JSON, form
+            or MessagePack body, such as one this version of the SDK does not
+            have yet. They replace a field of the call with the same name. On
+            the MessagePack calls (``tts.convert``, ``tts.stream``,
+            ``tts.convert_with_timestamps``, ``tts.stream_with_timestamps``
+            and ``asr.transcribe``), TTS ``references`` are encoded as the
+            ``references`` argument is, so audio stays binary; an ASR field is
+            bytes or a binary file (sent as binary), or a str, int, float or
+            bool. A value that cannot be sent raises TypeError before the
+            request, naming the field. A GET takes none: it raises TypeError
 
     Example:
         ```python
@@ -87,6 +94,24 @@ class RequestOptions:
         Raises:
             ValueError: If both names of one option are given, None included
         """
+        # The name the caller gave each option under, for error messages.
+        self._names = {
+            ours: theirs
+            for ours, theirs, given in (
+                ("timeout", "timeout_in_seconds", timeout_in_seconds),
+                (
+                    "additional_query_params",
+                    "additional_query_parameters",
+                    additional_query_parameters,
+                ),
+                (
+                    "additional_body_params",
+                    "additional_body_parameters",
+                    additional_body_parameters,
+                ),
+            )
+            if given is not OMIT
+        }
         self.timeout: Optional[float] = _one(
             "timeout", timeout, "timeout_in_seconds", timeout_in_seconds
         )
@@ -175,3 +200,10 @@ def as_request_options(
                 + ", ".join(sorted(_NAMES))
             )
     return RequestOptions(**request_options)
+
+
+def option_name(options: Any, option: str) -> str:
+    """The name the caller gave ``option`` of ``options`` under: ours or the
+    ElevenLabs one."""
+    names = getattr(options, "_names", None)
+    return names.get(option, option) if isinstance(names, dict) else option

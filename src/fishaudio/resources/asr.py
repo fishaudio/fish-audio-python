@@ -4,7 +4,6 @@ from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
 from typing import Any, Optional, Union
 
 import httpx
-import ormsgpack
 from httpx_ws import aconnect_ws, connect_ws
 from pydantic import TypeAdapter
 
@@ -55,6 +54,20 @@ def _requested_model(
         if name.lower() == "model":
             return value
     return None
+
+
+def _asr_field(name: str, value: Any) -> Any:
+    """An additional body field of a transcription: bytes or a binary file as
+    binary, a str, int, float or bool as it is."""
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if callable(getattr(value, "read", None)):
+        return value.read()
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError(
+        f"{type(value).__name__} is not bytes, a binary file, str, int, float or bool"
+    )
 
 
 def _sent_model(
@@ -290,7 +303,8 @@ class ASRClient:
                 "Content-Type": "application/msgpack",
                 **({"model": model} if model is not None else {}),
             },
-            content=ormsgpack.packb(payload),
+            msgpack=payload,
+            msgpack_field=_asr_field,
             request_options=options,
         )
 
@@ -582,7 +596,8 @@ class AsyncASRClient:
                 "Content-Type": "application/msgpack",
                 **({"model": model} if model is not None else {}),
             },
-            content=ormsgpack.packb(payload),
+            msgpack=payload,
+            msgpack_field=_asr_field,
             request_options=options,
         )
 

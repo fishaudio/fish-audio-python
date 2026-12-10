@@ -9,13 +9,15 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
 from urllib.parse import quote
 
 import anyio
 import httpx
+import ormsgpack
+import pydantic
 
 from fishaudio._version import __version__
 from fishaudio.exceptions import (
@@ -45,7 +47,12 @@ from .models import (
 )
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
-from .request_options import RequestOptions, RequestOptionsLike, as_request_options
+from .request_options import (
+    RequestOptions,
+    RequestOptionsLike,
+    as_request_options,
+    option_name,
+)
 from .retry import DEFAULT_MAX_RETRIES, Retry, retry_delay
 from .websocket_options import WebSocketOptions
 
@@ -953,9 +960,18 @@ class BaseClientWrapper:
                 params.update(request_options.additional_query_params)
                 kwargs["params"] = params
 
-        if request_options and request_options.additional_body_params:
+        if "msgpack" in kwargs:
+            # A MessagePack body: the additional fields replace the top-level
+            # fields of the same name, each encoded by ``msgpack_field``.
+            kwargs["content"] = _msgpack_body(
+                kwargs.pop("msgpack"),
+                kwargs.pop("msgpack_field", None),
+                request_options,
+            )
+        elif request_options and request_options.additional_body_params:
             if "content" in kwargs or method.upper() == "GET":
-                raise TypeError("This call does not take additional_body_params")
+                name = option_name(request_options, "additional_body_params")
+                raise TypeError(f"This call does not take {name}")
             extra = request_options.additional_body_params
             part = "data" if "data" in kwargs or "files" in kwargs else "json"
             kwargs[part] = {**(kwargs.get(part) or {}), **extra}
@@ -1100,6 +1116,36 @@ def _fill_path(path: str, params: Mapping[str, Union[str, int]]) -> str:
             raise ValueError(f"{name} must be an id, not {value!r}")
         path = path.replace(f"{{{name}}}", quote(text, safe=""))
     return path
+
+
+MsgpackField = Callable[[str, Any], Any]
+"""Encodes one additional body field of a MessagePack body, by its name:
+returns the value to send, or raises TypeError."""
+
+
+def _msgpack_body(
+    payload: dict[str, Any],
+    encode: Optional[MsgpackField],
+    request_options: Optional[RequestOptions],
+) -> bytes:
+    """``payload`` packed, with the additional body fields of
+    ``request_options`` over its top-level fields."""
+    extra = request_options.additional_body_params if request_options else None
+    if not extra:
+        return ormsgpack.packb(payload)
+    option = option_name(request_options, "additional_body_params")
+    payload = dict(payload)
+    for name, value in extra.items():
+        try:
+            if encode is not None:
+                value = encode(name, value)
+            elif isinstance(value, pydantic.BaseModel):
+                value = value.model_dump(exclude_none=True)
+            ormsgpack.packb(value)
+        except (TypeError, ValueError, ormsgpack.MsgpackEncodeError) as e:
+            raise TypeError(f"{option}: field {name!r} cannot be sent: {e}") from e
+        payload[name] = value
+    return ormsgpack.packb(payload)
 
 
 def _idempotency_key(

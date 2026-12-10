@@ -16,6 +16,8 @@ Also guarded elsewhere, so not repeated here:
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import sys
 import warnings
@@ -36,7 +38,7 @@ from fishaudio import (
     RequestOptions,
     ServerError,
 )
-from fishaudio.types import Voice
+from fishaudio.types import ReferenceAudio, Voice
 
 BASE = "https://eu.example"
 VOICE = {
@@ -570,3 +572,160 @@ class TestElevenLabsOptionNames:
         # As in elevenlabs/play.py: play(audio, notebook, use_ffmpeg)
         play(b"audio", False, False)
         assert played == [("samples", 44100)]
+
+
+# The MessagePack bodies of TTS and ASR, as origin/main (e33dce2) sent them
+# for the calls below without additional body fields: sha256 and length.
+MAIN_BODIES = {
+    "tts.convert": (
+        "880d6564c5f84f377afe430c91a2d7cb903f959e37b50765ab7fc6e1bfd66ec7",
+        286,
+    ),
+    "tts.stream": (
+        "0fc71e1221cacf97d407ebd037e3dd30381e59be0e3a66a92f12914f28b08163",
+        283,
+    ),
+    "tts.convert_with_timestamps": (
+        "4e2a856a538d1d9b9f52d20c16c336066d5983d2df06d926e876993d6119da89",
+        286,
+    ),
+    "tts.stream_with_timestamps": (
+        "adedf1e088d32d8d3d8dfe9b30021df0f3cc3cebfd50b0d8757e95b2fdbb0e5b",
+        265,
+    ),
+    "asr.transcribe": (
+        "d560c257f2605dc31657c2dd1ce38599b1959294607431461cf0b97e5ed00017",
+        42,
+    ),
+}
+REFS = [ReferenceAudio(audio=b"\x00\x01\xff", text="ref")]
+ASR_REPLY = httpx.Response(200, json={"text": "hi", "duration": 1.0, "segments": []})
+SSE_REPLY = httpx.Response(200, headers={"content-type": "text/event-stream"})
+MSGPACK_CALLS: dict[str, tuple[Any, httpx.Response]] = {
+    "tts.convert": (
+        lambda c, **o: c.tts.convert(text="hi", references=REFS, format="wav", **o),
+        httpx.Response(200, content=b"audio"),
+    ),
+    "tts.stream": (
+        lambda c, **o: c.tts.stream(text="hi", reference_id="v1", **o),
+        httpx.Response(200, content=b"audio"),
+    ),
+    "tts.convert_with_timestamps": (
+        lambda c, **o: c.tts.convert_with_timestamps(text="hi", references=REFS, **o),
+        SSE_REPLY,
+    ),
+    "tts.stream_with_timestamps": (
+        lambda c, **o: c.tts.stream_with_timestamps(text="hi", **o),
+        SSE_REPLY,
+    ),
+    "asr.transcribe": (
+        lambda c, **o: c.asr.transcribe(
+            audio=b"\x01\x02", language="en", model="transcribe-2-pro", **o
+        ),
+        ASR_REPLY,
+    ),
+}
+BODY_NAMES = ["additional_body_params", "additional_body_parameters"]
+
+
+class TestMessagePackBodyFields:
+    """``additional_body_params`` (either name) on the MessagePack calls of
+    TTS and ASR: top-level fields over the body, the caller's winning."""
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(MSGPACK_CALLS))
+    async def test_without_the_option_the_body_is_main_s(
+        self, monkeypatch, is_async, call
+    ):
+        run, reply = MSGPACK_CALLS[call]
+        api = API(monkeypatch, reply)
+        await _run(run(_client(is_async)))
+        body = api.last.content
+        assert (hashlib.sha256(body).hexdigest(), len(body)) == MAIN_BODIES[call]
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    @pytest.mark.parametrize("call", list(MSGPACK_CALLS))
+    async def test_fields_replace_and_add_top_level_fields(
+        self, monkeypatch, is_async, name, call
+    ):
+        run, reply = MSGPACK_CALLS[call]
+        api = API(monkeypatch, reply)
+        client = _client(is_async)
+        await _run(run(client))
+        before = ormsgpack.unpackb(api.last.content)
+        extra = {"language": "de", "new_field": 3}
+        await _run(run(client, request_options={name: extra}))
+        assert api.last.headers["content-type"] == "application/msgpack"
+        assert ormsgpack.unpackb(api.last.content) == {**before, **extra}
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    @pytest.mark.parametrize("as_dicts", [False, True], ids=["objects", "dicts"])
+    async def test_tts_references_are_encoded_as_the_argument(
+        self, monkeypatch, is_async, name, as_dicts
+    ):
+        api = API(monkeypatch)
+        client = _client(is_async)
+        await _run(client.tts.convert(text="hi", references=REFS))
+        refs: list[Any] = [r.model_dump() for r in REFS] if as_dicts else REFS
+        await _run(
+            client.tts.convert(text="hi", request_options={name: {"references": refs}})
+        )
+        assert api.requests[0].content == api.requests[1].content
+        sent = ormsgpack.unpackb(api.last.content)["references"]
+        assert sent == [{"audio": b"\x00\x01\xff", "text": "ref"}]
+
+    @ASYNC
+    async def test_asr_file_goes_as_bytes(self, monkeypatch, is_async):
+        api = API(monkeypatch, ASR_REPLY)
+        options = {"additional_body_params": {"audio": io.BytesIO(b"\x09"), "n": 1.5}}
+        await _run(
+            _client(is_async).asr.transcribe(
+                audio=b"\x01", model="transcribe-2-pro", request_options=options
+            )
+        )
+        sent = ormsgpack.unpackb(api.last.content)
+        assert sent["audio"] == b"\x09"
+        assert sent["n"] == 1.5
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    @pytest.mark.parametrize(
+        "value", [None, {"a": 1}, [1]], ids=["none", "dict", "list"]
+    )
+    async def test_asr_other_values_raise_type_error_naming_the_field(
+        self, monkeypatch, is_async, name, value
+    ):
+        api = API(monkeypatch, ASR_REPLY)
+        with pytest.raises(TypeError, match=f"{name}: field 'odd'"):
+            await _run(
+                _client(is_async).asr.transcribe(
+                    audio=b"\x01",
+                    model="transcribe-2-pro",
+                    request_options={name: {"odd": value}},
+                )
+            )
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    async def test_tts_value_that_cannot_be_packed_raises_naming_the_field(
+        self, monkeypatch, is_async, name
+    ):
+        api = API(monkeypatch)
+        with pytest.raises(TypeError, match=f"{name}: field 'odd'"):
+            await _run(
+                _client(is_async).tts.convert(
+                    text="hi", request_options={name: {"odd": object()}}
+                )
+            )
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    async def test_a_get_names_the_option_as_written(self, monkeypatch, is_async, name):
+        api = API(monkeypatch, httpx.Response(200, json={"total": 0, "items": []}))
+        with pytest.raises(TypeError, match=f"does not take {name}$"):
+            await _run(_client(is_async).voices.list(request_options={name: {"x": 1}}))
+        assert api.requests == []
