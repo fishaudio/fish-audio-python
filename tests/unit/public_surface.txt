@@ -2,20 +2,27 @@
 # tests/unit/test_public_surface.py: UPDATE_SURFACE=1 uv run pytest tests/unit/test_public_surface.py
 # Excluded: client.agents, fishaudio.resources.agents, fishaudio.types.agents
 # and fishaudio.webhooks. They change often and have their own contract tests.
+# Known limit: pydantic validation constraints (such as min and max) are not shown.
 
 ## fishaudio
 
 class fishaudio.APIConnectionError
   mro: fishaudio.exceptions.FishAudioError > httpx.TransportError > httpx.RequestError > httpx.HTTPError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, message: str) -> None
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.APIError
   mro: fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.APITimeoutError
   mro: fishaudio.exceptions.APIConnectionError > fishaudio.exceptions.FishAudioError > httpx.TimeoutException > httpx.TransportError > httpx.RequestError > httpx.HTTPError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, message: str) -> None
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.ASRContext
   field history: Optional[list[ASRContextItem]] = None
@@ -39,6 +46,8 @@ class fishaudio.ASRRealtimeConfig
 class fishaudio.ASRRealtimeError
   mro: fishaudio.exceptions.WebSocketError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, message: str, *, error_type: Optional[str] = None, code: Optional[int] = None, request_id: Optional[str] = None, close_code: Optional[int] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.ASRRealtimeStream
   def __enter__(self) -> Self
@@ -125,22 +134,32 @@ class fishaudio.AudioStream
 class fishaudio.AuthenticationError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.BadRequestError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.BatchTimeoutError
   mro: fishaudio.exceptions.FishAudioError > builtins.TimeoutError > builtins.OSError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, message: str, batch: Any = None) -> None
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.ConflictError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.DependencyError
   mro: fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, dependency: str, install_command: str)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.FishAudio
   def __enter__(self)
@@ -155,6 +174,8 @@ class fishaudio.FishAudio
 
 class fishaudio.FishAudioError
   mro: builtins.Exception > builtins.BaseException > builtins.object
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.FlushEvent
   field event: Literal['flush'] = 'flush'
@@ -162,20 +183,28 @@ class fishaudio.FlushEvent
 class fishaudio.NotFoundError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 fishaudio.OMIT: _Omit = OMIT
 
 class fishaudio.PaymentRequiredError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.PermissionError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.RateLimitError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.ReferenceAudio
   field audio: bytes
@@ -188,6 +217,8 @@ class fishaudio.RequestOptions
 class fishaudio.ServerError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.TTSAlignment
   field segments: list[TTSTimestampSegment]
@@ -249,16 +280,24 @@ class fishaudio.TextEvent
 class fishaudio.UnprocessableEntityError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.ValidationError
   mro: fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.WebSocketConnectionError
   mro: fishaudio.exceptions.WebSocketError > fishaudio.exceptions.APIConnectionError > fishaudio.exceptions.FishAudioError > httpx.TransportError > httpx.RequestError > httpx.HTTPError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, message: str) -> None
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.WebSocketError
   mro: fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
+  attribute error_code = None
+  attribute trace_id = None
 
 class fishaudio.WebSocketOptions
   def __init__(self, *, keepalive_ping_timeout_seconds: Optional[float] = None, keepalive_ping_interval_seconds: Optional[float] = None, max_message_size_bytes: Optional[int] = None, queue_size: Optional[int] = None, additional_headers: Optional[dict[str, str]] = None)
@@ -595,6 +634,8 @@ fishaudio.exceptions.DependencyError is fishaudio.DependencyError
 
 class fishaudio.exceptions.FieldError
   def __init__(self, field: str, message: str, code: Optional[str] = None, in_: Optional[str] = None) -> None
+  attribute code = None
+  attribute in_ = None
 
 fishaudio.exceptions.FishAudioError is fishaudio.FishAudioError
 
@@ -623,12 +664,12 @@ class fishaudio.core.AsyncClientWrapper
   def __init__(self, *, api_key: Optional[str] = None, base_url: str = 'https://api.fish.audio', timeout: float = 240.0, httpx_client: Optional[AsyncClient] = None)
 
 class fishaudio.core.AsyncPage
-  def __aiter__(self) -> AsyncIterator[T]
+  async def __aiter__(self) -> AsyncIterator[T]
   def __init__(self, body: dict[str, Any], *, items: list[T], items_key: str, cursor: Optional[str], fetch: Callable[[str], Any]) -> None
   def to_dict(self) -> dict[str, Any]
 
 class fishaudio.core.AsyncPager
-  def __aiter__(self) -> AsyncIterator[T]
+  async def __aiter__(self) -> AsyncIterator[T]
   def __await__(self) -> Generator[Any, None, AsyncPage[T]]
   def __init__(self, first: Callable[[], Awaitable[AsyncPage[T]]]) -> None
 
@@ -660,43 +701,27 @@ fishaudio.utils.save is fishaudio.save
 
 fishaudio.utils.stream is fishaudio.stream
 
-class fishaudio.FishAudio.account (AccountClient)
-  def __init__(self, client_wrapper: ClientWrapper)
-  def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[RequestOptions] = None) -> Credits
-  def get_package(self, *, request_options: Optional[RequestOptions] = None) -> Package
-
-class fishaudio.FishAudio.asr (ASRClient)
+class fishaudio.resources.ASRClient
   def __init__(self, client_wrapper: ClientWrapper)
   def stream_websocket(self, audio_stream: Iterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> ASRRealtimeStream
   def transcribe(self, *, audio: bytes, language: Optional[str] = OMIT, include_timestamps: bool = True, tag_audio_events: Optional[bool] = None, diarize: Optional[Union[bool, Literal['auto']]] = None, num_speakers: Optional[int] = None, min_speakers: Optional[int] = None, max_speakers: Optional[int] = None, text_format: Optional[Literal['written', 'spoken']] = None, verbatim: Optional[bool] = None, keyterms: Optional[Sequence[str]] = None, model: Optional[str] = None, request_options: Optional[RequestOptions] = None) -> ASRResponse
 
-class fishaudio.FishAudio.tts (TTSClient)
+class fishaudio.resources.AccountClient
   def __init__(self, client_wrapper: ClientWrapper)
-  def convert(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> bytes
-  def convert_with_timestamps(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> TTSTimestampResult
-  def stream(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> AudioStream
-  def stream_websocket(self, text_stream: Union[str, TextEvent, FlushEvent, Iterable[Union[str, TextEvent, FlushEvent]]], *, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', max_workers: int = 10, ws_options: Optional[WebSocketOptions] = None, auto_flush: bool = True) -> Generator[bytes, None, None]
-  def stream_with_timestamps(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> TTSTimestampStream
+  def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[RequestOptions] = None) -> Credits
+  def get_package(self, *, request_options: Optional[RequestOptions] = None) -> Package
 
-class fishaudio.FishAudio.voices (VoicesClient)
-  def __init__(self, client_wrapper: ClientWrapper)
-  def create(self, *, title: str, voices: list[bytes], description: Optional[str] = OMIT, texts: Optional[list[str]] = OMIT, tags: Optional[list[str]] = OMIT, cover_image: Optional[bytes] = OMIT, visibility: Literal['public', 'unlist', 'private'] = 'private', train_mode: str = 'fast', enhance_audio_quality: bool = True, request_options: Optional[RequestOptions] = None) -> Voice
-  def delete(self, voice_id: str, *, request_options: Optional[RequestOptions] = None) -> None
-  def get(self, voice_id: str, *, request_options: Optional[RequestOptions] = None) -> Voice
-  def list(self, *, page_size: int = 10, page_number: int = 1, title: Optional[str] = OMIT, tags: Optional[Union[list[str], str]] = OMIT, self_only: bool = False, author_id: Optional[str] = OMIT, language: Optional[Union[list[str], str]] = OMIT, title_language: Optional[Union[list[str], str]] = OMIT, sort_by: Optional[str] = OMIT, request_options: Optional[RequestOptions] = None) -> PaginatedResponse[Voice]
-  def update(self, voice_id: str, *, title: Optional[str] = OMIT, description: Optional[str] = OMIT, cover_image: Optional[bytes] = OMIT, visibility: Optional[Literal['public', 'unlist', 'private']] = OMIT, tags: Optional[list[str]] = OMIT, request_options: Optional[RequestOptions] = None) -> None
-
-class fishaudio.AsyncFishAudio.account (AsyncAccountClient)
-  def __init__(self, client_wrapper: AsyncClientWrapper)
-  async def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[RequestOptions] = None) -> Credits
-  async def get_package(self, *, request_options: Optional[RequestOptions] = None) -> Package
-
-class fishaudio.AsyncFishAudio.asr (AsyncASRClient)
+class fishaudio.resources.AsyncASRClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
   def stream_websocket(self, audio_stream: AsyncIterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> AsyncASRRealtimeStream
   async def transcribe(self, *, audio: bytes, language: Optional[str] = OMIT, include_timestamps: bool = True, tag_audio_events: Optional[bool] = None, diarize: Optional[Union[bool, Literal['auto']]] = None, num_speakers: Optional[int] = None, min_speakers: Optional[int] = None, max_speakers: Optional[int] = None, text_format: Optional[Literal['written', 'spoken']] = None, verbatim: Optional[bool] = None, keyterms: Optional[Sequence[str]] = None, model: Optional[str] = None, request_options: Optional[RequestOptions] = None) -> ASRResponse
 
-class fishaudio.AsyncFishAudio.tts (AsyncTTSClient)
+class fishaudio.resources.AsyncAccountClient
+  def __init__(self, client_wrapper: AsyncClientWrapper)
+  async def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[RequestOptions] = None) -> Credits
+  async def get_package(self, *, request_options: Optional[RequestOptions] = None) -> Package
+
+class fishaudio.resources.AsyncTTSClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
   async def convert(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> bytes
   async def convert_with_timestamps(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> TTSTimestampResult
@@ -704,13 +729,49 @@ class fishaudio.AsyncFishAudio.tts (AsyncTTSClient)
   def stream_websocket(self, text_stream: Union[str, TextEvent, FlushEvent, AsyncIterable[Union[str, TextEvent, FlushEvent]]], *, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', ws_options: Optional[WebSocketOptions] = None, auto_flush: bool = True) -> AsyncGenerator[bytes, None]
   async def stream_with_timestamps(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> AsyncTTSTimestampStream
 
-class fishaudio.AsyncFishAudio.voices (AsyncVoicesClient)
+class fishaudio.resources.AsyncVoicesClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
   async def create(self, *, title: str, voices: list[bytes], description: Optional[str] = OMIT, texts: Optional[list[str]] = OMIT, tags: Optional[list[str]] = OMIT, cover_image: Optional[bytes] = OMIT, visibility: Literal['public', 'unlist', 'private'] = 'private', train_mode: str = 'fast', enhance_audio_quality: bool = True, request_options: Optional[RequestOptions] = None) -> Voice
   async def delete(self, voice_id: str, *, request_options: Optional[RequestOptions] = None) -> None
   async def get(self, voice_id: str, *, request_options: Optional[RequestOptions] = None) -> Voice
   async def list(self, *, page_size: int = 10, page_number: int = 1, title: Optional[str] = OMIT, tags: Optional[Union[list[str], str]] = OMIT, self_only: bool = False, author_id: Optional[str] = OMIT, language: Optional[Union[list[str], str]] = OMIT, title_language: Optional[Union[list[str], str]] = OMIT, sort_by: Optional[str] = OMIT, request_options: Optional[RequestOptions] = None) -> PaginatedResponse[Voice]
   async def update(self, voice_id: str, *, title: Optional[str] = OMIT, description: Optional[str] = OMIT, cover_image: Optional[bytes] = OMIT, visibility: Optional[Literal['public', 'unlist', 'private']] = OMIT, tags: Optional[list[str]] = OMIT, request_options: Optional[RequestOptions] = None) -> None
+
+class fishaudio.resources.TTSClient
+  def __init__(self, client_wrapper: ClientWrapper)
+  def convert(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> bytes
+  def convert_with_timestamps(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> TTSTimestampResult
+  def stream(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> AudioStream
+  def stream_websocket(self, text_stream: Union[str, TextEvent, FlushEvent, Iterable[Union[str, TextEvent, FlushEvent]]], *, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', max_workers: int = 10, ws_options: Optional[WebSocketOptions] = None, auto_flush: bool = True) -> Generator[bytes, None, None]
+  def stream_with_timestamps(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[RequestOptions] = None) -> TTSTimestampStream
+
+class fishaudio.resources.VoicesClient
+  def __init__(self, client_wrapper: ClientWrapper)
+  def create(self, *, title: str, voices: list[bytes], description: Optional[str] = OMIT, texts: Optional[list[str]] = OMIT, tags: Optional[list[str]] = OMIT, cover_image: Optional[bytes] = OMIT, visibility: Literal['public', 'unlist', 'private'] = 'private', train_mode: str = 'fast', enhance_audio_quality: bool = True, request_options: Optional[RequestOptions] = None) -> Voice
+  def delete(self, voice_id: str, *, request_options: Optional[RequestOptions] = None) -> None
+  def get(self, voice_id: str, *, request_options: Optional[RequestOptions] = None) -> Voice
+  def list(self, *, page_size: int = 10, page_number: int = 1, title: Optional[str] = OMIT, tags: Optional[Union[list[str], str]] = OMIT, self_only: bool = False, author_id: Optional[str] = OMIT, language: Optional[Union[list[str], str]] = OMIT, title_language: Optional[Union[list[str], str]] = OMIT, sort_by: Optional[str] = OMIT, request_options: Optional[RequestOptions] = None) -> PaginatedResponse[Voice]
+  def update(self, voice_id: str, *, title: Optional[str] = OMIT, description: Optional[str] = OMIT, cover_image: Optional[bytes] = OMIT, visibility: Optional[Literal['public', 'unlist', 'private']] = OMIT, tags: Optional[list[str]] = OMIT, request_options: Optional[RequestOptions] = None) -> None
+
+def fishaudio.resources.tts.aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]
+
+def fishaudio.resources.tts.iter_websocket_audio(ws: Any) -> Iterator[bytes]
+
+fishaudio.FishAudio.account is fishaudio.resources.AccountClient
+
+fishaudio.FishAudio.asr is fishaudio.resources.ASRClient
+
+fishaudio.FishAudio.tts is fishaudio.resources.TTSClient
+
+fishaudio.FishAudio.voices is fishaudio.resources.VoicesClient
+
+fishaudio.AsyncFishAudio.account is fishaudio.resources.AsyncAccountClient
+
+fishaudio.AsyncFishAudio.asr is fishaudio.resources.AsyncASRClient
+
+fishaudio.AsyncFishAudio.tts is fishaudio.resources.AsyncTTSClient
+
+fishaudio.AsyncFishAudio.voices is fishaudio.resources.AsyncVoicesClient
 
 ## fish_audio_sdk
 
@@ -730,7 +791,7 @@ class fish_audio_sdk.AsyncWebSocketSession
   async def __aexit__(self, exc_type, exc_value, traceback)
   def __init__(self, apikey: str, *, base_url: str = 'https://api.fish.audio')
   async def close(self)
-  def tts(self, request: TTSRequest, text_stream: AsyncIterable[str], backend: Literal['speech-1.5', 'speech-1.6', 'agent-x0', 's1', 's1-mini', 's2-pro'] = 'speech-1.5') -> AsyncGenerator[bytes, None]
+  async def tts(self, request: TTSRequest, text_stream: AsyncIterable[str], backend: Literal['speech-1.5', 'speech-1.6', 'agent-x0', 's1', 's1-mini', 's2-pro'] = 'speech-1.5') -> AsyncGenerator[bytes, None]
 
 class fish_audio_sdk.CloseEvent
   field event: Literal['stop'] = 'stop'
@@ -780,8 +841,17 @@ class fish_audio_sdk.Session
   def __enter__(self)
   def __exit__(self, exc_type, exc_value, traceback)
   def __init__(self, apikey: str, *, base_url: str = 'https://api.fish.audio')
+  IOCallDescriptor asr(self, request: ASRRequest) -> G[ASRResponse]
+  IOCallDescriptor create_model(this, *, visibility: Literal['public', 'unlist', 'private'] = 'private', type: Literal['tts'] = 'tts', title: str, description: str | None = None, cover_image: bytes | None = None, train_mode: Literal['fast'] = 'fast', voices: list[bytes], texts: list[str] | None = None, tags: list[str] | None = None, enhance_audio_quality: bool = True) -> G[ModelEntity]
+  IOCallDescriptor delete_model(this, model_id: str) -> G[None]
+  IOCallDescriptor get_api_credit(this) -> G[APICreditEntity]
+  IOCallDescriptor get_model(this, model_id: str) -> G[ModelEntity]
+  IOCallDescriptor get_package(this) -> G[PackageEntity]
   def init_async_client(self)
   def init_sync_client(self)
+  IOCallDescriptor list_models(this, *, page_size: int = 10, page_number: int = 1, title: str | None = None, tag: list[str] | str | None = None, self_only: bool = False, author_id: str | None = None, language: list[str] | str | None = None, title_language: list[str] | str | None = None, sort_by: Literal['task_count', 'created_at'] = 'task_count') -> G[PaginatedResponse[ModelEntity]]
+  StreamIOCallDescriptor tts(self, request: TTSRequest, backend: Backends = 'speech-1.5') -> GStream
+  IOCallDescriptor update_model(this, model_id: str, *, title: str | None = None, description: str | None = None, cover_image: bytes | None = None, visibility: Literal['public', 'unlist', 'private'] | None = None, tags: list[str] | None = None) -> G[None]
 
 class fish_audio_sdk.StartEvent
   field event: Literal['start'] = 'start'

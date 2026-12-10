@@ -33,6 +33,7 @@ from fishaudio import (
     RequestOptions,
     ServerError,
 )
+from fishaudio.types import Voice
 
 BASE = "https://eu.example"
 VOICE = {
@@ -125,24 +126,37 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 ASYNC = pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 
 
+def _timeouts(seconds: float) -> dict[str, float]:
+    return dict.fromkeys(("connect", "read", "write", "pool"), seconds)
+
+
+# api_key argument, FISH_API_KEY, supplied httpx client, its timeout per phase
+SETUPS = {
+    "argument wins over env": ("fish-key", "env-key", False, 240.0),
+    "env when no argument": (None, "fish-key", False, 240.0),
+    "supplied client without base_url": ("fish-key", None, True, 5.0),
+}
+
+
 class TestClientSetup:
     @ASYNC
-    @pytest.mark.parametrize("base_url", [BASE, BASE + "/"], ids=["plain", "slash"])
-    @pytest.mark.parametrize("key_from", ["argument", "environment"])
-    async def test_base_url_path_bearer_key_and_240s_timeout(
-        self, monkeypatch, is_async, base_url, key_from
+    @pytest.mark.parametrize("setup", list(SETUPS))
+    async def test_base_url_path_bearer_key_and_timeout(
+        self, monkeypatch, is_async, setup
     ):
+        api_key, env_key, supplied, seconds = SETUPS[setup]
         api = API(monkeypatch)
-        if key_from == "environment":
-            monkeypatch.setenv("FISH_API_KEY", "fish-key")
-            client = _client(is_async, api_key=None, base_url=base_url)
-        else:
+        if env_key is None:
             monkeypatch.delenv("FISH_API_KEY", raising=False)
-            client = _client(is_async, base_url=base_url)
-        await _run(client.tts.convert(text="hi"))
+        else:
+            monkeypatch.setenv("FISH_API_KEY", env_key)
+        kwargs: dict[str, Any] = {"api_key": api_key, "base_url": BASE + "/"}
+        if supplied:
+            kwargs["httpx_client"] = (httpx.AsyncClient if is_async else httpx.Client)()
+        await _run(_client(is_async, **kwargs).tts.convert(text="hi"))
         assert str(api.last.url) == "https://eu.example/v1/tts"
         assert api.last.headers["authorization"] == "Bearer fish-key"
-        assert api.last.extensions["timeout"]["read"] == 240.0
+        assert api.last.extensions["timeout"] == _timeouts(seconds)
 
     @ASYNC
     async def test_caller_header_passes_through_next_to_the_bearer_key(
@@ -166,6 +180,7 @@ class TestPassThrough:
         assert api.last.headers["model"] == "eleven_multilingual_v2"
         await _run(client.tts.convert(text="hi"))
         assert api.last.headers["model"] == "s3-pro"
+        assert api.last.headers["content-type"] == "application/msgpack"
         assert ormsgpack.unpackb(api.last.content)["text"] == "hi"
 
     @ASYNC
@@ -177,6 +192,7 @@ class TestPassThrough:
         assert response.content == b"audio"
         assert api.last.method == "POST"
         assert str(api.last.url) == BASE + path
+        assert api.last.headers["content-type"] == "application/json"
         assert json.loads(api.last.content) == body
 
 
@@ -194,8 +210,8 @@ class TestSharedVerbs:
         assert client.tts.convert(text="hi") == b"audio"
         stream = client.tts.stream(text="hi")
         assert isinstance(stream, AudioStream)
-        assert all(isinstance(chunk, bytes) for chunk in stream)
-        assert client.voices.get("v1").id == "v1"
+        assert b"".join(stream) == b"chunks"
+        assert isinstance(client.voices.get("v1"), Voice)
         assert client.voices.update("v1", title="New") is None
         assert client.voices.delete("v1") is None
         assert [(r.method, r.url.path) for r in api.requests] == [
@@ -219,8 +235,8 @@ class TestSharedVerbs:
         assert await client.tts.convert(text="hi") == b"audio"
         stream = await client.tts.stream(text="hi")
         assert isinstance(stream, AsyncAudioStream)
-        assert all([isinstance(chunk, bytes) async for chunk in stream])
-        assert (await client.voices.get("v1")).id == "v1"
+        assert b"".join([chunk async for chunk in stream]) == b"chunks"
+        assert isinstance(await client.voices.get("v1"), Voice)
         assert await client.voices.update("v1", title="New") is None
         assert await client.voices.delete("v1") is None
         assert [(r.method, r.url.path) for r in api.requests] == [
@@ -261,6 +277,22 @@ class TestRetries:
         assert waits == []
 
     @ASYNC
+    @pytest.mark.parametrize("max_retries", [None, 3])
+    async def test_request_post_is_sent_once_on_503(
+        self, monkeypatch, waits, is_async, max_retries
+    ):
+        api = API(monkeypatch, httpx.Response(503, json={"message": "busy"}))
+        options = RequestOptions(max_retries=max_retries)
+        with pytest.raises(ServerError):
+            await _run(
+                _client(is_async).request(
+                    "POST", "/v1/tts", body={"text": "hi"}, request_options=options
+                )
+            )
+        assert len(api.requests) == 1
+        assert waits == []
+
+    @ASYNC
     async def test_request_get_is_sent_again_twice_on_503(
         self, monkeypatch, waits, is_async
     ):
@@ -282,5 +314,5 @@ class TestTimeout:
             await _run(
                 _client(is_async).tts.convert(text="hi", request_options=options)
             )
-        assert api.last.extensions["timeout"]["read"] == 0.05
+        assert api.last.extensions["timeout"] == _timeouts(0.05)
         assert len(api.requests) == 1

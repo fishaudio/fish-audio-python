@@ -31,6 +31,7 @@ HEADER = """\
 # tests/unit/test_public_surface.py: UPDATE_SURFACE=1 uv run pytest tests/unit/test_public_surface.py
 # Excluded: client.agents, fishaudio.resources.agents, fishaudio.types.agents
 # and fishaudio.webhooks. They change often and have their own contract tests.
+# Known limit: pydantic validation constraints (such as min and max) are not shown.
 """
 
 # Modules users import from (README, docs/guide.md, examples), in the order
@@ -44,8 +45,15 @@ SECTIONS = {
         "fishaudio.exceptions",
         "fishaudio.core",
         "fishaudio.utils",
+        "fishaudio.resources",
+        "fishaudio.resources.tts",
     ],
     "fish_audio_sdk": ["fish_audio_sdk"],
+}
+# Modules whose public names are only some of what they hold.
+NAMES = {
+    # Deprecated; 1.9.0 code imports them from here.
+    "fishaudio.resources.tts": ["aiter_websocket_audio", "iter_websocket_audio"],
 }
 CLIENTS = ["FishAudio", "AsyncFishAudio"]
 EXCLUDED_MEMBERS = {"agents"}
@@ -159,6 +167,10 @@ def signature(func: typing.Callable[..., object]) -> str:
     return f"({', '.join(parts)}){arrow}"
 
 
+def is_async(func: object) -> bool:
+    return inspect.iscoroutinefunction(func) or inspect.isasyncgenfunction(func)
+
+
 def own_class(cls: type) -> bool:
     return cls.__module__.split(".")[0] in OWN_PACKAGES
 
@@ -191,10 +203,17 @@ def members(cls: type) -> list[str]:
                 kind = type(attr).__name__
                 line = f"  {kind} {name}{signature(attr.__func__)}"
             elif inspect.isfunction(attr):
-                prefix = "async def" if inspect.iscoroutinefunction(attr) else "def"
+                prefix = "async def" if is_async(attr) else "def"
                 line = f"  {prefix} {name}{signature(attr)}"
+            elif hasattr(attr, "syncable"):
+                # fish_audio_sdk's @convert and @convert_stream: the signature
+                # of the function they wrap.
+                func = inspect.getclosurevars(attr.syncable).nonlocals["func"]
+                line = f"  {type(attr).__name__} {name}{signature(func)}"
+            elif not callable(attr) and not isinstance(attr, type):
+                line = f"  attribute {name} = {default(attr)}"
             else:
-                continue
+                raise TypeError(f"{cls.__qualname__}.{name}: no rendering for it")
             lines.append((name, line))
     return [line for _, line in sorted(lines)]
 
@@ -225,7 +244,7 @@ def render(path: str, obj: object) -> list[str]:
     if inspect.isclass(obj):
         return render_class(path, obj)
     if inspect.isfunction(obj):
-        prefix = "async def" if inspect.iscoroutinefunction(obj) else "def"
+        prefix = "async def" if is_async(obj) else "def"
         return [f"{prefix} {path}{signature(obj)}"]
     if path.endswith(".__version__"):
         return [f"{path}: str"]
@@ -236,7 +255,7 @@ def render(path: str, obj: object) -> list[str]:
 
 def exports(module_name: str) -> list[str]:
     module = importlib.import_module(module_name)
-    names = getattr(module, "__all__", None)
+    names = NAMES.get(module_name) or getattr(module, "__all__", None)
     if names is None:
         names = [
             name
@@ -269,10 +288,13 @@ def generate(section: str) -> str:
         for client in CLIENTS:
             for name, attr in sorted(vars(getattr(fishaudio, client)).items()):
                 if isinstance(attr, property) and name not in EXCLUDED_MEMBERS:
-                    resource = read_signature(attr.fget).return_annotation
+                    resource = typing.get_type_hints(attr.fget)["return"]
                     path = f"fishaudio.{client}.{name}"
-                    label = f" ({resource.__name__})"
-                    blocks.append(render_class(path, resource, label))
+                    if id(resource) in first_path:
+                        blocks.append([f"{path} is {first_path[id(resource)]}"])
+                    else:
+                        label = f" ({resource.__name__})"
+                        blocks.append(render_class(path, resource, label))
     return "\n\n".join("\n".join(b) for b in blocks) + "\n"
 
 
@@ -294,11 +316,15 @@ def test_public_surface_matches_the_snapshot(section):
     if section == "fish_audio_sdk":
         try:
             import fish_audio_sdk  # noqa: F401
-        except TypeError:  # legacy schemas use `X | None`, which fails on 3.9
-            pytest.skip("fish_audio_sdk does not import on this Python version")
+        except TypeError as error:
+            # Known: pydantic cannot evaluate the `int | None` of the legacy
+            # schemas on 3.9. Any other import failure fails the test.
+            if sys.version_info >= (3, 10) or "'int | None'" not in str(error):
+                raise
+            pytest.skip("fish_audio_sdk does not import on Python 3.9")
     actual = generate(section)
     sections = read_sections()
-    if os.environ.get("UPDATE_SURFACE"):
+    if os.environ.get("UPDATE_SURFACE") == "1":
         sections[section] = actual
         write_sections(sections)
     expected = sections.get(section, "")
