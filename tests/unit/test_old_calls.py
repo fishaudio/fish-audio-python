@@ -96,6 +96,15 @@ async def test_a_200_that_is_not_json_raises_api_error(call: str) -> None:
         await NON_JSON[call](a)
 
 
+@pytest.mark.parametrize("call", ["account.get_credits", "voices.delete"])
+async def test_a_200_too_deeply_nested_to_parse_raises_api_error(call: str) -> None:
+    _, sync, a = _clients(httpx.Response(200, content=b"[" * 100_000))
+    with pytest.raises(APIError):
+        NON_JSON[call](sync)
+    with pytest.raises(APIError):
+        await NON_JSON[call](a)
+
+
 # The legacy package. Its schemas do not import on Python 3.9 (`int | None`).
 if sys.version_info >= (3, 10):
     from fish_audio_sdk import (

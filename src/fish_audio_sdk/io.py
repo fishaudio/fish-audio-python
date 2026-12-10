@@ -119,7 +119,7 @@ def _json_object(response: httpx.Response) -> dict[str, Any]:
     page answered with 200, raises ``HttpCodeErr``."""
     try:
         data = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
         raise HttpCodeErr(response.status_code, _NOT_THE_API)
@@ -131,7 +131,7 @@ def _no_content(response: httpx.Response) -> None:
     if response.content.strip():
         try:
             response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             raise HttpCodeErr(response.status_code, _NOT_THE_API) from None
 
 
