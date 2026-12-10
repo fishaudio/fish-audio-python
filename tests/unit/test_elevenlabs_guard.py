@@ -253,6 +253,8 @@ SENT_ONCE = {
     "tts.convert max_retries=3": lambda c: c.tts.convert(
         text="hi", request_options=RequestOptions(max_retries=3)
     ),
+    "asr.transcribe": lambda c: c.asr.transcribe(audio=b"x"),
+    "voices.delete": lambda c: c.voices.delete("v1"),
 }
 
 # Reads are sent again, as elevenlabs-python sends its ordinary requests again.
@@ -285,7 +287,7 @@ class TestRetries:
         ("status", "error"), [(503, ServerError), (429, RateLimitError)]
     )
     @pytest.mark.parametrize("call", list(SENT_ONCE))
-    async def test_speech_calls_are_sent_once(
+    async def test_speech_calls_and_writes_are_sent_once(
         self, monkeypatch, waits, is_async, status, error, call
     ):
         api = API(monkeypatch, httpx.Response(status, json={"message": "busy"}))

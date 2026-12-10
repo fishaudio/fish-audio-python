@@ -19,7 +19,7 @@ from fishaudio import (
     ServerError,
 )
 from fishaudio.core import RequestOptions
-from fishaudio.core.models import json_object
+from fishaudio.core.models import _operation, json_object
 from fishaudio.types import Credits, Package, PaginatedResponse, Voice
 
 PACKAGE = {
@@ -162,11 +162,17 @@ MOVED: dict[str, tuple[Callable[..., Any], Callable[..., Any], str, Any]] = {
     ),
     "voices.get": (
         lambda c, o: c.voices.get("v/1 x", request_options=o),
-        lambda w, o: w.request("GET", "/model/v%2F1%20x", request_options=o),
+        lambda w, o: _old_get(w, o),
         "/model/v%2F1%20x",
         Voice,
     ),
 }
+
+
+def _old_get(wrapper: Any, options: Optional[RequestOptions]) -> Any:
+    """``voices.get`` before the move: the path template names the operation."""
+    with _operation("/model/{voice_id}"):
+        return wrapper.request("GET", "/model/v%2F1%20x", request_options=options)
 
 
 async def _run(result: Any) -> Any:
@@ -297,36 +303,41 @@ async def test_a_lost_write_says_it_may_have_been_processed_once() -> None:
     assert str(caught.value) == expected
 
 
-async def test_a_query_in_the_base_url_is_kept_as_before() -> None:
+@pytest.mark.parametrize("call", MOVED)
+async def test_a_query_in_the_base_url_is_treated_as_before(call: str) -> None:
+    new, old, path, _ = MOVED[call]
     sent: list[httpx.Request] = []
-    transport = httpx.MockTransport(
-        lambda r: sent.append(r) or httpx.Response(200, json=PACKAGE)
-    )
+    # Answers by the call, since the URL may carry its path in the query.
+    answer = _ok(httpx.Request("GET", "https://x" + path))
+    transport = httpx.MockTransport(lambda r: sent.append(r) or answer)
     base = "https://x/base?tenant=abc"
     client = FishAudio(
         api_key="k", httpx_client=httpx.Client(transport=transport, base_url=base)
     )
-    client._client_wrapper.request("GET", "/wallet/self/package")
-    client.account.get_package()
+    old(client._client_wrapper, None)
+    new(client, None)
     assert str(sent[0].url) == str(sent[1].url)
 
 
 @pytest.mark.parametrize("call", MOVED)
 async def test_a_moved_read_keeps_the_error_it_raised(call: str) -> None:
     new, old, _, _ = MOVED[call]
+    # A body with no message, so the message is the SDK's own.
     failure = httpx.Response(
-        404, headers={"x-fish-trace-id": "t-1"}, json={"message": "No package"}
+        404, headers={"x-fish-trace-id": "t-1"}, json={"detail": None}
     )
-    _, sync, _ = _clients(_sequence(failure, failure))
-    errors = []
-    for run in (lambda: old(sync._client_wrapper, None), lambda: new(sync, None)):
-        with pytest.raises(NotFoundError) as caught:
-            run()
-        errors.append(caught.value)
-    before, after = errors
-    assert (str(after), after.status, after.body, after.trace_id) == (
-        str(before),
-        before.status,
-        before.body,
-        before.trace_id,
-    )
+    _, sync, a = _clients(_sequence(failure, failure, failure, failure))
+    for client in (sync, a):
+        errors = []
+        for run in (lambda: old(client._client_wrapper, None), lambda: new(client, None)):
+            with pytest.raises(NotFoundError) as caught:
+                await _run(run())
+            errors.append(caught.value)
+        before, after = errors
+        assert (str(after), after.status, after.body, after.trace_id) == (
+            str(before),
+            before.status,
+            before.body,
+            before.trace_id,
+        )
+        assert dict(after.headers) == dict(before.headers)
