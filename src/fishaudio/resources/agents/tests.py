@@ -216,10 +216,10 @@ class AgentsTestsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> AgentTest:
         """
-        Patch test fields. Omitted fields keep their value and null is rejected, except
-        `referenced_tool: null`, which turns a `tool` test into a check that the agent
-        calls no tool at all, and `folder_id: null`, which takes the test out of its
-        folder. A request that only sends `folder_id` moves the test and leaves its
+        Patch test fields. Omitted fields keep their value and null is rejected,
+        except `referenced_tool: null`, which turns a `tool` test into a check that the
+        agent calls no tool at all, and `folder_id: null`, which takes the test out of
+        its folder. A request that only sends `folder_id` moves the test and leaves its
         `updated_at`. Attach and detach agents with `PUT` and `DELETE
         /v1/agent/agents/{agent_id}/tests/{test_id}`.
 
@@ -514,10 +514,10 @@ class AsyncAgentsTestsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> AgentTest:
         """
-        Patch test fields. Omitted fields keep their value and null is rejected, except
-        `referenced_tool: null`, which turns a `tool` test into a check that the agent
-        calls no tool at all, and `folder_id: null`, which takes the test out of its
-        folder. A request that only sends `folder_id` moves the test and leaves its
+        Patch test fields. Omitted fields keep their value and null is rejected,
+        except `referenced_tool: null`, which turns a `tool` test into a check that the
+        agent calls no tool at all, and `folder_id: null`, which takes the test out of
+        its folder. A request that only sends `folder_id` moves the test and leaves its
         `updated_at`. Attach and detach agents with `PUT` and `DELETE
         /v1/agent/agents/{agent_id}/tests/{test_id}`.
 

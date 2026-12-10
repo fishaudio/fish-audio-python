@@ -220,10 +220,10 @@ class AgentsIntegrationsConnectionsClient:
 
         Args:
             pre_tool_speech: What the caller hears as one of this attachment's tools
-                starts, one setting for all of them. `auto` (the default for a new
-                attachment): the platform decides for each call whether a line is worth
-                saying, and the model writes the line when one is said. `off`: nothing
-                (what an attachment made before this field reads as).
+                starts, one setting for all of them. `auto` (the default for a
+                new attachment): the platform decides for each call whether a line is
+                worth saying, and the model writes the line when one is said. `off`:
+                nothing (what an attachment made before this field reads as).
             request_options: Request-level overrides
         """
         response = self._client.send(
@@ -501,10 +501,10 @@ class AsyncAgentsIntegrationsConnectionsClient:
 
         Args:
             pre_tool_speech: What the caller hears as one of this attachment's tools
-                starts, one setting for all of them. `auto` (the default for a new
-                attachment): the platform decides for each call whether a line is worth
-                saying, and the model writes the line when one is said. `off`: nothing
-                (what an attachment made before this field reads as).
+                starts, one setting for all of them. `auto` (the default for a
+                new attachment): the platform decides for each call whether a line is
+                worth saying, and the model writes the line when one is said. `off`:
+                nothing (what an attachment made before this field reads as).
             request_options: Request-level overrides
         """
         response = await self._client.send(

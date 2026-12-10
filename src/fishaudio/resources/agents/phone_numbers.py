@@ -90,12 +90,12 @@ class AgentsPhoneNumbersClient:
         request_options: Optional[RequestOptions] = None,
     ) -> PhoneNumber:
         """
-        `provider` discriminates two variants. `twilio` buys a number from the managed
-        inventory: it lands in your default workspace, any `agent_id` you bind must live
-        there too, and billing is the monthly price charged in daily slices; the first
-        day is charged before anything is bought (402 costs you nothing) and the daily
-        run advances it from there. `sip` imports a number you already own at your
-        carrier: point your trunk's origination at our SIP host, provide inbound
+        `provider` discriminates two variants. `twilio` buys a number from the
+        managed inventory: it lands in your default workspace, any `agent_id` you bind
+        must live there too, and billing is the monthly price charged in daily slices;
+        the first day is charged before anything is bought (402 costs you nothing) and
+        the daily run advances it from there. `sip` imports a number you already own at
+        your carrier: point your trunk's origination at our SIP host, provide inbound
         authentication (digest and/or source CIDRs) and optionally a termination host so
         the number can place calls; nothing is rented and there is no monthly fee.
         Either way, 409 means the number is already on the platform, and 502 means the
@@ -190,8 +190,8 @@ class AgentsPhoneNumbersClient:
         changes them. Cold-transfer caller ID applies once `caller_id_sync_status` is
         `synced`.
 
-        `whatsapp` numbers also accept `whatsapp_settings`, a partial object of the four
-        switches: `calling_enabled`, `messaging_enabled`, `audio_reply_enabled` and
+        `whatsapp` numbers also accept `whatsapp_settings`, a partial object of the
+        four switches: `calling_enabled`, `messaging_enabled`, `audio_reply_enabled` and
         `typing_indicator_enabled`. A key you send changes, a key you omit or send as
         `null` stays, and the field itself cannot be `null`. Changing `calling_enabled`
         is also applied at Meta: 409 while the WhatsApp account is not `active`, 502 or
@@ -371,12 +371,12 @@ class AsyncAgentsPhoneNumbersClient:
         request_options: Optional[RequestOptions] = None,
     ) -> PhoneNumber:
         """
-        `provider` discriminates two variants. `twilio` buys a number from the managed
-        inventory: it lands in your default workspace, any `agent_id` you bind must live
-        there too, and billing is the monthly price charged in daily slices; the first
-        day is charged before anything is bought (402 costs you nothing) and the daily
-        run advances it from there. `sip` imports a number you already own at your
-        carrier: point your trunk's origination at our SIP host, provide inbound
+        `provider` discriminates two variants. `twilio` buys a number from the
+        managed inventory: it lands in your default workspace, any `agent_id` you bind
+        must live there too, and billing is the monthly price charged in daily slices;
+        the first day is charged before anything is bought (402 costs you nothing) and
+        the daily run advances it from there. `sip` imports a number you already own at
+        your carrier: point your trunk's origination at our SIP host, provide inbound
         authentication (digest and/or source CIDRs) and optionally a termination host so
         the number can place calls; nothing is rented and there is no monthly fee.
         Either way, 409 means the number is already on the platform, and 502 means the
@@ -471,8 +471,8 @@ class AsyncAgentsPhoneNumbersClient:
         changes them. Cold-transfer caller ID applies once `caller_id_sync_status` is
         `synced`.
 
-        `whatsapp` numbers also accept `whatsapp_settings`, a partial object of the four
-        switches: `calling_enabled`, `messaging_enabled`, `audio_reply_enabled` and
+        `whatsapp` numbers also accept `whatsapp_settings`, a partial object of the
+        four switches: `calling_enabled`, `messaging_enabled`, `audio_reply_enabled` and
         `typing_indicator_enabled`. A key you send changes, a key you omit or send as
         `null` stays, and the field itself cannot be `null`. Changing `calling_enabled`
         is also applied at Meta: 409 while the WhatsApp account is not `active`, 502 or

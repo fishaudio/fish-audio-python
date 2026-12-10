@@ -118,19 +118,19 @@ class AgentsToolsClient:
                 string parameter. Mutually exclusive with `parameters` in one request.
                 Reads return both, `arguments` being the string parameters of the
                 schema.
-            parameters: Call parameters as a JSON Schema object (draft 2020-12):
-                `type: object` (filled in when omitted), `properties`, `required`.
-                Standard meaning throughout: `required` means the key must be present,
-                `type: ["string", "null"]` allows null, `minLength: 1` makes a string
-                non-empty, `enum` and `pattern` constrain the value, `default` fills a
-                key the model left out. Mutually exclusive with `arguments` in one
-                request. A tool created with `parameters` starts in `parameter_mode:
+            parameters: Call parameters as a JSON Schema object
+                (draft 2020-12): `type: object` (filled in when omitted), `properties`,
+                `required`. Standard meaning throughout: `required` means the key must
+                be present, `type: ["string", "null"]` allows null, `minLength: 1` makes
+                a string non-empty, `enum` and `pattern` constrain the value, `default`
+                fills a key the model left out. Mutually exclusive with `arguments` in
+                one request. A tool created with `parameters` starts in `parameter_mode:
                 strict`.
             parameter_mode: Whether the agent runtime checks each call's arguments
                 against `parameters` before running the tool. `legacy` (the default for
-                tools created with `arguments`, and every tool from before this field
-                existed): no check, the model's arguments run as sent. `strict` (the
-                default for tools created with `parameters`): a call that does not
+                tools created with `arguments`, and every tool from before this
+                field existed): no check, the model's arguments run as sent. `strict`
+                (the default for tools created with `parameters`): a call that does not
                 satisfy the schema is refused and the model is told to ask the caller
                 for the missing information, and the LLM provider's constrained decoding
                 is turned on where the model supports it (OpenAI models and a custom
@@ -261,19 +261,19 @@ class AgentsToolsClient:
                 string parameter. Mutually exclusive with `parameters` in one request.
                 Reads return both, `arguments` being the string parameters of the
                 schema.
-            parameters: Call parameters as a JSON Schema object (draft 2020-12):
-                `type: object` (filled in when omitted), `properties`, `required`.
-                Standard meaning throughout: `required` means the key must be present,
-                `type: ["string", "null"]` allows null, `minLength: 1` makes a string
-                non-empty, `enum` and `pattern` constrain the value, `default` fills a
-                key the model left out. Mutually exclusive with `arguments` in one
-                request. A tool created with `parameters` starts in `parameter_mode:
+            parameters: Call parameters as a JSON Schema object
+                (draft 2020-12): `type: object` (filled in when omitted), `properties`,
+                `required`. Standard meaning throughout: `required` means the key must
+                be present, `type: ["string", "null"]` allows null, `minLength: 1` makes
+                a string non-empty, `enum` and `pattern` constrain the value, `default`
+                fills a key the model left out. Mutually exclusive with `arguments` in
+                one request. A tool created with `parameters` starts in `parameter_mode:
                 strict`.
             parameter_mode: Whether the agent runtime checks each call's arguments
                 against `parameters` before running the tool. `legacy` (the default for
-                tools created with `arguments`, and every tool from before this field
-                existed): no check, the model's arguments run as sent. `strict` (the
-                default for tools created with `parameters`): a call that does not
+                tools created with `arguments`, and every tool from before this
+                field existed): no check, the model's arguments run as sent. `strict`
+                (the default for tools created with `parameters`): a call that does not
                 satisfy the schema is refused and the model is told to ask the caller
                 for the missing information, and the LLM provider's constrained decoding
                 is turned on where the model supports it (OpenAI models and a custom
@@ -368,8 +368,8 @@ class AgentsToolsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> AgentToolTestResult:
         """
-        Call a webhook tool's endpoint once, the way an agent would during a
-        conversation: the stored method, URL, headers (credentials included), body
+        Call a webhook tool's endpoint once, the way an agent would during
+        a conversation: the stored method, URL, headers (credentials included), body
         template and request signing are applied to `arguments`, and the response comes
         back in the result. `{{name}}` placeholders in the URL are filled in from
         `arguments` too, with each value URI-encoded as in JavaScript's
@@ -604,19 +604,19 @@ class AsyncAgentsToolsClient:
                 string parameter. Mutually exclusive with `parameters` in one request.
                 Reads return both, `arguments` being the string parameters of the
                 schema.
-            parameters: Call parameters as a JSON Schema object (draft 2020-12):
-                `type: object` (filled in when omitted), `properties`, `required`.
-                Standard meaning throughout: `required` means the key must be present,
-                `type: ["string", "null"]` allows null, `minLength: 1` makes a string
-                non-empty, `enum` and `pattern` constrain the value, `default` fills a
-                key the model left out. Mutually exclusive with `arguments` in one
-                request. A tool created with `parameters` starts in `parameter_mode:
+            parameters: Call parameters as a JSON Schema object
+                (draft 2020-12): `type: object` (filled in when omitted), `properties`,
+                `required`. Standard meaning throughout: `required` means the key must
+                be present, `type: ["string", "null"]` allows null, `minLength: 1` makes
+                a string non-empty, `enum` and `pattern` constrain the value, `default`
+                fills a key the model left out. Mutually exclusive with `arguments` in
+                one request. A tool created with `parameters` starts in `parameter_mode:
                 strict`.
             parameter_mode: Whether the agent runtime checks each call's arguments
                 against `parameters` before running the tool. `legacy` (the default for
-                tools created with `arguments`, and every tool from before this field
-                existed): no check, the model's arguments run as sent. `strict` (the
-                default for tools created with `parameters`): a call that does not
+                tools created with `arguments`, and every tool from before this
+                field existed): no check, the model's arguments run as sent. `strict`
+                (the default for tools created with `parameters`): a call that does not
                 satisfy the schema is refused and the model is told to ask the caller
                 for the missing information, and the LLM provider's constrained decoding
                 is turned on where the model supports it (OpenAI models and a custom
@@ -747,19 +747,19 @@ class AsyncAgentsToolsClient:
                 string parameter. Mutually exclusive with `parameters` in one request.
                 Reads return both, `arguments` being the string parameters of the
                 schema.
-            parameters: Call parameters as a JSON Schema object (draft 2020-12):
-                `type: object` (filled in when omitted), `properties`, `required`.
-                Standard meaning throughout: `required` means the key must be present,
-                `type: ["string", "null"]` allows null, `minLength: 1` makes a string
-                non-empty, `enum` and `pattern` constrain the value, `default` fills a
-                key the model left out. Mutually exclusive with `arguments` in one
-                request. A tool created with `parameters` starts in `parameter_mode:
+            parameters: Call parameters as a JSON Schema object
+                (draft 2020-12): `type: object` (filled in when omitted), `properties`,
+                `required`. Standard meaning throughout: `required` means the key must
+                be present, `type: ["string", "null"]` allows null, `minLength: 1` makes
+                a string non-empty, `enum` and `pattern` constrain the value, `default`
+                fills a key the model left out. Mutually exclusive with `arguments` in
+                one request. A tool created with `parameters` starts in `parameter_mode:
                 strict`.
             parameter_mode: Whether the agent runtime checks each call's arguments
                 against `parameters` before running the tool. `legacy` (the default for
-                tools created with `arguments`, and every tool from before this field
-                existed): no check, the model's arguments run as sent. `strict` (the
-                default for tools created with `parameters`): a call that does not
+                tools created with `arguments`, and every tool from before this
+                field existed): no check, the model's arguments run as sent. `strict`
+                (the default for tools created with `parameters`): a call that does not
                 satisfy the schema is refused and the model is told to ask the caller
                 for the missing information, and the LLM provider's constrained decoding
                 is turned on where the model supports it (OpenAI models and a custom
@@ -854,8 +854,8 @@ class AsyncAgentsToolsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> AgentToolTestResult:
         """
-        Call a webhook tool's endpoint once, the way an agent would during a
-        conversation: the stored method, URL, headers (credentials included), body
+        Call a webhook tool's endpoint once, the way an agent would during
+        a conversation: the stored method, URL, headers (credentials included), body
         template and request signing are applied to `arguments`, and the response comes
         back in the result. `{{name}}` placeholders in the URL are filled in from
         `arguments` too, with each value URI-encoded as in JavaScript's
