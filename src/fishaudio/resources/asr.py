@@ -13,10 +13,12 @@ from fishaudio.core import (
     AsyncClientWrapper,
     ClientWrapper,
     RequestOptions,
+    RequestOptionsDict,
     WebSocketOptions,
 )
 from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
 from fishaudio.core.models import json_object
+from fishaudio.core.request_options import as_request_options
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 from fishaudio.types import (
     ASRContext,
@@ -41,14 +43,16 @@ from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStre
 
 
 def _requested_model(
-    model: Optional[str], request_options: Optional[RequestOptions]
+    model: Optional[str],
+    request_options: Optional[Union[RequestOptions, RequestOptionsDict]],
 ) -> Optional[str]:
     """Return the model the request names: the argument, else a model header."""
     if model is not None:
         return model
-    if request_options is None:
+    options = as_request_options(request_options)
+    if options is None:
         return None
-    for name, value in request_options.additional_headers.items():
+    for name, value in options.additional_headers.items():
         if name.lower() == "model":
             return value
     return None
@@ -56,7 +60,7 @@ def _requested_model(
 
 def _sent_model(
     model: Optional[str],
-    request_options: Optional[RequestOptions],
+    request_options: Optional[Union[RequestOptions, RequestOptionsDict]],
     client_headers: httpx.Headers,
 ) -> Optional[str]:
     """Return the model header the request sends, as httpx will merge it.
@@ -184,7 +188,7 @@ class ASRClient:
         verbatim: Optional[bool] = None,
         keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> ASRResponse:
         """
         Transcribe audio to text.
@@ -477,7 +481,7 @@ class AsyncASRClient:
         verbatim: Optional[bool] = None,
         keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> ASRResponse:
         """
         Transcribe audio to text (async).

@@ -35,7 +35,7 @@ from .core.iterators import (
     TTSTimestampStream,
 )
 from .core.omit import OMIT
-from .core.request_options import RequestOptions
+from .core.request_options import RequestOptions, RequestOptionsDict
 from .core.websocket_options import WebSocketOptions
 from .exceptions import (
     APIConnectionError,
@@ -100,6 +100,7 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "ASRResults",
     "ASRTurnDetection",
     "RequestOptions",
+    "RequestOptionsDict",
     "OMIT",
     "TTSConfig",
     "WebSocketOptions",

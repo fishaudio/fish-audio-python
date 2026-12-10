@@ -17,6 +17,8 @@ Also guarded elsewhere, so not repeated here:
 from __future__ import annotations
 
 import json
+import sys
+import warnings
 from typing import Any
 
 import httpx
@@ -336,3 +338,184 @@ class TestTimeout:
             )
         assert api.last.extensions["timeout"] == _timeouts(0.05)
         assert len(api.requests) == 1
+
+
+# The ElevenLabs Python SDK (2.82.0, elevenlabs/core/request_options.py) names
+# three request options differently. Each pair: ours, theirs, a value, and
+# what the value must do on the wire.
+ALIASES = {
+    "timeout": ("timeout", "timeout_in_seconds", 7),
+    "query": ("additional_query_params", "additional_query_parameters", {"x": "1"}),
+    "body": ("additional_body_params", "additional_body_parameters", {"extra": "e"}),
+}
+PACKAGE = {
+    "id": "p",
+    "user_id": "u",
+    "type": "standard",
+    "total": 1,
+    "balance": 1,
+    "created_at": "2024-01-01T00:00:00Z",
+    "updated_at": "2024-01-01T00:00:00Z",
+    "finished_at": "2024-12-31T23:59:59Z",
+}
+# Calls through request() (old path) and through send() (shared core). A GET
+# takes no body, so the body option is tried on a call with one.
+CALLS = {
+    "voices.list (request)": (
+        lambda c, o: c.voices.list(request_options=o),
+        httpx.Response(200, json={"total": 0, "items": []}),
+    ),
+    "account.get_package (send)": (
+        lambda c, o: c.account.get_package(request_options=o),
+        httpx.Response(200, json=PACKAGE),
+    ),
+}
+BODY_CALLS = {
+    "voices.update (request)": (
+        lambda c, o: c.voices.update("v1", title="T", request_options=o),
+        httpx.Response(200, json={}),
+    ),
+    "client.request POST (send)": (
+        lambda c, o: c.request("POST", "/v1/x", body={"a": 1}, request_options=o),
+        httpx.Response(200, json={}),
+    ),
+}
+
+
+def _wire(request: httpx.Request) -> tuple[Any, ...]:
+    return (
+        request.method,
+        str(request.url),
+        sorted(request.headers.multi_items()),
+        request.content,
+        request.extensions["timeout"],
+    )
+
+
+def _calls(option: str) -> dict[str, Any]:
+    return BODY_CALLS if option == "body" else CALLS
+
+
+class TestElevenLabsOptionNames:
+    """``request_options`` as an ElevenLabs user writes it: their names, as a
+    dict or as RequestOptions arguments, with the effect of ours."""
+
+    @ASYNC
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["object", "dict"])
+    @pytest.mark.parametrize(
+        "option,call",
+        [(o, c) for o in ALIASES for c in _calls(o)],
+    )
+    async def test_alias_has_the_effect_of_our_name(
+        self, monkeypatch, is_async, as_dict, option, call
+    ):
+        ours, theirs, value = ALIASES[option]
+        run, reply = _calls(option)[call]
+        api = API(monkeypatch, reply)
+        client = _client(is_async)
+        sent = []
+        for name in (ours, theirs):
+            options = {name: value} if as_dict else RequestOptions(**{name: value})
+            await _run(run(client, options))
+            sent.append(_wire(api.last))
+        assert sent[0] == sent[1]
+        if option == "timeout":
+            assert api.last.extensions["timeout"] == _timeouts(7)
+        elif option == "query":
+            assert api.last.url.params["x"] == "1"
+        else:
+            assert b"extra" in api.last.content
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(CALLS))
+    async def test_dict_with_our_names_is_the_object(self, monkeypatch, is_async, call):
+        run, reply = CALLS[call]
+        api = API(monkeypatch, reply)
+        client = _client(is_async)
+        options = {
+            "timeout": 9,
+            "max_retries": 0,
+            "additional_headers": {"x-h": "v"},
+            "additional_query_params": {"q": "2"},
+        }
+        await _run(run(client, RequestOptions(**options)))
+        await _run(run(client, dict(options)))
+        assert _wire(api.requests[0]) == _wire(api.requests[1])
+        assert api.last.headers["x-h"] == "v"
+
+    @ASYNC
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["object", "dict"])
+    @pytest.mark.parametrize("option", list(ALIASES))
+    async def test_both_names_raise_value_error_before_sending(
+        self, monkeypatch, is_async, as_dict, option
+    ):
+        ours, theirs, value = ALIASES[option]
+        api = API(monkeypatch, CALLS["account.get_package (send)"][1])
+        with pytest.raises(ValueError, match=f"{ours} and {theirs}"):
+            options = {ours: value, theirs: value}
+            if not as_dict:
+                options = RequestOptions(**options)
+            await _run(_client(is_async).account.get_package(request_options=options))
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(CALLS))
+    @pytest.mark.parametrize("key", ["chunk_size", "timout"])
+    async def test_unknown_key_raises_type_error_before_sending(
+        self, monkeypatch, is_async, call, key
+    ):
+        run, reply = CALLS[call]
+        api = API(monkeypatch, reply)
+        with pytest.raises(TypeError, match=repr(key)):
+            await _run(run(_client(is_async), {key: 1024}))
+        assert api.requests == []
+
+    @ASYNC
+    async def test_dict_on_an_agents_call(self, monkeypatch, is_async):
+        api = API(monkeypatch, httpx.Response(200, json={"llm_models": []}))
+        await _run(
+            _client(is_async).agents.llm_models.list(
+                request_options={"timeout_in_seconds": 3}
+            )
+        )
+        assert str(api.last.url) == BASE + "/v1/agent/llm-models"
+        assert api.last.extensions["timeout"] == _timeouts(3)
+
+    @ASYNC
+    async def test_dict_model_header_counts_on_transcribe(self, monkeypatch, is_async):
+        api = API(
+            monkeypatch,
+            httpx.Response(200, json={"text": "hi", "duration": 1.0, "segments": []}),
+        )
+        options = {"additional_headers": {"model": "transcribe-2-pro"}}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            await _run(
+                _client(is_async).asr.transcribe(audio=b"a", request_options=options)
+            )
+        assert api.last.headers["model"] == "transcribe-2-pro"
+
+    def test_play_takes_notebook_and_use_ffmpeg_by_position(self, monkeypatch):
+        from fishaudio import play
+
+        played: list[Any] = []
+
+        class Sounddevice:
+            @staticmethod
+            def play(*args: Any) -> None:
+                played.append(args)
+
+            @staticmethod
+            def wait() -> None:
+                pass
+
+        class Soundfile:
+            @staticmethod
+            def read(_file: Any) -> tuple[str, int]:
+                return ("samples", 44100)
+
+        monkeypatch.setitem(sys.modules, "sounddevice", Sounddevice)
+        monkeypatch.setitem(sys.modules, "soundfile", Soundfile)
+        # As in elevenlabs/play.py: play(audio, notebook, use_ffmpeg)
+        play(b"audio", False, False)
+        assert played == [("samples", 44100)]

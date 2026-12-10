@@ -45,7 +45,7 @@ from .models import (
 )
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
-from .request_options import RequestOptions
+from .request_options import RequestOptions, RequestOptionsDict, as_request_options
 from .retry import DEFAULT_MAX_RETRIES, Retry, retry_delay
 from .websocket_options import WebSocketOptions
 
@@ -1257,7 +1257,7 @@ class ClientWrapper(BaseClientWrapper):
         method: str,
         path: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
         stream: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
@@ -1281,7 +1281,8 @@ class ClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs, method)
+        options = as_request_options(request_options)
+        self._prepare_request_kwargs(options, kwargs, method)
         url = self.url(path)
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
@@ -1327,7 +1328,7 @@ class ClientWrapper(BaseClientWrapper):
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1349,6 +1350,7 @@ class ClientWrapper(BaseClientWrapper):
             APIError: As ``request``, for the last attempt
             APIConnectionError: As ``request``, for the last attempt
         """
+        options = as_request_options(request_options)
         operation = path
         path, kwargs = self._prepare_send(
             path,
@@ -1361,20 +1363,18 @@ class ClientWrapper(BaseClientWrapper):
             idempotency_key=idempotency_key,
             timeout=timeout,
             default_timeout=self._client.timeout,
-            request_options=request_options,
+            request_options=options,
         )
         resent = 0
         reached = False
         while True:
             try:
                 with _operation(operation):
-                    return self.request(
-                        method, path, request_options=request_options, **kwargs
-                    )
+                    return self.request(method, path, request_options=options, **kwargs)
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
-                if delay is None or resent >= _max_retries(request_options):
+                if delay is None or resent >= _max_retries(options):
                     _warn_if_processed(error, method, reached)
                     raise
             time.sleep(delay)
@@ -1388,11 +1388,11 @@ class ClientWrapper(BaseClientWrapper):
         model: type[M],
         path_params: Optional[Mapping[str, Union[str, int]]] = None,
         query: Optional[Mapping[str, Any]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> Page[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
-        start, options = _list_options(query, request_options)
+        start, options = _list_options(query, as_request_options(request_options))
 
         def fetch(cursor: Optional[str]) -> Page[M]:
             response = self.send(
@@ -1459,7 +1459,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         method: str,
         path: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
         stream: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
@@ -1483,7 +1483,8 @@ class AsyncClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs, method)
+        options = as_request_options(request_options)
+        self._prepare_request_kwargs(options, kwargs, method)
         url = self.url(path)
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
@@ -1529,7 +1530,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1551,6 +1552,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             APIError: As ``request``, for the last attempt
             APIConnectionError: As ``request``, for the last attempt
         """
+        options = as_request_options(request_options)
         operation = path
         path, kwargs = self._prepare_send(
             path,
@@ -1563,7 +1565,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             idempotency_key=idempotency_key,
             timeout=timeout,
             default_timeout=self._client.timeout,
-            request_options=request_options,
+            request_options=options,
         )
         resent = 0
         reached = False
@@ -1571,12 +1573,12 @@ class AsyncClientWrapper(BaseClientWrapper):
             try:
                 with _operation(operation):
                     return await self.request(
-                        method, path, request_options=request_options, **kwargs
+                        method, path, request_options=options, **kwargs
                     )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
-                if delay is None or resent >= _max_retries(request_options):
+                if delay is None or resent >= _max_retries(options):
                     _warn_if_processed(error, method, reached)
                     raise
             await anyio.sleep(delay)
@@ -1590,11 +1592,11 @@ class AsyncClientWrapper(BaseClientWrapper):
         model: type[M],
         path_params: Optional[Mapping[str, Union[str, int]]] = None,
         query: Optional[Mapping[str, Any]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> AsyncPager[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
-        start, options = _list_options(query, request_options)
+        start, options = _list_options(query, as_request_options(request_options))
 
         async def fetch(cursor: Optional[str]) -> AsyncPage[M]:
             response = await self.send(

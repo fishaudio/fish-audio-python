@@ -1,11 +1,17 @@
 """Main Fish Audio client classes."""
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import httpx
 
-from .core import AsyncClientWrapper, ClientWrapper, FileInput, RequestOptions
+from .core import (
+    AsyncClientWrapper,
+    ClientWrapper,
+    FileInput,
+    RequestOptions,
+    RequestOptionsDict,
+)
 from .resources import (
     AccountClient,
     ASRClient,
@@ -130,7 +136,7 @@ class FishAudio:
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, FileInput]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> httpx.Response:
         """
         Call an endpoint of the API that this version of the SDK has no method
@@ -287,7 +293,7 @@ class AsyncFishAudio:
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, FileInput]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[Union[RequestOptions, RequestOptionsDict]] = None,
     ) -> httpx.Response:
         """
         Call an endpoint of the API that this version of the SDK has no method
