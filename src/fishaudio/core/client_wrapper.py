@@ -1011,10 +1011,11 @@ class BaseClientWrapper:
         if body is not None and (form is not None or files is not None):
             raise TypeError("A request has a JSON body or a form, not both")
         kwargs: dict[str, Any] = {}
-        if query is not None:
-            # As request() with params: httpx replaces a query in the client's
-            # base_url. Without them it keeps that query, as request() without.
-            kwargs["params"] = _given(query, none=False)
+        params = _given(query, none=False)
+        if params:
+            # Without params httpx keeps a query in the client's base_url, as
+            # request() does.
+            kwargs["params"] = params
         if body is not None:
             kwargs["json"] = _given(body) if isinstance(body, dict) else body
         if form is not None:

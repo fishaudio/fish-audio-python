@@ -46,7 +46,10 @@ class AccountClient:
         """
         params = {}
         if check_free_credit is not OMIT:
-            params["check_free_credit"] = check_free_credit
+            # None is sent as an empty value, as before the move.
+            params["check_free_credit"] = (
+                "" if check_free_credit is None else check_free_credit
+            )
 
         response = self._client.send(
             "GET",
@@ -129,7 +132,10 @@ class AsyncAccountClient:
         """
         params = {}
         if check_free_credit is not OMIT:
-            params["check_free_credit"] = check_free_credit
+            # None is sent as an empty value, as before the move.
+            params["check_free_credit"] = (
+                "" if check_free_credit is None else check_free_credit
+            )
 
         response = await self._client.send(
             "GET",
