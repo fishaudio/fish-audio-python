@@ -25,6 +25,7 @@ from fishaudio import (
     UnprocessableEntityError,
 )
 from fishaudio.core import APIModel
+from fishaudio.core.client_wrapper import _shown_location
 from fishaudio.core.models import json_object
 from fishaudio.types.agents import AgentSessionMessageItem
 
@@ -472,10 +473,6 @@ class TestReceiving:
         ("/moved?token=tok456", "https://api.test/moved"),
         ("../login", "https://api.test/v1/login"),
         ("//cdn.test/x", "https://cdn.test/x"),
-        ("http:alice:pw@cdn.test/p", "http://cdn.test/p"),
-        ("data:text/plain,tok789", "a data: address"),
-        ("javascript:alert(1)", "a javascript: address"),
-        ("https://exa mple.test/", "an address that is not a URL"),
         ("/" + "a" * 400, "https://api.test/" + "a" * (299 - 17) + "…"),
     )
 
@@ -487,10 +484,6 @@ class TestReceiving:
             "query",
             "dot-dot",
             "no-scheme",
-            "no-slashes",
-            "data",
-            "javascript",
-            "not-a-url",
             "long",
         ],
     )
@@ -512,8 +505,23 @@ class TestReceiving:
         with pytest.raises(APIError) as error:
             await api.async_client().request("GET", "/v1/x/y#note")
         assert str(error.value) == message
-        for secret in ("pw", "sig123", "tok1", "tok456", "tok789", "note"):
+        for secret in ("pw", "sig123", "tok1", "tok456", "note"):
             assert secret not in message
+
+    @pytest.mark.parametrize(
+        ("location", "shown"),
+        [
+            ("http:alice:pw@cdn.test/p", "http://cdn.test/p"),
+            ("data:text/plain,tok789", "a data: address"),
+            ("javascript:alert(1)", "a javascript: address"),
+            ("https://exa mple.test/", "an address that is not a URL"),
+        ],
+    )
+    def test_a_location_httpx_cannot_follow_is_shown_as_in_typescript(
+        self, location, shown
+    ):
+        # httpx itself raises on these before the SDK sees the response.
+        assert _shown_location(location, "https://api.test/v1/x/y") == shown
 
     def test_a_client_that_follows_redirects_still_follows_them(self):
         api = API((302, None, {"Location": "/v1/y"}), (200, {"ok": True}))

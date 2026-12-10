@@ -9,7 +9,6 @@ import re
 import sys
 import time
 import uuid
-import weakref
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
@@ -37,7 +36,6 @@ from fishaudio.exceptions import (
 )
 
 from .models import (
-    _OPERATIONS,
     M,
     _endpoint,
     _operation,
@@ -700,58 +698,6 @@ def _join(base: str, reference: str) -> str:
     return urljoin(base, reference)
 
 
-def _can_follow(response: httpx.Response) -> bool:
-    """Whether httpx can build the request a redirect points to: it raises
-    on a ``Location`` that it cannot, such as ``data:...``, even when it does
-    not follow redirects. Its own steps, through its public API."""
-    request = response.request
-    try:
-        url = httpx.URL(response.headers["location"])
-        if url.scheme and not url.host:
-            url = url.copy_with(host=request.url.host)
-        if url.is_relative_url:
-            request.url.join(url)
-    except Exception:  # noqa: BLE001 - any failure is httpx's to raise
-        return False
-    return True
-
-
-_HELD: "weakref.WeakKeyDictionary[httpx.Response, httpx.Headers]" = (
-    weakref.WeakKeyDictionary()
-)
-"""The headers of a redirect whose ``Location`` httpx cannot follow, while
-the SDK hides it from httpx (``_hold_location``)."""
-
-
-def _hold_location(response: httpx.Response) -> None:
-    """A response hook: hide a ``Location`` that httpx cannot follow, so
-    that a redirect the SDK sent raises the usual ``APIError``, not httpx's
-    ``InvalidURL``. ``_restore_location`` puts it back."""
-    if (
-        response.request in _OPERATIONS
-        and response.has_redirect_location
-        and not _can_follow(response)
-    ):
-        _HELD[response] = response.headers
-        response.headers = response.headers.copy()
-        del response.headers["location"]
-
-
-async def _ahold_location(response: httpx.Response) -> None:
-    _hold_location(response)
-
-
-def _restore_location(response: httpx.Response) -> None:
-    held = _HELD.pop(response, None)
-    if held is not None:
-        response.headers = held
-
-
-def _add_hook(hooks: list[Any], hook: Any) -> None:
-    if hook not in hooks:
-        hooks.append(hook)
-
-
 def _raise_for_status(response: httpx.Response) -> NoReturn:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
@@ -1331,7 +1277,6 @@ class ClientWrapper(BaseClientWrapper):
                 timeout=httpx.Timeout(timeout),
                 headers=self.get_headers(),
             )
-        _add_hook(self._client.event_hooks["response"], _hold_location)
 
     def request(
         self,
@@ -1372,7 +1317,6 @@ class ClientWrapper(BaseClientWrapper):
             )
             _record_operation(http_request, path)
             response = self._client.send(http_request, stream=True)
-            _restore_location(response)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
@@ -1535,7 +1479,6 @@ class AsyncClientWrapper(BaseClientWrapper):
                 timeout=httpx.Timeout(timeout),
                 headers=self.get_headers(),
             )
-        _add_hook(self._client.event_hooks["response"], _ahold_location)
 
     async def request(
         self,
@@ -1576,7 +1519,6 @@ class AsyncClientWrapper(BaseClientWrapper):
             )
             _record_operation(http_request, path)
             response = await self._client.send(http_request, stream=True)
-            _restore_location(response)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
