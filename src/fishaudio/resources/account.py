@@ -3,6 +3,7 @@
 from typing import Optional
 
 from fishaudio.core import OMIT, AsyncClientWrapper, ClientWrapper, RequestOptions
+from fishaudio.core.models import json_object
 from fishaudio.types import Credits, Package
 
 
@@ -50,7 +51,7 @@ class AccountClient:
             params=params,
             request_options=request_options,
         )
-        return Credits.model_validate(response.json())
+        return Credits.model_validate(json_object(response))
 
     def get_package(
         self,
@@ -78,7 +79,7 @@ class AccountClient:
             "/wallet/self/package",
             request_options=request_options,
         )
-        return Package.model_validate(response.json())
+        return Package.model_validate(json_object(response))
 
 
 class AsyncAccountClient:
@@ -125,7 +126,7 @@ class AsyncAccountClient:
             params=params,
             request_options=request_options,
         )
-        return Credits.model_validate(response.json())
+        return Credits.model_validate(json_object(response))
 
     async def get_package(
         self,
@@ -153,4 +154,4 @@ class AsyncAccountClient:
             "/wallet/self/package",
             request_options=request_options,
         )
-        return Package.model_validate(response.json())
+        return Package.model_validate(json_object(response))

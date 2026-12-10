@@ -804,6 +804,20 @@ def _check_headers(headers: Mapping[str, Any]) -> None:
             )
 
 
+def _sendable_api_key(api_key: str) -> str:
+    """``api_key`` without the whitespace around it, as it can be sent. A key
+    read from a file or an environment variable often ends with a newline;
+    httpx and h11 refuse a value they cannot send with an error that prints
+    the whole Authorization header."""
+    api_key = api_key.strip()
+    if not _HEADER_VALUE.fullmatch(api_key):
+        raise ValueError(
+            "The API key has a line break or a character that is not ASCII. "
+            "Copy it again from https://fish.audio/app/api-keys"
+        )
+    return api_key
+
+
 class BaseClientWrapper:
     """Base wrapper with shared logic for sync/async clients."""
 
@@ -815,19 +829,12 @@ class BaseClientWrapper:
         api_key: Optional[str] = None,
         base_url: str = "https://api.fish.audio",
     ):
-        # Without the whitespace around it: a key read from a file or an
-        # environment variable often ends with a newline, which httpx refuses
-        # with an error that prints the whole Authorization header.
         self.api_key = (api_key or os.getenv("FISH_API_KEY") or "").strip()
         if not self.api_key:
             raise ValueError(
                 "API key must be provided either as argument or via FISH_API_KEY environment variable"
             )
-        if not _HEADER_VALUE.fullmatch(self.api_key):
-            raise ValueError(
-                "The API key has a line break or a character that is not ASCII. "
-                "Copy it again from https://fish.audio/app/api-keys"
-            )
+        self.api_key = _sendable_api_key(self.api_key)
         self.base_url = base_url
 
     @property

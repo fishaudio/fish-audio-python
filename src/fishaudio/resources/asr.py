@@ -16,6 +16,7 @@ from fishaudio.core import (
     WebSocketOptions,
 )
 from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
+from fishaudio.core.models import json_object
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 from fishaudio.types import (
     ASRContext,
@@ -292,7 +293,7 @@ class ASRClient:
         )
 
         # Parse and return response
-        result = ASRResponse.model_validate(response.json())
+        result = ASRResponse.model_validate(json_object(response))
         _set_response_headers(result, response.headers)
         return result
 
@@ -585,7 +586,7 @@ class AsyncASRClient:
         )
 
         # Parse and return response
-        result = ASRResponse.model_validate(response.json())
+        result = ASRResponse.model_validate(json_object(response))
         _set_response_headers(result, response.headers)
         return result
 
