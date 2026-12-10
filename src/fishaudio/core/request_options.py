@@ -148,14 +148,14 @@ class RequestOptionsDict(TypedDict, total=False):
     names (one of each pair), as every call that takes ``request_options``
     accepts it."""
 
-    timeout: float
-    max_retries: int
-    additional_headers: dict[str, str]
-    additional_query_params: dict[str, str]
-    additional_body_params: dict[str, Any]
-    timeout_in_seconds: float
-    additional_query_parameters: dict[str, Any]
-    additional_body_parameters: dict[str, Any]
+    timeout: Optional[float]
+    max_retries: Optional[int]
+    additional_headers: Optional[dict[str, str]]
+    additional_query_params: Optional[dict[str, str]]
+    additional_body_params: Optional[dict[str, Any]]
+    timeout_in_seconds: Optional[float]
+    additional_query_parameters: Optional[dict[str, Any]]
+    additional_body_parameters: Optional[dict[str, Any]]
 
 
 _NAMES = frozenset(RequestOptionsDict.__annotations__)
