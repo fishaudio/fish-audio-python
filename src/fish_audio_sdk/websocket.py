@@ -10,7 +10,7 @@ from fishaudio.core._ws_utils import drain_reader
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 
 from .exceptions import WebSocketErr
-from .io import LEGACY_USER_AGENT
+from .io import LEGACY_USER_AGENT, _checked_api_key
 from .schemas import Backends, CloseEvent, StartEvent, TextEvent, TTSRequest
 
 
@@ -22,7 +22,7 @@ class WebSocketSession:
         base_url: str = "https://api.fish.audio",
         max_workers: int = 10,
     ):
-        self._apikey = apikey
+        self._apikey = _checked_api_key(apikey)
         self._base_url = base_url
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
         self._client = httpx.Client(
@@ -104,7 +104,7 @@ class AsyncWebSocketSession:
         *,
         base_url: str = "https://api.fish.audio",
     ):
-        self._apikey = apikey
+        self._apikey = _checked_api_key(apikey)
         self._base_url = base_url
         self._client = httpx.AsyncClient(
             base_url=self._base_url,

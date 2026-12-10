@@ -4,7 +4,18 @@ from typing import TYPE_CHECKING, Literal
 
 import ormsgpack
 
-from .io import G, GStream, RemoteCall, Request, convert, convert_stream
+from fishaudio.core.client_wrapper import _fill_path
+
+from .io import (
+    G,
+    GStream,
+    RemoteCall,
+    Request,
+    _json_object,
+    _no_content,
+    convert,
+    convert_stream,
+)
 from .schemas import (
     APICreditEntity,
     ASRRequest,
@@ -47,7 +58,7 @@ class Session(RemoteCall):
             headers={"Content-Type": "application/msgpack"},
             content=ormsgpack.packb(request.model_dump()),
         )
-        return ASRResponse.model_validate(response.json())
+        return ASRResponse.model_validate(_json_object(response))
 
     @convert
     def list_models(
@@ -80,12 +91,12 @@ class Session(RemoteCall):
                 }
             ),
         )
-        return PaginatedResponse[ModelEntity].model_validate(response.json())
+        return PaginatedResponse[ModelEntity].model_validate(_json_object(response))
 
     @convert
     def get_model(this, model_id: str) -> G[ModelEntity]:
-        response = yield Request(method="GET", url=f"/model/{model_id}")
-        return ModelEntity.model_validate(response.json())
+        response = yield Request(method="GET", url=_model_path(model_id))
+        return ModelEntity.model_validate(_json_object(response))
 
     @convert
     def create_model(
@@ -128,11 +139,13 @@ class Session(RemoteCall):
             ),
             files=files,
         )
-        return ModelEntity.model_validate(response.json())
+        return ModelEntity.model_validate(_json_object(response))
 
     @convert
     def delete_model(this, model_id: str) -> G[None]:
-        yield Request(method="DELETE", url=f"/model/{model_id}")
+        url = _model_path(model_id)
+        response = yield Request(method="DELETE", url=url)
+        _no_content(response)
 
     @convert
     def update_model(
@@ -145,12 +158,13 @@ class Session(RemoteCall):
         visibility: Literal["public", "unlist", "private"] | None = None,
         tags: list[str] | None = None,
     ) -> G[None]:
+        url = _model_path(model_id)
         files = []
         if cover_image is not None:
             files.append(("cover_image", cover_image))
-        yield Request(
+        response = yield Request(
             method="PATCH",
-            url=f"/model/{model_id}",
+            url=url,
             data=filter_none(
                 {
                     "title": title,
@@ -161,16 +175,21 @@ class Session(RemoteCall):
             ),
             files=files,
         )
+        _no_content(response)
 
     @convert
     def get_api_credit(this) -> G[APICreditEntity]:
         response = yield Request(method="GET", url="/wallet/self/api-credit")
-        return APICreditEntity.model_validate(response.json())
+        return APICreditEntity.model_validate(_json_object(response))
 
     @convert
     def get_package(this) -> G[PackageEntity]:
         response = yield Request(method="GET", url="/wallet/self/package")
-        return PackageEntity.model_validate(response.json())
+        return PackageEntity.model_validate(_json_object(response))
+
+
+def _model_path(model_id: str) -> str:
+    return _fill_path("/model/{model_id}", {"model_id": model_id})
 
 
 def filter_none(d):
