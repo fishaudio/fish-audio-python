@@ -507,8 +507,10 @@ agent_id = agents.create(
 ).agent_id
 agents.publish(agent_id)  # only a published agent takes conversations
 session = agents.sessions.create(agent_id=agent_id)
-print(session.to_dict())  # give this to the browser SDK to join
+for_browser = session.to_dict()  # give this to the browser SDK to join
 ```
+
+Printing a response shows its credentials (a session's `token`, a signed URL, a new signing secret) as `**********`, so they stay out of what you log; the attribute, `to_dict()` and `model_dump()` give the value. A logger that reads the fields or dumps the model itself still records it.
 
 When the conversation is over, end the session and delete the agent. A session ended before anyone joined is cancelled.
 
