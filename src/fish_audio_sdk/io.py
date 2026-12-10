@@ -16,7 +16,7 @@ import httpx._client
 import httpx._types
 from typing_extensions import Concatenate, ParamSpec
 
-from fishaudio.core.client_wrapper import USER_AGENT
+from fishaudio.core.client_wrapper import USER_AGENT, _sendable_api_key
 
 from .exceptions import HttpCodeErr
 
@@ -34,7 +34,9 @@ class RemoteCall:
     _sync_client: httpx.Client
 
     def __init__(self, apikey: str, *, base_url: str = "https://api.fish.audio"):
-        self._apikey = apikey
+        # Checked here: httpx and h11 refuse a key they cannot send with an
+        # error that quotes the whole Authorization header.
+        self._apikey = _sendable_api_key(apikey)
         self._base_url = base_url
         self.init_async_client()
         self.init_sync_client()
@@ -80,14 +82,44 @@ class RemoteCall:
         if not resp.is_success:
             try:
                 raise HttpCodeErr(**resp.json())
-            except httpx.ResponseNotRead:
+            except (httpx.ResponseNotRead, ValueError):
+                # A streamed body, or one that is not JSON, such as a proxy's
+                # error page.
                 raise HttpCodeErr(
-                    status=resp.status_code, message=http_responses[resp.status_code]
+                    status=resp.status_code,
+                    message=http_responses.get(resp.status_code, ""),
                 )
             except TypeError:
                 raise HttpCodeErr(
                     status=resp.status_code, message=resp.json()["detail"]
                 )
+
+
+_NOT_THE_API = (
+    "The API did not answer with a JSON object. Check the Session's base_url "
+    "and any proxy in between."
+)
+
+
+def _json_object(response: httpx.Response) -> dict[str, Any]:
+    """The response's JSON object. Any other body, such as a proxy's sign-in
+    page answered with 200, raises ``HttpCodeErr``."""
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise HttpCodeErr(response.status_code, _NOT_THE_API)
+    return data
+
+
+def _no_content(response: httpx.Response) -> None:
+    """Check the answer of an operation without a result: no body, or JSON."""
+    if response.content.strip():
+        try:
+            response.json()
+        except ValueError:
+            raise HttpCodeErr(response.status_code, _NOT_THE_API) from None
 
 
 P = ParamSpec("P")
