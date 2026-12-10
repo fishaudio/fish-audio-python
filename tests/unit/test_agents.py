@@ -25,6 +25,8 @@ from fishaudio import (
     UnprocessableEntityError,
 )
 from fishaudio.core import APIModel
+from fishaudio.core.client_wrapper import _shown_location
+from fishaudio.core.models import json_object
 from fishaudio.types.agents import AgentSessionMessageItem
 
 
@@ -56,19 +58,19 @@ class API:
         )
         return httpx.Response(status, json=body, headers=headers)
 
-    def client(self) -> FishAudio:
+    def client(self, base_url: str = "https://api.test") -> FishAudio:
         return FishAudio(
             api_key="key",
             httpx_client=httpx.Client(
-                base_url="https://api.test", transport=httpx.MockTransport(self)
+                base_url=base_url, transport=httpx.MockTransport(self)
             ),
         )
 
-    def async_client(self) -> AsyncFishAudio:
+    def async_client(self, base_url: str = "https://api.test") -> AsyncFishAudio:
         return AsyncFishAudio(
             api_key="key",
             httpx_client=httpx.AsyncClient(
-                base_url="https://api.test",
+                base_url=base_url,
                 transport=httpx.MockTransport(self.async_call),
             ),
         )
@@ -393,6 +395,230 @@ class TestReceiving:
         with pytest.raises(APIError) as error:
             client.agents.sessions.get("s")
         assert error.value.body == "<html>Sign in</html>"
+
+    async def test_an_unexpected_answer_names_the_operation(self):
+        # The operation's path as the API reference writes it: without the
+        # base URL's own path and the ids, as in the Go and TypeScript SDKs.
+        page = "<p>Sign in</p>"
+        api = API(
+            httpx.Response(200, html=page),
+            httpx.Response(200, html=page),
+            httpx.Response(200, html=page),
+            (200, {"error": "x"}),
+        )
+        base = "https://api.test/py"
+        with pytest.raises(APIError) as error:
+            api.client(base).agents.get("a b")
+        assert str(error.value) == (
+            "HTTP 200: GET /v1/agent/agents/{agent_id} answered 200 with a body "
+            "that is not a JSON object."
+        )
+        assert (error.value.status, error.value.body) == (200, page)
+        with pytest.raises(APIError) as error:
+            await api.async_client(base).agents.get("a b")
+        assert str(error.value) == (
+            "HTTP 200: GET /v1/agent/agents/{agent_id} answered 200 with a body "
+            "that is not a JSON object."
+        )
+        with pytest.raises(APIError) as error:
+            api.client(base).agents.delete("a")
+        assert str(error.value) == (
+            "HTTP 200: DELETE /v1/agent/agents/{agent_id} answered 200 with a body "
+            "that is not JSON."
+        )
+        with pytest.raises(APIError) as error:
+            api.client(base).agents.sessions.list()
+        assert str(error.value) == (
+            'HTTP 200: GET /v1/agent/sessions answered 200 with no list in "sessions".'
+        )
+        assert [r.url.raw_path for r in api.requests] == [
+            b"/py/v1/agent/agents/a%20b",
+            b"/py/v1/agent/agents/a%20b",
+            b"/py/v1/agent/agents/a",
+            b"/py/v1/agent/sessions",
+        ]
+
+    @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+    async def test_a_redirect_names_the_operation_and_where_it_goes(self, status):
+        moved = (status, {"moved": True}, {"Location": "https://other.test/v1"})
+        api = API(moved, moved, moved)
+        message = (
+            f"HTTP {status}: GET /v1/agent/agents/{{agent_id}} is redirected to "
+            "https://other.test/v1, which the SDK does not follow. Check base_url."
+        )
+        for call in (
+            lambda: api.client("https://api.test/py").agents.get("a"),
+            lambda: api.async_client().agents.get("a"),
+        ):
+            with pytest.raises(APIError) as error:
+                result = call()
+                if hasattr(result, "__await__"):
+                    await result
+            assert str(error.value) == message
+            assert type(error.value) is APIError
+            assert (error.value.status, error.value.data) == (status, {"moved": True})
+        with pytest.raises(APIError) as error:
+            api.client().request("POST", "/v1/anything")
+        assert str(error.value) == message.replace(
+            "GET /v1/agent/agents/{agent_id}", "POST /v1/anything"
+        )
+
+    # Where a redirect points, as the TypeScript SDK shows it: resolved
+    # against the request's URL, without credentials, query or fragment.
+    REDIRECTS = (
+        (
+            "https://user:pw@cdn.test/a/b?X-Amz-Signature=sig123#access_token=tok1",
+            "https://cdn.test/a/b",
+        ),
+        ("/moved?token=tok456", "https://api.test/moved"),
+        ("../login", "https://api.test/v1/login"),
+        ("//cdn.test/x", "https://cdn.test/x"),
+        ("https://cdn.test//files/a", "https://cdn.test//files/a"),
+        ("/a%0Ab%09c%1B%5B31m%3Fq%23f", "https://api.test/a%0Ab%09c%1B%5B31m%3Fq%23f"),
+        ("https://cdn.test//[/x", "https://cdn.test//[/x"),
+        ("/" + "a" * 400, "https://api.test/" + "a" * (299 - 17) + "…"),
+    )
+
+    @pytest.mark.parametrize(
+        ("location", "shown"),
+        REDIRECTS,
+        ids=[
+            "credentials",
+            "query",
+            "dot-dot",
+            "no-scheme",
+            "double-slash",
+            "encoded",
+            "bracket",
+            "long",
+        ],
+    )
+    async def test_a_redirect_shows_where_it_goes_without_credentials(
+        self, location, shown
+    ):
+        moved = (307, {"moved": True}, {"Location": location})
+        api = API(moved, moved)
+        message = (
+            f"HTTP 307: GET /v1/x/y is redirected to {shown}, which the SDK "
+            "does not follow. Check base_url."
+        )
+        with pytest.raises(APIError) as error:
+            api.client().request("GET", "/v1/x/y#note")
+        assert str(error.value) == message
+        assert type(error.value) is APIError
+        assert (error.value.status, error.value.data) == (307, {"moved": True})
+        assert error.value.headers["location"] == location
+        with pytest.raises(APIError) as error:
+            await api.async_client().request("GET", "/v1/x/y#note")
+        assert str(error.value) == message
+        for secret in ("pw", "sig123", "tok1", "tok456", "note"):
+            assert secret not in message
+
+    @pytest.mark.parametrize(
+        ("location", "shown"),
+        [
+            ("http:alice:pw@cdn.test/p", "an address that is not a URL"),
+            ("data:text/plain,tok789", "a data: address"),
+            ("javascript:alert(1)", "a javascript: address"),
+            ("::", "an address that is not a URL"),
+            ("x" * 400 + ":y", "a " + "x" * 297 + "…"),
+        ],
+        ids=["no-host", "data", "javascript", "no-url", "long-scheme"],
+    )
+    def test_a_location_httpx_cannot_follow_is_shown_without_credentials(
+        self, location, shown
+    ):
+        # httpx itself raises on these before the SDK sees the response.
+        assert _shown_location(location, httpx.URL("https://api.test/v1/x/y")) == (
+            shown
+        )
+
+    def test_a_response_the_sdk_did_not_send_is_named_by_its_request(self):
+        request = httpx.Request("GET", "https://h.test/p/q?secret=1")
+        with pytest.raises(APIError) as error:
+            json_object(httpx.Response(200, text="x", request=request))
+        assert str(error.value) == (
+            "HTTP 200: GET /p/q answered 200 with a body that is not a JSON object."
+        )
+        with pytest.raises(APIError) as error:
+            json_object(httpx.Response(200, text="x"))
+        assert str(error.value) == (
+            "HTTP 200: The API answered 200 with a body that is not a JSON object."
+        )
+
+    def test_a_followed_redirect_keeps_the_operation(self):
+        api = API(
+            (302, None, {"Location": "/elsewhere"}),
+            httpx.Response(200, html="<p>Sign in</p>"),
+        )
+        client = FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test",
+                transport=httpx.MockTransport(api),
+                follow_redirects=True,
+            ),
+        )
+        with pytest.raises(APIError) as error:
+            client.agents.get("a")
+        assert str(error.value).startswith(
+            "HTTP 200: GET /v1/agent/agents/{agent_id} answered 200"
+        )
+
+    def test_a_client_that_follows_redirects_still_follows_them(self):
+        api = API((302, None, {"Location": "/v1/y"}), (200, {"ok": True}))
+        client = FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test",
+                transport=httpx.MockTransport(api),
+                follow_redirects=True,
+            ),
+        )
+        assert client.request("GET", "/v1/x").json() == {"ok": True}
+
+    def test_the_operation_has_no_query_or_fragment(self):
+        moved = (307, None, {"Location": "https://other.test/"})
+        api = API(moved, moved)
+        with pytest.raises(APIError) as error:
+            api.client().request("GET", "/download#note")
+        assert str(error.value).startswith("HTTP 307: GET /download is redirected")
+        with pytest.raises(APIError) as error:
+            api.client()._client_wrapper.request("GET", "/v1/x?a=secret")
+        assert str(error.value).startswith("HTTP 307: GET /v1/x is redirected")
+
+    def test_the_operation_needs_no_argument_of_request(self):
+        # A subclass that overrides request() with its signature of before
+        # still works, and the caller's request extensions stay as they are.
+        from fishaudio.core import ClientWrapper
+
+        seen = []
+
+        class Recording(ClientWrapper):
+            def request(self, method, path, *, request_options=None, **kwargs):
+                seen.append(kwargs)
+                return super().request(
+                    method, path, request_options=request_options, **kwargs
+                )
+
+        api = API(httpx.Response(200, html="<p>Sign in</p>"), (200, {}))
+        wrapper = Recording(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test", transport=httpx.MockTransport(api)
+            ),
+        )
+        with pytest.raises(APIError) as error:
+            json_object(wrapper.send("GET", "/v1/a/{id}", path_params={"id": "x"}))
+        assert str(error.value).startswith("HTTP 200: GET /v1/a/{id} answered")
+        assert "operation" not in seen[0]
+        wrapper.request("GET", "/v1/b", extensions={"mine": 1})
+        assert set(api.requests[1].extensions) == {"mine", "timeout"}
+
+    def test_a_redirect_without_a_location_keeps_the_status_phrase(self):
+        with pytest.raises(APIError) as error:
+            API((307, None)).client().agents.get("a")
+        assert str(error.value) == "HTTP 307: Temporary Redirect"
 
     async def test_a_delete_answered_by_a_sign_in_page_is_an_api_error(self):
         page = "<p>Sign in</p>"

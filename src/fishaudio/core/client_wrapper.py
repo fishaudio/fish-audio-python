@@ -35,7 +35,14 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
-from .models import M, json_object, parse_items
+from .models import (
+    M,
+    _endpoint,
+    _operation,
+    _record_operation,
+    json_object,
+    parse_items,
+)
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
 from .request_options import RequestOptions
@@ -629,6 +636,30 @@ def _compose_message(
     return _status_phrase(response)
 
 
+def _shown_location(location: str, request_url: httpx.URL) -> str:
+    """A redirect's ``Location`` as a message shows it: resolved against the
+    request's URL as httpx resolves a redirect; for http and https only the
+    scheme, host, port and path, as the user info, query and fragment can
+    hold credentials (signed URLs, tokens); ``a <scheme>: address`` for any
+    other scheme; ``an address that is not a URL`` for one that does not
+    resolve or has no host. At most 300 characters."""
+    try:
+        url = request_url.join(location)
+        if url.scheme not in ("http", "https"):
+            shown = f"a {url.scheme}: address"
+        elif not url.host:
+            shown = "an address that is not a URL"
+        else:
+            port = f":{url.port}" if url.port is not None else ""
+            # The path as sent, still percent-encoded: decoding it would put
+            # control characters in the message and change its meaning.
+            path = url.raw_path.split(b"?", 1)[0].decode("ascii")
+            shown = f"{url.scheme}://{url.host}{port}{path}"
+    except Exception:  # noqa: BLE001 - any failure means it is no URL
+        shown = "an address that is not a URL"
+    return f"{shown[:299]}…" if len(shown) > 300 else shown
+
+
 def _raise_for_status(response: httpx.Response) -> NoReturn:
     """Raise the APIError subclass for the response's status, whatever the body contains.
 
@@ -637,16 +668,22 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
 
     The message is ``_error_message``: one bounded line, from the API's own
     message, its validation entries' ``loc`` and ``msg``, the text of a
-    plain-text or HTML body, or the status phrase. ``body`` is always the full text
-    as received.
+    plain-text or HTML body, or the status phrase. A redirect with a
+    ``Location`` names the operation and where it goes instead: the SDK does
+    not follow it. ``body`` is always the full text as received.
     """
     data, text, parsed = _read_error_body(response)
-    raise _api_error(
-        response.status_code,
-        _error_message(response, data, text, parsed),
-        text,
-        response.headers,
-    )
+    location = response.headers.get("location")
+    if 300 <= response.status_code < 400 and location is not None:
+        # As in the Go and TypeScript SDKs.
+        shown = _shown_location(location, response.request.url)
+        message = (
+            f"{_fit([_endpoint(response)], _MESSAGE_LIMIT)} is redirected to "
+            f"{shown}, which the SDK does not follow. Check base_url."
+        )
+    else:
+        message = _error_message(response, data, text, parsed)
+    raise _api_error(response.status_code, message, text, response.headers)
 
 
 def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
@@ -1240,6 +1277,7 @@ class ClientWrapper(BaseClientWrapper):
             http_request = self._client.build_request(
                 method, url, timeout=timeout, **kwargs
             )
+            _record_operation(http_request, path)
             response = self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
@@ -1298,6 +1336,7 @@ class ClientWrapper(BaseClientWrapper):
         Raises:
             APIError, APIConnectionError: As ``request``, for the last attempt
         """
+        operation = path
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1315,9 +1354,10 @@ class ClientWrapper(BaseClientWrapper):
         reached = False
         while True:
             try:
-                return self.request(
-                    method, path, request_options=request_options, **kwargs
-                )
+                with _operation(operation):
+                    return self.request(
+                        method, path, request_options=request_options, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
@@ -1439,6 +1479,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             http_request = self._client.build_request(
                 method, url, timeout=timeout, **kwargs
             )
+            _record_operation(http_request, path)
             response = await self._client.send(http_request, stream=True)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
@@ -1497,6 +1538,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         Raises:
             APIError, APIConnectionError: As ``request``, for the last attempt
         """
+        operation = path
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1514,9 +1556,10 @@ class AsyncClientWrapper(BaseClientWrapper):
         reached = False
         while True:
             try:
-                return await self.request(
-                    method, path, request_options=request_options, **kwargs
-                )
+                with _operation(operation):
+                    return await self.request(
+                        method, path, request_options=request_options, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
