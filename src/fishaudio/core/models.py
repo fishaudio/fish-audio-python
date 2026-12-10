@@ -109,7 +109,7 @@ def json_object(response: httpx.Response) -> dict[str, Any]:
     """The response's JSON object. Raises ``APIError`` for any other body."""
     try:
         data: Optional[Any] = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
         raise _unexpected(response)
@@ -123,7 +123,7 @@ def no_content(response: httpx.Response) -> None:
     if response.content.strip():
         try:
             response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             raise _unexpected(response) from None
 
 
