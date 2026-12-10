@@ -97,7 +97,7 @@ class AgentBackgroundSound(APIModel):
 
 
 class AgentBackgroundSoundPreview(APIModel):
-    url: str
+    url: str = Field(repr=False)
     expires_at: str
 
 
@@ -1953,13 +1953,13 @@ class AgentSessionListenToken(APIModel):
     expires_at: str
     transport: Optional[Literal["livekit"]] = None
     livekit_url: str
-    token: str
+    token: str = Field(repr=False)
 
 
 class AgentSessionRecordingTrack(APIModel):
     role: Union[Literal["agent", "user", "human"], str]
     status: Union[Literal["requested", "active", "complete", "failed"], str]
-    url: Optional[str] = None
+    url: Optional[str] = Field(default=None, repr=False)
     expires_at: Optional[str] = None
     duration_ms: Optional[int] = None
     started_at: Optional[str] = None
@@ -2114,7 +2114,7 @@ class AgentSessionToken(APIModel):
     max_duration_seconds: int
     transport: Literal["livekit"]
     livekit_url: str
-    token: str
+    token: str = Field(repr=False)
 
 
 class AgentTemplateFieldText(APIModel):
@@ -4110,7 +4110,7 @@ class AgentTool(APIModel):
 
 
 class AgentToolSigningSecret(APIModel):
-    secret: str
+    secret: str = Field(repr=False)
     """The new signing secret. Store it now: it is never returned again."""
     signing: AgentWebhookToolSigningStatus
 
