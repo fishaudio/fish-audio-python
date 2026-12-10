@@ -473,6 +473,8 @@ class TestReceiving:
         ("/moved?token=tok456", "https://api.test/moved"),
         ("../login", "https://api.test/v1/login"),
         ("//cdn.test/x", "https://cdn.test/x"),
+        ("https://cdn.test//files/a", "https://cdn.test//files/a"),
+        ("https://cdn.test//[/x", "https://cdn.test//[/x"),
         ("/" + "a" * 400, "https://api.test/" + "a" * (299 - 17) + "…"),
     )
 
@@ -484,6 +486,8 @@ class TestReceiving:
             "query",
             "dot-dot",
             "no-scheme",
+            "double-slash",
+            "bracket",
             "long",
         ],
     )
@@ -511,17 +515,53 @@ class TestReceiving:
     @pytest.mark.parametrize(
         ("location", "shown"),
         [
-            ("http:alice:pw@cdn.test/p", "http://cdn.test/p"),
+            ("http:alice:pw@cdn.test/p", "an address that is not a URL"),
             ("data:text/plain,tok789", "a data: address"),
             ("javascript:alert(1)", "a javascript: address"),
-            ("https://exa mple.test/", "an address that is not a URL"),
+            ("::", "an address that is not a URL"),
+            ("x" * 400 + ":y", "a " + "x" * 297 + "…"),
         ],
+        ids=["no-host", "data", "javascript", "no-url", "long-scheme"],
     )
-    def test_a_location_httpx_cannot_follow_is_shown_as_in_typescript(
+    def test_a_location_httpx_cannot_follow_is_shown_without_credentials(
         self, location, shown
     ):
         # httpx itself raises on these before the SDK sees the response.
-        assert _shown_location(location, "https://api.test/v1/x/y") == shown
+        assert _shown_location(location, httpx.URL("https://api.test/v1/x/y")) == (
+            shown
+        )
+
+    def test_a_response_the_sdk_did_not_send_is_named_by_its_request(self):
+        request = httpx.Request("GET", "https://h.test/p/q?secret=1")
+        with pytest.raises(APIError) as error:
+            json_object(httpx.Response(200, text="x", request=request))
+        assert str(error.value) == (
+            "HTTP 200: GET /p/q answered 200 with a body that is not a JSON object."
+        )
+        with pytest.raises(APIError) as error:
+            json_object(httpx.Response(200, text="x"))
+        assert str(error.value) == (
+            "HTTP 200: The API answered 200 with a body that is not a JSON object."
+        )
+
+    def test_a_followed_redirect_keeps_the_operation(self):
+        api = API(
+            (302, None, {"Location": "/elsewhere"}),
+            httpx.Response(200, html="<p>Sign in</p>"),
+        )
+        client = FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test",
+                transport=httpx.MockTransport(api),
+                follow_redirects=True,
+            ),
+        )
+        with pytest.raises(APIError) as error:
+            client.agents.get("a")
+        assert str(error.value).startswith(
+            "HTTP 200: GET /v1/agent/agents/{agent_id} answered 200"
+        )
 
     def test_a_client_that_follows_redirects_still_follows_them(self):
         api = API((302, None, {"Location": "/v1/y"}), (200, {"ok": True}))

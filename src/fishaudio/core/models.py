@@ -134,7 +134,10 @@ def _endpoint(response: httpx.Response) -> str:
         request = response.request
     except RuntimeError:  # a response built without its request
         return "The API"
-    operation = _OPERATIONS.get(request)
+    # A client that follows redirects answers with the last request's
+    # response: the operation is that of the first.
+    first = response.history[0].request if response.history else request
+    operation = _OPERATIONS.get(request) or _OPERATIONS.get(first)
     if operation is not None:
         return operation
     return f"{request.method} {request.url.path}"

@@ -12,7 +12,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote
 
 import anyio
 import httpx
@@ -636,66 +636,25 @@ def _compose_message(
     return _status_phrase(response)
 
 
-_SPECIAL_SCHEMES = {"http": 80, "https": 443}
-"""The schemes whose address a redirect message shows, with their default
-port."""
-
-_SHOWN_PATH = "!$%&'()*+,-./:;=@[\\]^_|~"
-"""What a URL path keeps as it is besides letters and digits; the rest is
-percent-encoded, as the WHATWG URL standard does."""
-
-_FORBIDDEN_HOST = set(" #%/<>?@[\\]^|")
-
-
-def _shown_location(location: str, base: str) -> str:
-    """A redirect's ``Location`` as a message shows it, as the TypeScript SDK
-    does: resolved against ``base``, the request's URL, as a client would;
-    for http and https only the scheme, host, port and path, as the user
-    info, query and fragment can hold credentials (signed URLs, tokens);
-    ``a <scheme>: address`` for any other scheme; ``an address that is not a
-    URL`` for one that does not parse. At most 300 characters."""
-    text = re.sub("[\t\n\r]", "", location).strip("".join(map(chr, range(33))))
-    scheme_match = re.match("([A-Za-z][A-Za-z0-9+.-]*):", text)
-    base_scheme = urlsplit(base).scheme.lower()
-    if scheme_match:
-        scheme = scheme_match.group(1).lower()
-        if scheme not in _SPECIAL_SCHEMES:
-            return f"a {scheme}: address"
-        rest = text[scheme_match.end() :].replace("\\", "/")
-        if rest.startswith("//"):
-            url = f"{scheme}:{rest}"
-        elif scheme == base_scheme:
-            url = _join(base, rest)
-        else:
-            url = f"{scheme}://{rest.lstrip('/')}"
-    else:
-        url = _join(base, text.replace("\\", "/"))
+def _shown_location(location: str, request_url: httpx.URL) -> str:
+    """A redirect's ``Location`` as a message shows it: resolved against the
+    request's URL as httpx resolves a redirect; for http and https only the
+    scheme, host, port and path, as the user info, query and fragment can
+    hold credentials (signed URLs, tokens); ``a <scheme>: address`` for any
+    other scheme; ``an address that is not a URL`` for one that does not
+    resolve or has no host. At most 300 characters."""
     try:
-        parts = urlsplit(url)
-        port = parts.port
-        hostname = parts.hostname or ""
-        if ":" not in hostname:  # an IPv6 address is checked by urlsplit
-            hostname = hostname.encode("idna").decode("ascii")
-    except (ValueError, UnicodeError):
-        return "an address that is not a URL"
-    if not hostname or _FORBIDDEN_HOST & set(hostname) or not hostname.isprintable():
-        return "an address that is not a URL"
-    host = f"[{hostname}]" if ":" in hostname else hostname
-    if port is not None and port != _SPECIAL_SCHEMES[parts.scheme.lower()]:
-        host += f":{port}"
-    # Without "." and ".." segments, as a client resolves them.
-    path = urlsplit(urljoin("http://h", parts.path or "/")).path
-    path = quote(path, safe=_SHOWN_PATH)
-    shown = f"{parts.scheme.lower()}://{host}{path}"
+        url = request_url.join(location)
+        if url.scheme not in ("http", "https"):
+            shown = f"a {url.scheme}: address"
+        elif not url.host:
+            shown = "an address that is not a URL"
+        else:
+            port = f":{url.port}" if url.port is not None else ""
+            shown = f"{url.scheme}://{url.host}{port}{url.path}"
+    except Exception:  # noqa: BLE001 - any failure means it is no URL
+        shown = "an address that is not a URL"
     return f"{shown[:299]}…" if len(shown) > 300 else shown
-
-
-def _join(base: str, reference: str) -> str:
-    """``reference`` resolved against ``base``, as a path if it is one: a
-    colon in its first segment does not make it a scheme."""
-    if reference and reference[0] not in "/?#.":
-        reference = "./" + reference
-    return urljoin(base, reference)
 
 
 def _raise_for_status(response: httpx.Response) -> NoReturn:
@@ -714,7 +673,7 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
     location = response.headers.get("location")
     if 300 <= response.status_code < 400 and location is not None:
         # As in the Go and TypeScript SDKs.
-        shown = _shown_location(location, str(response.request.url))
+        shown = _shown_location(location, response.request.url)
         message = (
             f"{_fit([_endpoint(response)], _MESSAGE_LIMIT)} is redirected to "
             f"{shown}, which the SDK does not follow. Check base_url."
