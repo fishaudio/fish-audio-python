@@ -1154,14 +1154,21 @@ def _reached(error: FishAudioError) -> bool:
     )
 
 
-def _warn_if_processed(error: FishAudioError, reached: bool) -> None:
+_READS = ("GET", "HEAD", "OPTIONS")
+
+
+def _warn_if_processed(error: FishAudioError, method: str, reached: bool) -> None:
     """Add to the message of a lost connection that the write may have been
-    done, unless no attempt reached the API."""
-    if isinstance(error, APIConnectionError) and reached:
+    done, unless the call is a read or no attempt reached the API."""
+    if (
+        isinstance(error, APIConnectionError)
+        and reached
+        and method.upper() not in _READS
+    ):
         advice = (
             "The API may have processed the request: check before you send it again."
         )
-        error.args = (f"{error}. {advice}",)
+        error.args = (f"{str(error).rstrip('.')}. {advice}",)
 
 
 def _list_options(
@@ -1362,8 +1369,7 @@ class ClientWrapper(BaseClientWrapper):
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
-                    if retry != "read":
-                        _warn_if_processed(error, reached)
+                    _warn_if_processed(error, method, reached)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1564,8 +1570,7 @@ class AsyncClientWrapper(BaseClientWrapper):
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(request_options):
-                    if retry != "read":
-                        _warn_if_processed(error, reached)
+                    _warn_if_processed(error, method, reached)
                     raise
             await anyio.sleep(delay)
             resent += 1
