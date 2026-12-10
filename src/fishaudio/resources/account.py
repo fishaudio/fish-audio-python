@@ -22,6 +22,9 @@ class AccountClient:
         """
         Get API credit balance.
 
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
         Args:
             check_free_credit: Whether to check free credit availability
             request_options: Request-level overrides
@@ -45,10 +48,11 @@ class AccountClient:
         if check_free_credit is not OMIT:
             params["check_free_credit"] = check_free_credit
 
-        response = self._client.request(
+        response = self._client.send(
             "GET",
             "/wallet/self/api-credit",
-            params=params,
+            query=params,
+            retry="read",
             request_options=request_options,
         )
         return Credits.model_validate(json_object(response))
@@ -101,6 +105,9 @@ class AsyncAccountClient:
         """
         Get API credit balance (async).
 
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
         Args:
             check_free_credit: Whether to check free credit availability
             request_options: Request-level overrides
@@ -124,10 +131,11 @@ class AsyncAccountClient:
         if check_free_credit is not OMIT:
             params["check_free_credit"] = check_free_credit
 
-        response = await self._client.request(
+        response = await self._client.send(
             "GET",
             "/wallet/self/api-credit",
-            params=params,
+            query=params,
+            retry="read",
             request_options=request_options,
         )
         return Credits.model_validate(json_object(response))

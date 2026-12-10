@@ -19,6 +19,8 @@ from fishaudio import (
     ServerError,
 )
 from fishaudio.core import RequestOptions
+from fishaudio.core.models import json_object
+from fishaudio.types import Credits, Package, PaginatedResponse, Voice
 
 PACKAGE = {
     "_id": "p",
@@ -73,12 +75,96 @@ OPTIONS = [
     ),
 ]
 
-# The moved call, and the request() it made before the move.
-MOVED: dict[str, tuple[Callable[..., Any], Callable[..., Any], str]] = {
+VOICE = {
+    "_id": "v",
+    "type": "tts",
+    "title": "T",
+    "description": "",
+    "cover_image": "",
+    "train_mode": "fast",
+    "state": "trained",
+    "tags": [],
+    "samples": [],
+    "created_at": "2026-01-01T00:00:00Z",
+    "updated_at": "2026-01-01T00:00:00Z",
+    "languages": ["en"],
+    "visibility": "private",
+    "lock_visibility": False,
+    "like_count": 0,
+    "mark_count": 0,
+    "shared_count": 0,
+    "task_count": 0,
+    "liked": False,
+    "marked": False,
+    "author": {"_id": "a", "nickname": "n", "avatar": ""},
+}
+CREDITS = {
+    "_id": "c",
+    "user_id": "u",
+    "credit": "1.5",
+    "created_at": "2026-01-01T00:00:00Z",
+    "updated_at": "2026-01-01T00:00:00Z",
+}
+
+
+def _ok(request: httpx.Request) -> httpx.Response:
+    """The API's answer to each moved read."""
+    path = request.url.path
+    if path.endswith("/wallet/self/package"):
+        return httpx.Response(200, json=PACKAGE)
+    if path.endswith("/wallet/self/api-credit"):
+        return httpx.Response(200, json=CREDITS)
+    if path.endswith("/model"):
+        return httpx.Response(200, json={"total": 1, "items": [VOICE]})
+    return httpx.Response(200, json=VOICE)
+
+
+OK = object()
+"""In a ``_sequence``: the API's answer, from ``_ok``."""
+
+LIST_ARGS = {"title": "a b", "tags": ["x", "y"], "self_only": True, "page_size": 5}
+LIST_QUERY = {
+    "page_size": 5,
+    "page_number": 1,
+    "title": "a b",
+    "tag": ["x", "y"],
+    "self": True,
+    "sort_by": "task_count",
+}
+
+# The moved call, the request() it made before the move, the path it is sent
+# to, and the model of its result.
+MOVED: dict[str, tuple[Callable[..., Any], Callable[..., Any], str, Any]] = {
     "account.get_package": (
         lambda c, o: c.account.get_package(request_options=o),
         lambda w, o: w.request("GET", "/wallet/self/package", request_options=o),
         "/wallet/self/package",
+        Package,
+    ),
+    "account.get_credits": (
+        lambda c, o: c.account.get_credits(check_free_credit=True, request_options=o),
+        lambda w, o: w.request(
+            "GET",
+            "/wallet/self/api-credit",
+            params={"check_free_credit": True},
+            request_options=o,
+        ),
+        "/wallet/self/api-credit",
+        Credits,
+    ),
+    "voices.list": (
+        lambda c, o: c.voices.list(**LIST_ARGS, request_options=o),
+        lambda w, o: w.request(
+            "GET", "/model", params=dict(LIST_QUERY), request_options=o
+        ),
+        "/model",
+        PaginatedResponse[Voice],
+    ),
+    "voices.get": (
+        lambda c, o: c.voices.get("v/1 x", request_options=o),
+        lambda w, o: w.request("GET", "/model/v%2F1%20x", request_options=o),
+        "/model/v%2F1%20x",
+        Voice,
     ),
 }
 
@@ -92,12 +178,12 @@ async def _run(result: Any) -> Any:
 async def test_a_moved_call_sends_what_it_sent_before(
     call: str, options: Optional[RequestOptions]
 ) -> None:
-    new, old, _ = MOVED[call]
-    sent, sync, a = _clients(lambda r: httpx.Response(200, json=PACKAGE))
+    new, old, _, model = MOVED[call]
+    sent, sync, a = _clients(_ok)
     for client in (sync, a):
-        await _run(old(client._client_wrapper, options))
+        before = await _run(old(client._client_wrapper, options))
         result = await _run(new(client, options))
-        assert (result.id, result.balance) == ("p", 5)
+        assert result == model.model_validate(json_object(before))
     assert len(sent) == 4
     assert _wire(sent[0]) == _wire(sent[1])
     assert _wire(sent[2]) == _wire(sent[3])
@@ -110,6 +196,8 @@ def _sequence(*replies: Any) -> Answer:
 
     def answer(request: httpx.Request) -> httpx.Response:
         reply = queue.pop(0)
+        if reply is OK:
+            return _ok(request)
         if isinstance(reply, Exception):
             raise reply
         # A fresh copy: a response is read once, by a sync or an async client.
@@ -136,18 +224,18 @@ AGAIN = {"Retry-After": "0"}
 )
 @pytest.mark.parametrize("call", MOVED)
 async def test_a_moved_read_is_sent_again(call: str, failure: Any) -> None:
-    new, _, path = MOVED[call]
+    new, _, path, _ = MOVED[call]
     for make in ("sync", "async"):
-        sent, sync, a = _clients(
-            _sequence(failure, failure, httpx.Response(200, json=PACKAGE))
-        )
+        sent, sync, a = _clients(_sequence(failure, failure, OK))
         await _run(new(sync if make == "sync" else a, None))
-        assert [r.url.path for r in sent] == ["/base" + path] * 3
+        assert [r.url.raw_path.split(b"?")[0] for r in sent] == [
+            b"/base" + path.encode()
+        ] * 3
 
 
 @pytest.mark.parametrize("call", MOVED)
 async def test_a_moved_read_honours_max_retries(call: str) -> None:
-    new, _, _ = MOVED[call]
+    new, _, _, _ = MOVED[call]
     for make in ("sync", "async"):
         sent, sync, a = _clients(lambda _: httpx.Response(503, headers=AGAIN))
         client = sync if make == "sync" else a
@@ -173,9 +261,9 @@ async def test_a_moved_read_honours_max_retries(call: str) -> None:
 async def test_a_moved_read_is_not_sent_again_after(
     call: str, failure: Any, error: type
 ) -> None:
-    new, _, _ = MOVED[call]
+    new, _, _, _ = MOVED[call]
     for make in ("sync", "async"):
-        sent, sync, a = _clients(_sequence(failure, httpx.Response(200, json=PACKAGE)))
+        sent, sync, a = _clients(_sequence(failure, OK))
         with pytest.raises(error):
             await _run(new(sync if make == "sync" else a, None))
         assert len(sent) == 1
@@ -225,7 +313,7 @@ async def test_a_query_in_the_base_url_is_kept_as_before() -> None:
 
 @pytest.mark.parametrize("call", MOVED)
 async def test_a_moved_read_keeps_the_error_it_raised(call: str) -> None:
-    new, old, _ = MOVED[call]
+    new, old, _, _ = MOVED[call]
     failure = httpx.Response(
         404, headers={"x-fish-trace-id": "t-1"}, json={"message": "No package"}
     )

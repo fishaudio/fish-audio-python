@@ -55,6 +55,9 @@ class VoicesClient:
         """
         List available voices/models.
 
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
         Args:
             page_size: Number of results per page
             page_number: Page number (1-indexed)
@@ -112,10 +115,11 @@ class VoicesClient:
         )
 
         # Make request
-        response = self._client.request(
+        response = self._client.send(
             "GET",
             "/model",
-            params=params,
+            query=params,
+            retry="read",
             request_options=request_options,
         )
 
@@ -131,6 +135,9 @@ class VoicesClient:
         """
         Get voice by ID.
 
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
         Args:
             voice_id: Voice model ID
             request_options: Request-level overrides
@@ -145,12 +152,13 @@ class VoicesClient:
             print(voice.title, voice.description)
             ```
         """
-        with _operation(_VOICE_PATH):
-            response = self._client.request(
-                "GET",
-                _voice_path(voice_id),
-                request_options=request_options,
-            )
+        response = self._client.send(
+            "GET",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            retry="read",
+            request_options=request_options,
+        )
         return Voice.model_validate(json_object(response))
 
     def create(
@@ -355,10 +363,11 @@ class AsyncVoicesClient:
             }
         )
 
-        response = await self._client.request(
+        response = await self._client.send(
             "GET",
             "/model",
-            params=params,
+            query=params,
+            retry="read",
             request_options=request_options,
         )
 
@@ -371,12 +380,13 @@ class AsyncVoicesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> Voice:
         """Get voice by ID (async). See sync version for details."""
-        with _operation(_VOICE_PATH):
-            response = await self._client.request(
-                "GET",
-                _voice_path(voice_id),
-                request_options=request_options,
-            )
+        response = await self._client.send(
+            "GET",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            retry="read",
+            request_options=request_options,
+        )
         return Voice.model_validate(json_object(response))
 
     async def create(

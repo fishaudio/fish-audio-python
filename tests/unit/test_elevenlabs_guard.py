@@ -253,21 +253,39 @@ SENT_ONCE = {
     "tts.convert max_retries=3": lambda c: c.tts.convert(
         text="hi", request_options=RequestOptions(max_retries=3)
     ),
+}
+
+# Reads are sent again, as elevenlabs-python sends its ordinary requests again.
+RESENT = {
+    "voices.list": lambda c: c.voices.list(),
     "voices.get": lambda c: c.voices.get("v1"),
     "account.get_credits": lambda c: c.account.get_credits(),
+    "account.get_package": lambda c: c.account.get_package(),
 }
 
 
 class TestRetries:
-    """Unlike elevenlabs-python, speech, voice and account calls are not sent
-    again; only ``client.request`` with GET is."""
+    """Speech calls are sent once, as elevenlabs-python sends its speech
+    stream once. Voice and account reads and ``client.request`` with GET are
+    sent again; writes are not."""
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(RESENT))
+    async def test_voice_and_account_reads_are_sent_again_twice_on_503(
+        self, monkeypatch, waits, is_async, call
+    ):
+        api = API(monkeypatch, httpx.Response(503, json={"message": "busy"}))
+        with pytest.raises(ServerError):
+            await _run(RESENT[call](_client(is_async)))
+        assert len(api.requests) == 3
+        assert len(waits) == 2
 
     @ASYNC
     @pytest.mark.parametrize(
         ("status", "error"), [(503, ServerError), (429, RateLimitError)]
     )
     @pytest.mark.parametrize("call", list(SENT_ONCE))
-    async def test_speech_voice_account_calls_are_sent_once(
+    async def test_speech_calls_are_sent_once(
         self, monkeypatch, waits, is_async, status, error, call
     ):
         api = API(monkeypatch, httpx.Response(status, json={"message": "busy"}))
