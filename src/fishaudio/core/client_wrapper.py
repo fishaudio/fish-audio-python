@@ -9,10 +9,11 @@ import re
 import sys
 import time
 import uuid
+import weakref
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import anyio
 import httpx
@@ -36,6 +37,7 @@ from fishaudio.exceptions import (
 )
 
 from .models import (
+    _OPERATIONS,
     M,
     _endpoint,
     _operation,
@@ -636,19 +638,118 @@ def _compose_message(
     return _status_phrase(response)
 
 
-def _shown_location(location: str) -> str:
-    """A redirect's ``Location`` as a message shows it: its scheme, host and
-    path, without the user info, query and fragment, which can hold
-    credentials or a signature. ``""`` if nothing of it can be shown."""
+_SPECIAL_SCHEMES = {"http": 80, "https": 443}
+"""The schemes whose address a redirect message shows, with their default
+port."""
+
+_SHOWN_PATH = "!$%&'()*+,-./:;=@[\\]^_|~"
+"""What a URL path keeps as it is besides letters and digits; the rest is
+percent-encoded, as the WHATWG URL standard does."""
+
+_FORBIDDEN_HOST = set(" #%/<>?@[\\]^|")
+
+
+def _shown_location(location: str, base: str) -> str:
+    """A redirect's ``Location`` as a message shows it, as the TypeScript SDK
+    does: resolved against ``base``, the request's URL, as a client would;
+    for http and https only the scheme, host, port and path, as the user
+    info, query and fragment can hold credentials (signed URLs, tokens);
+    ``a <scheme>: address`` for any other scheme; ``an address that is not a
+    URL`` for one that does not parse. At most 300 characters."""
+    text = re.sub("[\t\n\r]", "", location).strip("".join(map(chr, range(33))))
+    scheme_match = re.match("([A-Za-z][A-Za-z0-9+.-]*):", text)
+    base_scheme = urlsplit(base).scheme.lower()
+    if scheme_match:
+        scheme = scheme_match.group(1).lower()
+        if scheme not in _SPECIAL_SCHEMES:
+            return f"a {scheme}: address"
+        rest = text[scheme_match.end() :].replace("\\", "/")
+        if rest.startswith("//"):
+            url = f"{scheme}:{rest}"
+        elif scheme == base_scheme:
+            url = _join(base, rest)
+        else:
+            url = f"{scheme}://{rest.lstrip('/')}"
+    else:
+        url = _join(base, text.replace("\\", "/"))
     try:
-        parts = urlsplit(location.strip())
-    except ValueError:
-        return ""
-    if not parts.netloc:
-        return parts.path
-    host = parts.netloc.rpartition("@")[2]
-    scheme = f"{parts.scheme}:" if parts.scheme else ""
-    return f"{scheme}//{host}{parts.path}"
+        parts = urlsplit(url)
+        port = parts.port
+        hostname = parts.hostname or ""
+        if ":" not in hostname:  # an IPv6 address is checked by urlsplit
+            hostname = hostname.encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        return "an address that is not a URL"
+    if not hostname or _FORBIDDEN_HOST & set(hostname) or not hostname.isprintable():
+        return "an address that is not a URL"
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None and port != _SPECIAL_SCHEMES[parts.scheme.lower()]:
+        host += f":{port}"
+    # Without "." and ".." segments, as a client resolves them.
+    path = urlsplit(urljoin("http://h", parts.path or "/")).path
+    path = quote(path, safe=_SHOWN_PATH)
+    shown = f"{parts.scheme.lower()}://{host}{path}"
+    return f"{shown[:299]}…" if len(shown) > 300 else shown
+
+
+def _join(base: str, reference: str) -> str:
+    """``reference`` resolved against ``base``, as a path if it is one: a
+    colon in its first segment does not make it a scheme."""
+    if reference and reference[0] not in "/?#.":
+        reference = "./" + reference
+    return urljoin(base, reference)
+
+
+def _can_follow(response: httpx.Response) -> bool:
+    """Whether httpx can build the request a redirect points to: it raises
+    on a ``Location`` that it cannot, such as ``data:...``, even when it does
+    not follow redirects. Its own steps, through its public API."""
+    request = response.request
+    try:
+        url = httpx.URL(response.headers["location"])
+        if url.scheme and not url.host:
+            url = url.copy_with(host=request.url.host)
+        if url.is_relative_url:
+            request.url.join(url)
+    except Exception:  # noqa: BLE001 - any failure is httpx's to raise
+        return False
+    return True
+
+
+_HELD: "weakref.WeakKeyDictionary[httpx.Response, httpx.Headers]" = (
+    weakref.WeakKeyDictionary()
+)
+"""The headers of a redirect whose ``Location`` httpx cannot follow, while
+the SDK hides it from httpx (``_hold_location``)."""
+
+
+def _hold_location(response: httpx.Response) -> None:
+    """A response hook: hide a ``Location`` that httpx cannot follow, so
+    that a redirect the SDK sent raises the usual ``APIError``, not httpx's
+    ``InvalidURL``. ``_restore_location`` puts it back."""
+    if (
+        response.request in _OPERATIONS
+        and response.has_redirect_location
+        and not _can_follow(response)
+    ):
+        _HELD[response] = response.headers
+        response.headers = response.headers.copy()
+        del response.headers["location"]
+
+
+async def _ahold_location(response: httpx.Response) -> None:
+    _hold_location(response)
+
+
+def _restore_location(response: httpx.Response) -> None:
+    held = _HELD.pop(response, None)
+    if held is not None:
+        response.headers = held
+
+
+def _add_hook(hooks: list[Any], hook: Any) -> None:
+    if hook not in hooks:
+        hooks.append(hook)
 
 
 def _raise_for_status(response: httpx.Response) -> NoReturn:
@@ -665,14 +766,13 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
     """
     data, text, parsed = _read_error_body(response)
     location = response.headers.get("location")
-    shown = _shown_location(location) if location else ""
-    if 300 <= response.status_code < 400 and shown:
+    if 300 <= response.status_code < 400 and location is not None:
         # As in the Go and TypeScript SDKs.
-        redirect = (
-            f"{_endpoint(response)} is redirected to {shown}, which the SDK "
-            "does not follow. Check base_url."
+        shown = _shown_location(location, str(response.request.url))
+        message = (
+            f"{_fit([_endpoint(response)], _MESSAGE_LIMIT)} is redirected to "
+            f"{shown}, which the SDK does not follow. Check base_url."
         )
-        message = _fit([redirect], _MESSAGE_LIMIT)
     else:
         message = _error_message(response, data, text, parsed)
     raise _api_error(response.status_code, message, text, response.headers)
@@ -1231,6 +1331,7 @@ class ClientWrapper(BaseClientWrapper):
                 timeout=httpx.Timeout(timeout),
                 headers=self.get_headers(),
             )
+        _add_hook(self._client.event_hooks["response"], _hold_location)
 
     def request(
         self,
@@ -1271,6 +1372,7 @@ class ClientWrapper(BaseClientWrapper):
             )
             _record_operation(http_request, path)
             response = self._client.send(http_request, stream=True)
+            _restore_location(response)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 
@@ -1433,6 +1535,7 @@ class AsyncClientWrapper(BaseClientWrapper):
                 timeout=httpx.Timeout(timeout),
                 headers=self.get_headers(),
             )
+        _add_hook(self._client.event_hooks["response"], _ahold_location)
 
     async def request(
         self,
@@ -1473,6 +1576,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             )
             _record_operation(http_request, path)
             response = await self._client.send(http_request, stream=True)
+            _restore_location(response)
         except httpx.TransportError as e:
             raise _transport_error(e) from e
 

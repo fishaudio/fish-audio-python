@@ -462,28 +462,70 @@ class TestReceiving:
             "GET /v1/agent/agents/{agent_id}", "POST /v1/anything"
         )
 
-    def test_a_redirect_shows_no_credentials_of_where_it_goes(self):
-        secret = "user:pass@other.test/v1/x?X-Amz-Signature=sig#access_token=tok"
-        api = API(
-            (302, None, {"Location": f"https://{secret}"}),
-            (302, None, {"Location": "/v1/y?X-Amz-Signature=sig#access_token=tok"}),
-            (302, None, {"Location": "https://other.test/" + "a" * 1000}),
+    # Where a redirect points, as the TypeScript SDK shows it: resolved
+    # against the request's URL, without credentials, query or fragment.
+    REDIRECTS = (
+        (
+            "https://user:pw@cdn.test/a/b?X-Amz-Signature=sig123#access_token=tok1",
+            "https://cdn.test/a/b",
+        ),
+        ("/moved?token=tok456", "https://api.test/moved"),
+        ("../login", "https://api.test/v1/login"),
+        ("//cdn.test/x", "https://cdn.test/x"),
+        ("http:alice:pw@cdn.test/p", "http://cdn.test/p"),
+        ("data:text/plain,tok789", "a data: address"),
+        ("javascript:alert(1)", "a javascript: address"),
+        ("https://exa mple.test/", "an address that is not a URL"),
+        ("/" + "a" * 400, "https://api.test/" + "a" * (299 - 17) + "…"),
+    )
+
+    @pytest.mark.parametrize(
+        ("location", "shown"),
+        REDIRECTS,
+        ids=[
+            "credentials",
+            "query",
+            "dot-dot",
+            "no-scheme",
+            "no-slashes",
+            "data",
+            "javascript",
+            "not-a-url",
+            "long",
+        ],
+    )
+    async def test_a_redirect_shows_where_it_goes_without_credentials(
+        self, location, shown
+    ):
+        moved = (307, {"moved": True}, {"Location": location})
+        api = API(moved, moved)
+        message = (
+            f"HTTP 307: GET /v1/x/y is redirected to {shown}, which the SDK "
+            "does not follow. Check base_url."
         )
-        messages = []
-        for _ in range(3):
-            with pytest.raises(APIError) as error:
-                api.client().agents.get("a")
-            messages.append(str(error.value))
-        assert messages[0] == (
-            "HTTP 302: GET /v1/agent/agents/{agent_id} is redirected to "
-            "https://other.test/v1/x, which the SDK does not follow. Check base_url."
+        with pytest.raises(APIError) as error:
+            api.client().request("GET", "/v1/x/y#note")
+        assert str(error.value) == message
+        assert type(error.value) is APIError
+        assert (error.value.status, error.value.data) == (307, {"moved": True})
+        assert error.value.headers["location"] == location
+        with pytest.raises(APIError) as error:
+            await api.async_client().request("GET", "/v1/x/y#note")
+        assert str(error.value) == message
+        for secret in ("pw", "sig123", "tok1", "tok456", "tok789", "note"):
+            assert secret not in message
+
+    def test_a_client_that_follows_redirects_still_follows_them(self):
+        api = API((302, None, {"Location": "/v1/y"}), (200, {"ok": True}))
+        client = FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.test",
+                transport=httpx.MockTransport(api),
+                follow_redirects=True,
+            ),
         )
-        assert "redirected to /v1/y, which" in messages[1]
-        for message in messages[:2]:
-            assert not any(s in message for s in ("pass", "sig", "tok", "?", "#"))
-        # Bounded and escaped as every message built from a response.
-        assert len(messages[2]) == len("HTTP 302: ") + 300
-        assert messages[2].endswith("…")
+        assert client.request("GET", "/v1/x").json() == {"ok": True}
 
     def test_the_operation_has_no_query_or_fragment(self):
         moved = (307, None, {"Location": "https://other.test/"})
