@@ -26,12 +26,12 @@ The SDK itself sends a failed HTTP call again at most twice by default, after a 
 
 | HTTP calls | Python | TypeScript | Go |
 | --- | --- | --- | --- |
-| Text to speech, speech to text, voices, account | never | on 408, 429 and 5xx, whatever the method | never |
-| `client.agents` reads and `client.request("GET")` | on 408, 429, 5xx and a lost connection | as Python | `client.Agents` reads and `client.Request("GET")`: as Python |
+| Text to speech, speech to text, voices, account (Python `get_credits`) | never | on 408, 429 and 5xx, whatever the method | never |
+| `client.agents` reads, `client.request("GET")`, Python `account.get_package`, TypeScript `user.get_package` and `user.get_api_credit` | on 408, 429, 5xx and a lost connection, but not when the API asks for a wait of more than 60 s | as Python | `client.Agents` reads and `client.Request("GET")`: as Python |
 | `agents.calls.create` | as a read, with one `Idempotency-Key`, and also on a 409 with reason `idempotency_key_conflict` | as Python | as Python (`Agents.Calls.Create`) |
 | Other writes, other `client.request()` methods | never | never | `client.Agents` writes and `client.Request` with a method other than GET: never |
 
-A call with no response in time is not sent again. In TypeScript, a connect timeout of `client.agents` and `client.request()` counts as a lost connection.
+The wait is the one the API asks for (`Retry-After`; in TypeScript also `X-RateLimit-Reset`), else a short backoff. When the API asks for more than 60 s, the call in the second and third rows fails at once and the error has the wait (`retry_after` in Python, `retryAfter` in TypeScript). A call with no response in time is not sent again. In TypeScript, a connect timeout of `client.agents` and `client.request()` counts as a lost connection.
 
 ## Language differences
 
@@ -50,5 +50,5 @@ A call with no response in time is not sent again. In TypeScript, a connect time
 | 425 | not covered | `http-errors.test.ts`: "throws TooEarlyError for 425" | `errors_status_types_test.go`: `TestNewAPIError_OtherStatusesUnchanged` |
 | Connection failed | `test_error_mapping.py`: `test_refused_http_connection` | `agents-fetch-failures.test.ts`: "is left out when the connection was refused"; speech and voice calls not covered | `client_test.go`: `TestClient_DoRequest_NetworkError` (an error only) |
 | Timeout | `test_error_mapping.py`: `test_http_timeout` | `http-errors.test.ts`: "throws FishAudioTimeoutError on a timeout" | `client_timeout_test.go`: `TestWithHTTPClient_KeepsItsTimeout` |
-| Sent again | `test_agents.py`: `test_a_read_is_resent_and_waits_as_told`, `test_a_write_is_sent_once`, `test_a_dial_keeps_its_key` | `http-errors.test.ts`: "still retries 429 and 5xx twice by default" (503 only); `agents.test.ts`: "sends a read again after the wait the server asks for", "sends a write once on %s, also when the caller's options ask for retries", "dials with one idempotency key on every attempt, also while the first is in flight" | `client_timeout_test.go`: `TestWithHTTPClient_KeepsItsTimeout` (one request); `agent_api_test.go`: `TestAgents_AReadIsSentAgainAfterTheWaitAsked`, `TestAgents_AWriteIsSentOnce`, `TestAgents_AWriteWithACallersKeyIsSentOnce`, `TestAgents_ADialKeepsOneKey` |
+| Sent again | `test_agents.py`: `test_a_read_is_resent_and_waits_as_told`, `test_a_write_is_sent_once`, `test_a_dial_keeps_its_key`; `test_moved_calls.py`: `test_a_moved_read_is_sent_again`, `test_a_moved_read_honours_max_retries` | `http-errors.test.ts`: "still retries 429 and 5xx twice by default" (503 only); `agents.test.ts`: "sends a read again after the wait the server asks for", "sends a write once on %s, also when the caller's options ask for retries", "dials with one idempotency key on every attempt, also while the first is in flight"; `moved-calls.test.ts`: "sends again after a lost connection, and reports one as FishAudioConnectionError", "takes the client's maxRetries (decision D2)" | `client_timeout_test.go`: `TestWithHTTPClient_KeepsItsTimeout` (one request); `agent_api_test.go`: `TestAgents_AReadIsSentAgainAfterTheWaitAsked`, `TestAgents_AWriteIsSentOnce`, `TestAgents_AWriteWithACallersKeyIsSentOnce`, `TestAgents_ADialKeepsOneKey` |
 | Speech and voice calls sent once | not covered | n/a | not covered |

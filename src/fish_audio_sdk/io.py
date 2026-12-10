@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import typing
 from collections.abc import AsyncGenerator, Awaitable, Generator
 from http.client import responses as http_responses
@@ -16,7 +17,7 @@ import httpx._client
 import httpx._types
 from typing_extensions import Concatenate, ParamSpec
 
-from fishaudio.core.client_wrapper import USER_AGENT
+from fishaudio.core.client_wrapper import USER_AGENT, _sendable_api_key
 
 from .exceptions import HttpCodeErr
 
@@ -28,13 +29,22 @@ from .exceptions import HttpCodeErr
 LEGACY_USER_AGENT = f"{USER_AGENT} (legacy)"
 
 
+def _checked_api_key(apikey: str) -> str:
+    """``apikey`` as it can be sent. Checked when a session is made: httpx and
+    h11 refuse a key they cannot send with an error that quotes the whole
+    Authorization header."""
+    if not isinstance(apikey, str) or not apikey.strip():
+        raise ValueError("API key must be provided")
+    return _sendable_api_key(apikey)
+
+
 class RemoteCall:
     _base_url: str
     _async_client: httpx.AsyncClient
     _sync_client: httpx.Client
 
     def __init__(self, apikey: str, *, base_url: str = "https://api.fish.audio"):
-        self._apikey = apikey
+        self._apikey = _checked_api_key(apikey)
         self._base_url = base_url
         self.init_async_client()
         self.init_sync_client()
@@ -78,16 +88,51 @@ class RemoteCall:
     @staticmethod
     def _try_raise_http_exception(resp: httpx.Response) -> None:
         if not resp.is_success:
-            try:
-                raise HttpCodeErr(**resp.json())
-            except httpx.ResponseNotRead:
-                raise HttpCodeErr(
-                    status=resp.status_code, message=http_responses[resp.status_code]
-                )
-            except TypeError:
-                raise HttpCodeErr(
-                    status=resp.status_code, message=resp.json()["detail"]
-                )
+            raise HttpCodeErr(status=resp.status_code, message=_error_message(resp))
+
+
+def _error_message(resp: httpx.Response) -> str:
+    """The message of an error answer: its JSON "message" or "detail", else the
+    reason phrase. A streamed body is not read; a proxy's page is not JSON."""
+    try:
+        data = resp.json()
+    except (httpx.ResponseNotRead, ValueError):
+        data = None
+    if isinstance(data, dict):
+        for key in ("message", "detail"):
+            value = data.get(key)
+            if isinstance(value, str) and value:
+                return value
+            if value:
+                return json.dumps(value)
+    return http_responses.get(resp.status_code, "")
+
+
+_NOT_THE_API = (
+    "The API did not answer with a JSON object. Check the Session's base_url "
+    "and any proxy in between."
+)
+
+
+def _json_object(response: httpx.Response) -> dict[str, Any]:
+    """The response's JSON object. Any other body, such as a proxy's sign-in
+    page answered with 200, raises ``HttpCodeErr``."""
+    try:
+        data = response.json()
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise HttpCodeErr(response.status_code, _NOT_THE_API)
+    return data
+
+
+def _no_content(response: httpx.Response) -> None:
+    """Check the answer of an operation without a result: no body, or JSON."""
+    if response.content.strip():
+        try:
+            response.json()
+        except (ValueError, RecursionError):
+            raise HttpCodeErr(response.status_code, _NOT_THE_API) from None
 
 
 P = ParamSpec("P")

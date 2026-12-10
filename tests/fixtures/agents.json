@@ -3887,6 +3887,25 @@
     }
   },
   {
+    "name": "agents.background_sounds.get_preview",
+    "path_params": [
+      "asset_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/background-sounds/asset_id%20%2F%3F%26%C3%A9/preview",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "url": "url /?&é",
+        "expires_at": "expires_at /?&é"
+      }
+    }
+  },
+  {
     "name": "agents.llm_models.list",
     "path_params": [],
     "arguments": {},

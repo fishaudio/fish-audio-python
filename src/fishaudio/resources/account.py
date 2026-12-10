@@ -3,6 +3,7 @@
 from typing import Optional
 
 from fishaudio.core import OMIT, AsyncClientWrapper, ClientWrapper, RequestOptions
+from fishaudio.core.models import json_object
 from fishaudio.types import Credits, Package
 
 
@@ -50,7 +51,7 @@ class AccountClient:
             params=params,
             request_options=request_options,
         )
-        return Credits.model_validate(response.json())
+        return Credits.model_validate(json_object(response))
 
     def get_package(
         self,
@@ -59,6 +60,9 @@ class AccountClient:
     ) -> Package:
         """
         Get package information.
+
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
 
         Args:
             request_options: Request-level overrides
@@ -73,12 +77,13 @@ class AccountClient:
             print(f"Balance: {package.balance}/{package.total}")
             ```
         """
-        response = self._client.request(
+        response = self._client.send(
             "GET",
             "/wallet/self/package",
+            retry="read",
             request_options=request_options,
         )
-        return Package.model_validate(response.json())
+        return Package.model_validate(json_object(response))
 
 
 class AsyncAccountClient:
@@ -125,7 +130,7 @@ class AsyncAccountClient:
             params=params,
             request_options=request_options,
         )
-        return Credits.model_validate(response.json())
+        return Credits.model_validate(json_object(response))
 
     async def get_package(
         self,
@@ -134,6 +139,9 @@ class AsyncAccountClient:
     ) -> Package:
         """
         Get package information (async).
+
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
 
         Args:
             request_options: Request-level overrides
@@ -148,9 +156,10 @@ class AsyncAccountClient:
             print(f"Balance: {package.balance}/{package.total}")
             ```
         """
-        response = await self._client.request(
+        response = await self._client.send(
             "GET",
             "/wallet/self/package",
+            retry="read",
             request_options=request_options,
         )
-        return Package.model_validate(response.json())
+        return Package.model_validate(json_object(response))

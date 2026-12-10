@@ -1,8 +1,11 @@
 """Response models that accept whatever the API sends."""
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Generator, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Optional, TypeVar
+from weakref import WeakKeyDictionary
 
 import httpx
 from pydantic import (
@@ -19,6 +22,9 @@ from typing_extensions import Self
 
 from fishaudio.exceptions import APIError
 
+HIDDEN = "**********"
+"""How a credential in a response is shown when the model is printed."""
+
 
 class APIModel(BaseModel):
     """A response object of the API.
@@ -34,6 +40,19 @@ class APIModel(BaseModel):
     )
 
     _body: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    def __repr_args__(self) -> Iterator[tuple[Optional[str], Any]]:
+        # A field declared with repr=False holds a credential (a signed URL, a
+        # token, a secret): printing or logging the model shows it masked, and
+        # the attribute, to_dict() and model_dump() keep the value.
+        shown = dict(super().__repr_args__())
+        for name, field in type(self).model_fields.items():
+            if not field.repr:
+                value = getattr(self, name, None)
+                yield name, value if value is None else HIDDEN
+            elif name in shown:
+                yield name, shown.pop(name)
+        yield from shown.items()
 
     def to_dict(self) -> dict[str, Any]:
         """The JSON object exactly as the API sent it, as a new dict."""
@@ -95,11 +114,55 @@ def one_of(key: str, models: Mapping[str, type[APIModel]]) -> PlainValidator:
     return PlainValidator(choose)
 
 
-def _unexpected(response: httpx.Response) -> APIError:
+_TEMPLATE: ContextVar[Optional[str]] = ContextVar("fishaudio_template", default=None)
+"""The path of the operation being sent, with its ids as ``{name}``, as the
+API reference writes it. ``send()`` sets it around ``request()``."""
+
+_OPERATIONS: "WeakKeyDictionary[httpx.Request, str]" = WeakKeyDictionary()
+"""The operation of each request the SDK sent, such as
+``GET /v1/agent/agents/{agent_id}``, for error messages: without the base
+URL's own path, the ids, a query or a fragment, it reads as the reference
+does."""
+
+
+@contextmanager
+def _operation(template: str) -> Generator[None, None, None]:
+    """Name the requests sent inside by their path ``template``."""
+    token = _TEMPLATE.set(template)
+    try:
+        yield
+    finally:
+        _TEMPLATE.reset(token)
+
+
+def _record_operation(request: httpx.Request, path: str) -> None:
+    """Record the operation of ``request``, sent to ``path``: the template
+    of ``_operation`` if one is set, else ``path``."""
+    template = _TEMPLATE.get() or path
+    template = template.split("#", 1)[0].split("?", 1)[0]
+    _OPERATIONS[request] = f"{request.method} {template}"
+
+
+def _endpoint(response: httpx.Response) -> str:
+    """The operation ``response`` answers (``_OPERATIONS``). For a request
+    the SDK did not send, its method and path."""
+    try:
+        request = response.request
+    except RuntimeError:  # a response built without its request
+        return "The API"
+    # A client that follows redirects answers with the last request's
+    # response: the operation is that of the first.
+    first = response.history[0].request if response.history else request
+    operation = _OPERATIONS.get(request) or _OPERATIONS.get(first)
+    if operation is not None:
+        return operation
+    return f"{request.method} {request.url.path}"
+
+
+def _unexpected(response: httpx.Response, problem: str) -> APIError:
     return APIError(
         response.status_code,
-        "The API did not answer with a JSON object. Check the client's "
-        "base_url and any proxy in between; the answer is in `body`.",
+        f"{_endpoint(response)} answered {response.status_code} with {problem}.",
         response.text,
         response.headers,
     )
@@ -109,10 +172,10 @@ def json_object(response: httpx.Response) -> dict[str, Any]:
     """The response's JSON object. Raises ``APIError`` for any other body."""
     try:
         data: Optional[Any] = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
-        raise _unexpected(response)
+        raise _unexpected(response, "a body that is not a JSON object")
     return data
 
 
@@ -123,8 +186,8 @@ def no_content(response: httpx.Response) -> None:
     if response.content.strip():
         try:
             response.json()
-        except ValueError:
-            raise _unexpected(response) from None
+        except (ValueError, RecursionError):
+            raise _unexpected(response, "a body that is not JSON") from None
 
 
 def parse_items(
@@ -134,14 +197,7 @@ def parse_items(
     object is kept. A page without that list is not the API's answer."""
     items = data.get(key)
     if not isinstance(items, list):
-        request = response.request
-        raise APIError(
-            response.status_code,
-            f"{request.method} {request.url.path} answered "
-            f'{response.status_code} with no list in "{key}"',
-            response.text,
-            response.headers,
-        )
+        raise _unexpected(response, f'no list in "{key}"')
     return [model.model_validate(i) if isinstance(i, dict) else i for i in items]
 
 

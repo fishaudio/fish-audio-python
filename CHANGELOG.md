@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.13.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.13.0...fish-audio-sdk-v1.13.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* encode voice ids, keep the key out of legacy errors, raise APIError on a non-JSON 200 in the older calls ([#256](https://github.com/fishaudio/fish-audio-python/issues/256)) ([dcd3f97](https://github.com/fishaudio/fish-audio-python/commit/dcd3f976dfda2111bed31a93def72657d70baa47))
+* name the operation in non-JSON, list and redirect error messages, without the target's credentials ([#258](https://github.com/fishaudio/fish-audio-python/issues/258)) ([7ef550d](https://github.com/fishaudio/fish-audio-python/commit/7ef550d61f239fd98080db16b4e0c246bd12469a))
+
+
+### Documentation
+
+* **dev:** README examples also cover docs/guide.md ([#251](https://github.com/fishaudio/fish-audio-python/issues/251)) ([98396c6](https://github.com/fishaudio/fish-audio-python/commit/98396c6b15974d7e446dd221b1fa2e3b54007fe9))
+* **dev:** status errors page: status to error type, target names, what is sent again ([#253](https://github.com/fishaudio/fish-audio-python/issues/253)) ([6b907ad](https://github.com/fishaudio/fish-audio-python/commit/6b907ad2451534f2a29fd421cef87752d3e4cb0c))
+* short README; the full guide moves to docs/guide.md ([#248](https://github.com/fishaudio/fish-audio-python/issues/248)) ([7cacadd](https://github.com/fishaudio/fish-audio-python/commit/7cacadda12cfa59e8c63bed8ba47acf85224252a))
+
 ## [1.13.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.12.1...fish-audio-sdk-v1.13.0) (2026-12-09)
 
 
