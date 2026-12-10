@@ -6,6 +6,7 @@ answer raises an error, not ``JSONDecodeError``."""
 from __future__ import annotations
 
 import contextlib
+import sys
 from typing import Any, Callable
 
 import httpx
@@ -95,13 +96,22 @@ async def test_a_200_that_is_not_json_raises_api_error(call: str) -> None:
         await NON_JSON[call](a)
 
 
-# The legacy package. Its schemas do not import on Python 3.9.
-try:
-    from fish_audio_sdk import HttpCodeErr, Session
-except TypeError:  # pragma: no cover
-    Session = None  # type: ignore[assignment,misc]
+# The legacy package. Its schemas do not import on Python 3.9 (`int | None`).
+if sys.version_info >= (3, 10):
+    from fish_audio_sdk import (
+        AsyncWebSocketSession,
+        HttpCodeErr,
+        Session,
+        WebSocketSession,
+    )
 
-legacy = pytest.mark.skipif(Session is None, reason="fish_audio_sdk needs 3.10")
+    KEY_TAKERS = {
+        "Session": Session,
+        "WebSocketSession": WebSocketSession,
+        "AsyncWebSocketSession": AsyncWebSocketSession,
+    }
+
+legacy = pytest.mark.skipif(sys.version_info < (3, 10), reason="needs 3.10")
 
 
 def _session(reply: httpx.Response) -> tuple[list[httpx.Request], Any]:
@@ -114,10 +124,13 @@ def _session(reply: httpx.Response) -> tuple[list[httpx.Request], Any]:
         )
 
     session = Session("k", base_url="https://x")
+    transport = httpx.MockTransport(answer)
+    headers = session._sync_client.headers
     session._sync_client = httpx.Client(
-        transport=httpx.MockTransport(answer),
-        base_url="https://x",
-        headers=session._sync_client.headers,
+        transport=transport, base_url="https://x", headers=headers
+    )
+    session._async_client = httpx.AsyncClient(
+        transport=transport, base_url="https://x", headers=headers
     )
     return sent, session
 
@@ -148,9 +161,10 @@ def test_legacy_ids_are_one_path_segment(call: str) -> None:
         lambda s: s.get_model("v"),
         lambda s: s.list_models(),
         lambda s: s.get_api_credit(),
+        lambda s: s.update_model("v", title="t"),
         lambda s: s.delete_model("v"),
     ],
-    ids=["get_model", "list_models", "get_api_credit", "delete_model"],
+    ids=["get_model", "list_models", "get_api_credit", "update_model", "delete_model"],
 )
 def test_legacy_a_200_that_is_not_json_raises_http_code_err(call: Any) -> None:
     _, session = _session(HTML)
@@ -160,18 +174,49 @@ def test_legacy_a_200_that_is_not_json_raises_http_code_err(call: Any) -> None:
 
 
 @legacy
-def test_legacy_an_error_page_raises_http_code_err() -> None:
-    _, session = _session(httpx.Response(502, content=b"<html>Bad gateway</html>"))
+@pytest.mark.parametrize(
+    ("reply", "message"),
+    [
+        (httpx.Response(502, content=b"<html>Bad gateway</html>"), "Bad Gateway"),
+        (httpx.Response(502, json={"message": "Bad gateway"}), "Bad gateway"),
+        (httpx.Response(422, json={"detail": "No such field"}), "No such field"),
+        (httpx.Response(500, json=["oops"]), "Internal Server Error"),
+        (httpx.Response(401, json={"status": 401, "message": "Bad key"}), "Bad key"),
+    ],
+    ids=["html", "message only", "detail", "list", "status and message"],
+)
+async def test_legacy_an_error_raises_http_code_err_with_the_http_status(
+    reply: httpx.Response, message: str
+) -> None:
+    _, session = _session(reply)
     with pytest.raises(HttpCodeErr) as error:
         session.get_api_credit()
-    assert error.value.status == 502
+    assert (error.value.status, error.value.message) == (reply.status_code, message)
+    with pytest.raises(HttpCodeErr) as error:
+        await session.get_api_credit.awaitable()
+    assert (error.value.status, error.value.message) == (reply.status_code, message)
 
 
 @legacy
-@pytest.mark.parametrize("key", ["sk-FAKE-SECRET-123\x00", "sk-FAKE-SECRET-123é"])
+@pytest.mark.parametrize(
+    "make", ["Session", "WebSocketSession", "AsyncWebSocketSession"]
+)
+@pytest.mark.parametrize(
+    "key", ["sk-FAKE-SECRET-123\x00", "sk-FAKE-SECRET-123\nx", "sk-FAKE-SECRET-123é"]
+)
 def test_legacy_a_key_that_cannot_be_sent_is_refused_without_quoting_it(
-    key: str,
+    make: str, key: str
 ) -> None:
-    with pytest.raises(ValueError) as error:
-        Session(key)
+    with pytest.raises(ValueError, match="API key") as error:
+        KEY_TAKERS[make](key)
     assert "FAKE" not in repr(error.value)
+
+
+@legacy
+@pytest.mark.parametrize(
+    "make", ["Session", "WebSocketSession", "AsyncWebSocketSession"]
+)
+@pytest.mark.parametrize("key", ["", " \n"])
+def test_legacy_an_empty_key_is_refused(make: str, key: str) -> None:
+    with pytest.raises(ValueError, match="API key must be provided"):
+        KEY_TAKERS[make](key)
