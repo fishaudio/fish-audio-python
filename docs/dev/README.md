@@ -9,7 +9,7 @@ In Python the rules are for the `fishaudio` package, not for the legacy `fish_au
 | Area | What belongs there | Pages |
 | --- | --- | --- |
 | `requests/` | What the SDK sends: parameters, model selection, timeouts, retries | [Model selection](requests/model-selection.md) |
-| `responses/` | What the caller gets back: results and errors | none yet |
+| `responses/` | What the caller gets back: results and errors | [Status errors](responses/status-errors.md) |
 | `realtime/` | WebSocket connections: opening, buffering, flush, how a stream ends | [TTS text buffering and flush](realtime/tts-text-buffering.md) |
 | `api-surface/` | Public names, and how they stay compatible | none yet |
 | `testing/` | How behaviour is verified | [README examples](testing/readme-examples.md) |
