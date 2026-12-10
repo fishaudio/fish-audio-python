@@ -13,7 +13,7 @@ from fishaudio.core import (
     no_content,
     parse,
 )
-from fishaudio.types.agents import AgentBackgroundSound
+from fishaudio.types.agents import AgentBackgroundSound, AgentBackgroundSoundPreview
 
 
 class AgentsBackgroundSoundsClient:
@@ -73,7 +73,7 @@ class AgentsBackgroundSoundsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> None:
         """
-        Soft-deletes the clip. An agent still naming it in
+        Deletes the clip. An agent still naming it in
         `voice.background_sound.custom_asset_id` falls back to silence for that ambience
         at its next session rather than failing the call.
 
@@ -88,6 +88,31 @@ class AgentsBackgroundSoundsClient:
             request_options=request_options,
         )
         no_content(response)
+
+    def get_preview(
+        self,
+        asset_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentBackgroundSoundPreview:
+        """
+        Get a short-lived URL to play or download an uploaded clip. The URL points to
+        the audio as it plays in calls: transcoded to mono Ogg/Opus and
+        loudness-normalized, not your original upload. It works until at least
+        `expires_at`; after that, call this again for a fresh one. Treat the URL as a
+        secret and keep it out of logs.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "GET",
+            "/v1/agent/background-sounds/{asset_id}/preview",
+            path_params={"asset_id": asset_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, AgentBackgroundSoundPreview)
 
 
 class AsyncAgentsBackgroundSoundsClient:
@@ -147,7 +172,7 @@ class AsyncAgentsBackgroundSoundsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> None:
         """
-        Soft-deletes the clip. An agent still naming it in
+        Deletes the clip. An agent still naming it in
         `voice.background_sound.custom_asset_id` falls back to silence for that ambience
         at its next session rather than failing the call.
 
@@ -162,3 +187,28 @@ class AsyncAgentsBackgroundSoundsClient:
             request_options=request_options,
         )
         no_content(response)
+
+    async def get_preview(
+        self,
+        asset_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentBackgroundSoundPreview:
+        """
+        Get a short-lived URL to play or download an uploaded clip. The URL points to
+        the audio as it plays in calls: transcoded to mono Ogg/Opus and
+        loudness-normalized, not your original upload. It works until at least
+        `expires_at`; after that, call this again for a fresh one. Treat the URL as a
+        secret and keep it out of logs.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "GET",
+            "/v1/agent/background-sounds/{asset_id}/preview",
+            path_params={"asset_id": asset_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, AgentBackgroundSoundPreview)

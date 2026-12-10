@@ -96,6 +96,11 @@ class AgentBackgroundSound(APIModel):
     created_at: str
 
 
+class AgentBackgroundSoundPreview(APIModel):
+    url: str
+    expires_at: str
+
+
 class AgentPromptConfigView(APIModel):
     """
     The prompt section as a read returns it: the opener's interruption choice is always
@@ -136,13 +141,6 @@ class AgentPromptConfigView(APIModel):
 
 
 class AgentBackgroundSoundConfig(APIModel):
-    """
-    Stored/read shape. Lenient like the rest of voice: a broken shape (a pairing a later
-    write could never produce) reads as off rather than raising, so a row never fails to
-    load. An asset later soft-deleted is not a broken shape — the session build drops it
-    and logs a warning, this config keeps naming it.
-    """
-
     preset: Optional[
         Union[
             Literal[
