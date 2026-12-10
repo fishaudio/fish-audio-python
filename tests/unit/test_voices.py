@@ -32,7 +32,7 @@ class TestVoicesClient:
         # Setup mock response
         mock_response = Mock()
         mock_response.json.return_value = sample_paginated_voices_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Call method
         result = voices_client.list(page_size=10, page_number=1)
@@ -44,10 +44,11 @@ class TestVoicesClient:
         assert isinstance(result.items[0], Voice)
 
         # Verify request was made correctly
-        mock_client_wrapper.request.assert_called_once()
-        call_args = mock_client_wrapper.request.call_args
+        mock_client_wrapper.send.assert_called_once()
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[0][0] == "GET"
         assert call_args[0][1] == "/model"
+        assert call_args[1]["retry"] == "read"
 
     @pytest.mark.parametrize(
         ("arguments", "sort_by"),
@@ -68,19 +69,19 @@ class TestVoicesClient:
         arguments,
         sort_by,
     ):
-        response = mock_client_wrapper.request.return_value
+        response = mock_client_wrapper.send.return_value
         response.json.return_value = sample_paginated_voices_response
 
         voices_client.list(**arguments)
 
-        params = mock_client_wrapper.request.call_args.kwargs["params"]
+        params = mock_client_wrapper.send.call_args.kwargs["query"]
         assert params["sort_by"] == sort_by
 
     def test_get_voice(self, voices_client, mock_client_wrapper, sample_voice_response):
         # Setup mock response
         mock_response = Mock()
         mock_response.json.return_value = sample_voice_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Call method
         result = voices_client.get("voice123")
@@ -91,10 +92,12 @@ class TestVoicesClient:
         assert result.title == "Test Voice"
 
         # Verify request
-        mock_client_wrapper.request.assert_called_once()
-        call_args = mock_client_wrapper.request.call_args
+        mock_client_wrapper.send.assert_called_once()
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[0][0] == "GET"
-        assert call_args[0][1] == "/model/voice123"
+        assert call_args[0][1] == "/model/{voice_id}"
+        assert call_args[1]["path_params"] == {"voice_id": "voice123"}
+        assert call_args[1]["retry"] == "read"
 
     def test_delete_voice(self, voices_client, mock_client_wrapper):
         # Setup mock response

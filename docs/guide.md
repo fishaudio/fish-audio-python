@@ -957,6 +957,8 @@ except FishAudioError as e:
 | Left as they were: a response body httpx cannot decode (for example broken gzip) | `httpx.DecodingError` |
 | Left as they were: a WebSocket message the SDK cannot decode | the decoder's own error, not a `FishAudioError`: for example `ormsgpack.MsgpackDecodeError`, or pydantic's `ValidationError` for a transcription event that does not match its model |
 
+Reads are sent again after a failed connection, 408, 429 or 5xx, at most `RequestOptions(max_retries=...)` times (2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`e.retry_after`). Reads are `voices.list()`, `voices.get()`, `account.get_credits()`, `account.get_package()`, the reads of `client.agents` and `client.request("GET", ...)`. Speech, transcription and voice writes are sent once: the error is raised at the first failure.
+
 The limit on the size of a received WebSocket message (`WebSocketOptions(max_message_size_bytes=...)`) is enforced only with httpx-ws 0.10 or newer; older versions accept larger messages.
 
 Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
