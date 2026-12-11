@@ -178,8 +178,10 @@ class VoicesClient:
         """
         Create/clone a new voice.
 
-        Sent once, also after a lost connection, 408, 429 or 5xx, whatever
-        ``request_options.max_retries`` says: the API may have processed it.
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects or runs an auth flow can still send it again below the SDK.
 
         Args:
             title: Voice model name
@@ -255,8 +257,10 @@ class VoicesClient:
         """
         Update voice metadata.
 
-        Sent once, also after a lost connection, 408, 429 or 5xx, whatever
-        ``request_options.max_retries`` says: the API may have processed it.
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects or runs an auth flow can still send it again below the SDK.
 
         Args:
             voice_id: Voice model ID
@@ -314,8 +318,10 @@ class VoicesClient:
         """
         Delete a voice.
 
-        Sent once, also after a lost connection, 408, 429 or 5xx, whatever
-        ``request_options.max_retries`` says: the API may have processed it.
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects or runs an auth flow can still send it again below the SDK.
 
         Args:
             voice_id: Voice model ID

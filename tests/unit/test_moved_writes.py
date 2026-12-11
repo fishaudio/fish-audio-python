@@ -5,6 +5,7 @@ Each sends on the wire what it sent through ``request()`` in release 1.14.0
 from __future__ import annotations
 
 import io
+import warnings
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import httpx
@@ -219,7 +220,7 @@ CALLS: dict[str, tuple[Any, Any, Any, Any, dict, dict]] = {
         lambda c, o, kw: c.voices.create(**kw, request_options=o),
         before.create,
         before.acreate,
-        lambda w, o, kw: (w, o),
+        lambda w: (w,),
         CREATE,
         OPTIONS,
     ),
@@ -227,15 +228,15 @@ CALLS: dict[str, tuple[Any, Any, Any, Any, dict, dict]] = {
         lambda c, o, kw: c.voices.update(ID, **kw, request_options=o),
         before.update,
         before.aupdate,
-        lambda w, o, kw: (w, ID, o),
+        lambda w: (w, ID),
         UPDATE,
         OPTIONS,
     ),
     "voices.delete": (
-        lambda c, o, kw: c.voices.delete(ID, request_options=o),
+        lambda c, o, kw: c.voices.delete(ID, **kw, request_options=o),
         before.delete,
         before.adelete,
-        lambda w, o, kw: (w, ID, o),
+        lambda w: (w, ID),
         {"id": dict},
         OPTIONS,
     ),
@@ -243,7 +244,7 @@ CALLS: dict[str, tuple[Any, Any, Any, Any, dict, dict]] = {
         lambda c, o, kw: c.asr.transcribe(**kw, request_options=o),
         before.transcribe,
         before.atranscribe,
-        lambda w, o, kw: (w, o),
+        lambda w: (w,),
         TRANSCRIBE,
         ASR_OPTIONS,
     ),
@@ -259,12 +260,9 @@ CASES = [
 
 async def _old(call: str, wrapper: Any, options: Any, kwargs: dict, sync: bool) -> Any:
     _, old, aold, args, _, _ = CALLS[call]
-    positional = args(wrapper, options, kwargs)
-    if call == "voices.delete":
-        kwargs = {}
     if sync:
-        return old(*positional, **kwargs)
-    return await aold(*positional, **kwargs)
+        return old(*args(wrapper), **kwargs, request_options=options)
+    return await aold(*args(wrapper), **kwargs, request_options=options)
 
 
 async def _new(call: str, client: Any, options: Any, kwargs: dict) -> Any:
@@ -498,3 +496,43 @@ def test_a_request_has_one_body(bodies: dict) -> None:
     with pytest.raises(TypeError, match="one body"):
         sync._client_wrapper.send("POST", "/w", **bodies)
     assert sent == []
+
+
+@pytest.mark.parametrize("call", CALLS)
+async def test_an_unknown_keyword_is_refused_as_before(call: str) -> None:
+    sent, sync, a = _clients(_ok)
+    kw = {**next(iter(CALLS[call][4].values()))(), "typo": True}
+    if call == "asr.transcribe":
+        kw["model"] = "transcribe-2-pro"
+    for client in (sync, a):
+        old = await _try(call, "old", client, None, dict(kw))
+        new = await _try(call, "new", client, None, dict(kw))
+        assert old[:2] == new[:2] == ("raised", TypeError)
+    assert sent == []
+
+
+@pytest.mark.parametrize("model", [None, "", "transcribe-1"])
+async def test_a_model_warning_made_an_error_stops_the_call_as_before(
+    model: Optional[str],
+) -> None:
+    sent, sync, a = _clients(_ok)
+    for client in (sync, a):
+        outcomes = []
+        for run in ("old", "new"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", FutureWarning)
+                kw = {"audio": b"a", "model": model}
+                outcomes.append(await _try("asr.transcribe", run, client, None, kw))
+        assert outcomes[0] == outcomes[1]
+        assert outcomes[0][:2] == ("raised", FutureWarning)
+    assert sent == []
+
+
+async def test_an_operation_header_has_one_value_per_name() -> None:
+    sent, sync, a = _clients(_ok)
+    headers = {"content-type": "application/x-msgpack", "MODEL": "m", "Model": "n"}
+    sync._client_wrapper.send("POST", "/v1/asr", msgpack={}, headers=headers)
+    await a._client_wrapper.send("POST", "/v1/asr", msgpack={}, headers=headers)
+    for request in sent:
+        assert request.headers.get_list("content-type") == ["application/x-msgpack"]
+        assert request.headers.get_list("model") == ["n"]

@@ -1085,14 +1085,15 @@ class BaseClientWrapper:
             kwargs["msgpack"] = dict(msgpack)
             kwargs["msgpack_field"] = msgpack_field
             operation_headers["Content-Type"] = "application/msgpack"
-        operation_headers.update(headers or {})
+        for name, value in (headers or {}).items():
+            _set_header(operation_headers, name, value)
         if retry == "idempotency":
             key = _idempotency_key(
                 idempotency_key,
                 request_options,
                 self.client.headers.get("Idempotency-Key"),
             )
-            operation_headers["Idempotency-Key"] = key
+            _set_header(operation_headers, "Idempotency-Key", key)
         if operation_headers:
             kwargs["headers"] = operation_headers
         if timeout is not None:
@@ -1101,6 +1102,14 @@ class BaseClientWrapper:
             if limits["read"] is not None and limits["read"] < timeout:
                 kwargs["timeout"] = httpx.Timeout(**{**limits, "read": timeout})
         return _fill_path(path, path_params or {}), kwargs
+
+
+def _set_header(headers: dict[str, str], name: str, value: str) -> None:
+    """Set ``name`` in ``headers``, replacing it in any spelling: one value
+    per name."""
+    for given in [k for k in headers if k.lower() == name.lower()]:
+        del headers[given]
+    headers[name] = value
 
 
 def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[str, Any]:
