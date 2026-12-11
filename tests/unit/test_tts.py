@@ -47,7 +47,7 @@ class TestTTSClient:
         # Setup mock response with audio chunks
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"chunk1", b"chunk2", b"chunk3"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Call stream
         audio_chunks = list(tts_client.stream(text="Hello world"))
@@ -56,14 +56,15 @@ class TestTTSClient:
         assert audio_chunks == [b"chunk1", b"chunk2", b"chunk3"]
 
         # Verify request was made correctly
-        mock_client_wrapper.request.assert_called_once()
-        call_args = mock_client_wrapper.request.call_args
+        mock_client_wrapper.send.assert_called_once()
+        call_args = mock_client_wrapper.send.call_args
 
         assert call_args[0][0] == "POST"
         assert call_args[0][1] == "/v1/tts"
 
         # Check headers
-        assert call_args[1]["headers"]["Content-Type"] == "application/msgpack"
+        assert call_args[1]["retry"] == "never"
+        assert call_args[1]["stream"] is True
         assert call_args[1]["headers"]["model"] == "s3-pro"  # default model
 
         # Check payload was msgpack encoded
@@ -74,7 +75,7 @@ class TestTTSClient:
         # Setup mock response with audio chunks
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"chunk1", b"chunk2", b"chunk3"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Call convert
         audio = tts_client.convert(text="Hello world")
@@ -84,8 +85,8 @@ class TestTTSClient:
         assert isinstance(audio, bytes)
 
         # Verify request was made correctly
-        mock_client_wrapper.request.assert_called_once()
-        call_args = mock_client_wrapper.request.call_args
+        mock_client_wrapper.send.assert_called_once()
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["headers"]["model"] == "s3-pro"
 
     def test_model_type_names_the_free_tier(self):
@@ -99,49 +100,49 @@ class TestTTSClient:
         """Test both free model names are sent unchanged."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         audio = tts_client.convert(text="Hello world", model=model)
 
         assert audio == b"audio"
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["headers"]["model"] == model
 
     def test_convert_with_drama_3(self, tts_client, mock_client_wrapper):
         """Test the drama-3 model is sent as the model header."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         audio = tts_client.convert(text="Hello world", model="drama-3")
 
         assert audio == b"audio"
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["headers"]["model"] == "drama-3"
 
     def test_convert_with_s3_pro(self, tts_client, mock_client_wrapper):
         """Test the s3-pro model is sent as the model header."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         audio = tts_client.convert(text="Hello world", model="s3-pro")
 
         assert audio == b"audio"
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["headers"]["model"] == "s3-pro"
 
     def test_convert_with_reference_id(self, tts_client, mock_client_wrapper):
         """Test TTS with reference voice ID."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         config = TTSConfig(reference_id="voice_123")
         tts_client.convert(text="Hello", config=config)
 
         # Verify reference_id in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_123"
 
@@ -149,12 +150,12 @@ class TestTTSClient:
         """Test TTS with reference_id as direct parameter."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello", reference_id="voice_456")
 
         # Verify reference_id in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_456"
 
@@ -164,13 +165,13 @@ class TestTTSClient:
         """Test that parameter reference_id overrides config.reference_id."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         config = TTSConfig(reference_id="voice_from_config")
         tts_client.convert(text="Hello", reference_id="voice_from_param", config=config)
 
         # Verify parameter reference_id takes precedence
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_from_param"
 
@@ -178,7 +179,7 @@ class TestTTSClient:
         """Test TTS with reference audio samples."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         references = [
             ReferenceAudio(audio=b"ref_audio_1", text="Sample 1"),
@@ -189,7 +190,7 @@ class TestTTSClient:
         tts_client.convert(text="Hello", config=config)
 
         # Verify references in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 2
         assert payload["references"][0]["text"] == "Sample 1"
@@ -199,7 +200,7 @@ class TestTTSClient:
         """Test TTS with references as direct parameter."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         references = [
             ReferenceAudio(audio=b"ref_audio_1", text="Sample 1"),
@@ -209,7 +210,7 @@ class TestTTSClient:
         tts_client.convert(text="Hello", references=references)
 
         # Verify references in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 2
         assert payload["references"][0]["text"] == "Sample 1"
@@ -221,7 +222,7 @@ class TestTTSClient:
         """Test that parameter references overrides config.references."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         config_refs = [ReferenceAudio(audio=b"config_audio", text="Config")]
         param_refs = [ReferenceAudio(audio=b"param_audio", text="Param")]
@@ -230,7 +231,7 @@ class TestTTSClient:
         tts_client.convert(text="Hello", references=param_refs, config=config)
 
         # Verify parameter references take precedence
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 1
         assert payload["references"][0]["text"] == "Param"
@@ -240,12 +241,12 @@ class TestTTSClient:
         """Test TTS with different backend/model."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello", model="s1")
 
         # Verify model in headers
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["headers"]["model"] == "s1"
 
     def test_convert_unknown_model_passed_through_to_header(
@@ -254,20 +255,20 @@ class TestTTSClient:
         """Test that an unknown model name is passed through to the HTTP header as-is."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Pass a model name that doesn't exist in the Model Literal type
         tts_client.convert(text="Hello", model="speech-99-nonexistent")
 
         # Verify the unknown model name still ends up in the request header
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["headers"]["model"] == "speech-99-nonexistent"
 
     def test_convert_with_prosody(self, tts_client, mock_client_wrapper):
         """Test TTS with prosody settings."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         prosody = Prosody(speed=1.5, volume=0.5)
         config = TTSConfig(prosody=prosody)
@@ -275,7 +276,7 @@ class TestTTSClient:
         tts_client.convert(text="Hello", config=config)
 
         # Verify prosody in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
         assert payload["prosody"]["volume"] == 0.5
@@ -284,7 +285,7 @@ class TestTTSClient:
         """Test TTS with custom audio parameters."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         config = TTSConfig(
             format="wav",
@@ -300,7 +301,7 @@ class TestTTSClient:
         tts_client.convert(text="Hello", config=config)
 
         # Verify parameters in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
         assert payload["sample_rate"] == 48000
@@ -315,13 +316,13 @@ class TestTTSClient:
         """Test that None/optional parameters are not included in request."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Call with defaults (None values should be excluded)
         tts_client.convert(text="Hello")
 
         # Verify None params not in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
 
         # These should NOT be in payload (are None by default)
@@ -336,7 +337,7 @@ class TestTTSClient:
         """Test TTS with custom request options."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         request_options = RequestOptions(
             timeout=120.0, additional_headers={"X-Custom": "value"}
@@ -345,7 +346,7 @@ class TestTTSClient:
         tts_client.convert(text="Hello", request_options=request_options)
 
         # Verify request_options passed through
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["request_options"] == request_options
 
     def test_stream_behavior(self, tts_client, mock_client_wrapper):
@@ -354,7 +355,7 @@ class TestTTSClient:
         mock_response = Mock()
         chunks = [b"chunk1", b"chunk2", b"chunk3", b""]  # Empty chunk should be skipped
         mock_response.iter_bytes.return_value = iter(chunks)
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Get iterator
         audio_stream = tts_client.stream(text="Hello")
@@ -369,7 +370,7 @@ class TestTTSClient:
         """Test handling of empty audio response."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         audio = tts_client.convert(text="Hello")
 
@@ -379,12 +380,12 @@ class TestTTSClient:
         """Test TTS with format as direct parameter."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello", format="wav")
 
         # Verify format in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
 
@@ -392,12 +393,12 @@ class TestTTSClient:
         """Test TTS with opus format."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello", format="opus")
 
         # Verify opus format in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "opus"
         assert payload["opus_bitrate"] == -1000
@@ -406,12 +407,12 @@ class TestTTSClient:
         """Test TTS with latency as direct parameter."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello", latency="normal")
 
         # Verify latency in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["latency"] == "normal"
 
@@ -419,27 +420,27 @@ class TestTTSClient:
         """latency="low", as a parameter or in the config, is sent as "low"."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello", latency="low")
-        payload = mock_client_wrapper.request.call_args[1]["msgpack"]
+        payload = mock_client_wrapper.send.call_args[1]["msgpack"]
         assert payload["latency"] == "low"
 
         mock_response.iter_bytes.return_value = iter([b"audio"])
         tts_client.convert(text="Hello", config=TTSConfig(latency="low"))
-        payload = mock_client_wrapper.request.call_args[1]["msgpack"]
+        payload = mock_client_wrapper.send.call_args[1]["msgpack"]
         assert payload["latency"] == "low"
 
     def test_convert_with_speed_parameter(self, tts_client, mock_client_wrapper):
         """Test TTS with speed as direct parameter."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello", speed=1.5)
 
         # Verify speed creates prosody in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
 
@@ -449,13 +450,13 @@ class TestTTSClient:
         """Test that parameter format overrides config.format."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         config = TTSConfig(format="wav")
         tts_client.convert(text="Hello", format="pcm", config=config)
 
         # Verify parameter format takes precedence
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "pcm"
 
@@ -465,13 +466,13 @@ class TestTTSClient:
         """Test that parameter speed overrides config.prosody speed but preserves volume."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         config = TTSConfig(prosody=Prosody(speed=2.0, volume=0.5))
         tts_client.convert(text="Hello", speed=1.5, config=config)
 
         # Verify parameter speed takes precedence but volume is preserved
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
         assert payload["prosody"]["volume"] == 0.5  # Preserved from config!
@@ -482,14 +483,14 @@ class TestTTSClient:
         """Test TTS with multiple convenience parameters combined."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         list(
             tts_client.convert(text="Hello", format="wav", speed=1.3, latency="normal")
         )
 
         # Verify all parameters in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
         assert payload["latency"] == "normal"
@@ -501,7 +502,7 @@ class TestTTSClient:
         """Test TTS with new advanced generation parameters."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         config = TTSConfig(
             max_new_tokens=2048,
@@ -513,7 +514,7 @@ class TestTTSClient:
         tts_client.convert(text="Hello", config=config)
 
         # Verify new parameters in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["max_new_tokens"] == 2048
         assert payload["repetition_penalty"] == 1.5
@@ -527,12 +528,12 @@ class TestTTSClient:
         """Test TTS default values for new advanced parameters."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         tts_client.convert(text="Hello")
 
         # Verify default values for new parameters in payload
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["max_new_tokens"] == 1024
         assert payload["repetition_penalty"] == 1.2
@@ -556,7 +557,7 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         # Call stream and collect chunks
         audio_chunks = []
@@ -567,8 +568,8 @@ class TestAsyncTTSClient:
         assert audio_chunks == [b"chunk1", b"chunk2", b"chunk3"]
 
         # Verify request was made
-        async_mock_client_wrapper.request.assert_called_once()
-        call_args = async_mock_client_wrapper.request.call_args
+        async_mock_client_wrapper.send.assert_called_once()
+        call_args = async_mock_client_wrapper.send.call_args
 
         assert call_args[0][0] == "POST"
         assert call_args[0][1] == "/v1/tts"
@@ -586,7 +587,7 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         # Call convert
         audio = await async_tts_client.convert(text="Hello world")
@@ -596,8 +597,8 @@ class TestAsyncTTSClient:
         assert isinstance(audio, bytes)
 
         # Verify request was made
-        async_mock_client_wrapper.request.assert_called_once()
-        call_args = async_mock_client_wrapper.request.call_args
+        async_mock_client_wrapper.send.assert_called_once()
+        call_args = async_mock_client_wrapper.send.call_args
         assert call_args[1]["headers"]["model"] == "s3-pro"
 
     @pytest.mark.asyncio
@@ -612,13 +613,13 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         config = TTSConfig(reference_id="voice_123")
         await async_tts_client.convert(text="Hello", config=config)
 
         # Verify reference_id in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_123"
 
@@ -634,12 +635,12 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_tts_client.convert(text="Hello", reference_id="voice_456")
 
         # Verify reference_id in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_456"
 
@@ -655,7 +656,7 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         config = TTSConfig(reference_id="voice_from_config")
         await async_tts_client.convert(
@@ -663,7 +664,7 @@ class TestAsyncTTSClient:
         )
 
         # Verify parameter reference_id takes precedence
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["reference_id"] == "voice_from_param"
 
@@ -679,7 +680,7 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         references = [
             ReferenceAudio(audio=b"ref_audio_1", text="Sample 1"),
@@ -689,7 +690,7 @@ class TestAsyncTTSClient:
         await async_tts_client.convert(text="Hello", references=references)
 
         # Verify references in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 2
         assert payload["references"][0]["text"] == "Sample 1"
@@ -707,7 +708,7 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         config_refs = [ReferenceAudio(audio=b"config_audio", text="Config")]
         param_refs = [ReferenceAudio(audio=b"param_audio", text="Param")]
@@ -718,7 +719,7 @@ class TestAsyncTTSClient:
         )
 
         # Verify parameter references take precedence
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert len(payload["references"]) == 1
         assert payload["references"][0]["text"] == "Param"
@@ -735,7 +736,7 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         prosody = Prosody(speed=2.0, volume=1.0)
         config = TTSConfig(prosody=prosody)
@@ -743,7 +744,7 @@ class TestAsyncTTSClient:
         await async_tts_client.convert(text="Hello", config=config)
 
         # Verify prosody in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 2.0
         assert payload["prosody"]["volume"] == 1.0
@@ -760,12 +761,12 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_tts_client.convert(text="Hello")
 
         # Verify OMIT params not in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
 
         assert "reference_id" not in payload
@@ -785,7 +786,7 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         audio = await async_tts_client.convert(text="Hello")
 
@@ -803,12 +804,12 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_tts_client.convert(text="Hello", format="wav")
 
         # Verify format in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
 
@@ -824,12 +825,12 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_tts_client.convert(text="Hello", latency="normal")
 
         # Verify latency in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["latency"] == "normal"
 
@@ -845,12 +846,12 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_tts_client.convert(text="Hello", speed=1.5)
 
         # Verify speed creates prosody in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
 
@@ -866,13 +867,13 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         config = TTSConfig(format="wav")
         await async_tts_client.convert(text="Hello", format="pcm", config=config)
 
         # Verify parameter format takes precedence
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "pcm"
 
@@ -888,13 +889,13 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         config = TTSConfig(prosody=Prosody(speed=2.0, volume=0.5))
         await async_tts_client.convert(text="Hello", speed=1.5, config=config)
 
         # Verify parameter speed takes precedence but volume is preserved
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
         assert payload["prosody"]["volume"] == 0.5  # Preserved from config!
@@ -911,14 +912,14 @@ class TestAsyncTTSClient:
 
         mock_response.aiter_bytes = async_iter_bytes
         mock_response.aclose = AsyncMock()
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_tts_client.convert(
             text="Hello", format="wav", speed=1.3, latency="normal"
         )
 
         # Verify all parameters in payload
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["format"] == "wav"
         assert payload["latency"] == "normal"

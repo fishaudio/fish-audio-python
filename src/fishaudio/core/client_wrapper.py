@@ -10,8 +10,9 @@ import sys
 import time
 import uuid
 from collections.abc import (
-    AsyncIterator,
+    AsyncGenerator,
     Callable,
+    Generator,
     Iterable,
     Iterator,
     Mapping,
@@ -746,27 +747,46 @@ def _session_error(
     return error
 
 
-def iter_body(response: httpx.Response) -> Iterator[bytes]:
-    """``response.iter_bytes()``, with a connection that breaks off raising
-    ``APIConnectionError`` as on the request itself, with the response's
-    trace id."""
+def _body_error(
+    error: httpx.TransportError, response: httpx.Response
+) -> APIConnectionError:
+    """The error for a connection that broke or timed out while the body of
+    ``response`` was read: ``_transport_error``, with the response's trace
+    id, and for a write the note that the API may have processed it, as a
+    write whose body ``request()`` reads gets from ``send()``."""
+    mapped = _transport_error(error)
+    _stamp_trace_id(mapped, response.headers)
+    _warn_if_processed(mapped, response.request.method, reached=True)
+    return mapped
+
+
+def iter_body(response: httpx.Response) -> Generator[bytes, None, None]:
+    """The body of a response that ``send(stream=True)`` returned, each chunk
+    as soon as httpx reads it (no empty chunk). The wait for the next bytes is
+    limited by the read timeout of the request, not the whole body. A
+    connection that breaks or times out raises ``_body_error``. The response
+    is closed when the body ends, an error is raised, or the iterator is
+    closed early."""
     try:
-        yield from response.iter_bytes()
+        for chunk in response.iter_bytes():
+            if chunk:
+                yield chunk
     except httpx.TransportError as e:
-        error = _transport_error(e)
-        _stamp_trace_id(error, response.headers)
-        raise error from e
+        raise _body_error(e, response) from e
+    finally:
+        response.close()
 
 
-async def aiter_body(response: httpx.Response) -> AsyncIterator[bytes]:
-    """``response.aiter_bytes()``, as ``iter_body``."""
+async def aiter_body(response: httpx.Response) -> AsyncGenerator[bytes, None]:
+    """``iter_body`` for ``AsyncClientWrapper.send(stream=True)``."""
     try:
         async for chunk in response.aiter_bytes():
-            yield chunk
+            if chunk:
+                yield chunk
     except httpx.TransportError as e:
-        error = _transport_error(e)
-        _stamp_trace_id(error, response.headers)
-        raise error from e
+        raise _body_error(e, response) from e
+    finally:
+        await response.aclose()
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
@@ -1449,6 +1469,7 @@ class ClientWrapper(BaseClientWrapper):
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
+        stream: bool = False,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1472,6 +1493,10 @@ class ClientWrapper(BaseClientWrapper):
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
             request_options: Request-level overrides
+            stream: Return once the response headers arrive and leave the
+                body for ``iter_body`` to read, which closes the response.
+                An error status still reads its body and raises here; only
+                an attempt that fails before the headers can be sent again
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1501,7 +1526,9 @@ class ClientWrapper(BaseClientWrapper):
         while True:
             try:
                 with _operation(operation):
-                    return self.request(method, path, request_options=options, **kwargs)
+                    return self.request(
+                        method, path, request_options=options, stream=stream, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
@@ -1666,6 +1693,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
+        stream: bool = False,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1689,6 +1717,10 @@ class AsyncClientWrapper(BaseClientWrapper):
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
             request_options: Request-level overrides
+            stream: Return once the response headers arrive and leave the
+                body for ``aiter_body`` to read, which closes the response.
+                An error status still reads its body and raises here; only
+                an attempt that fails before the headers can be sent again
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1719,7 +1751,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             try:
                 with _operation(operation):
                     return await self.request(
-                        method, path, request_options=options, **kwargs
+                        method, path, request_options=options, stream=stream, **kwargs
                     )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)

@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import contextlib
 import functools
 import inspect
 import json
@@ -122,10 +123,29 @@ def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
 
 
 _TIMESTAMP_PATH = "/v1/tts/stream/with-timestamp"
-_TIMESTAMP_HEADERS = {
-    "Content-Type": "application/msgpack",
-    "Accept": "text/event-stream",
-}
+
+
+def _send_tts(
+    path: str,
+    payload: dict[str, Any],
+    model: Union[Model, str],
+    request_options: Optional[RequestOptionsLike],
+) -> dict[str, Any]:
+    """The arguments of ``send()`` for a text-to-speech request: a MessagePack
+    body, the model as a header, never sent again (the API may have started
+    the synthesis), and the response returned at its headers, so audio
+    reaches the caller as the server produces it."""
+    headers: dict[str, str] = {"model": model}
+    if path == _TIMESTAMP_PATH:
+        headers = {"Accept": "text/event-stream", **headers}
+    return {
+        "msgpack": payload,
+        "msgpack_field": _tts_field,
+        "headers": headers,
+        "retry": "never",
+        "request_options": request_options,
+        "stream": True,
+    }
 
 
 def _build_tts_payload(
@@ -239,6 +259,15 @@ class TTSClient:
         Returns:
             AudioStream object that can be iterated for audio chunks
 
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
+
         Example:
             ```python
             from fishaudio import FishAudio
@@ -254,53 +283,22 @@ class TTSClient:
             ```
         """
         warn_if_deprecated_model(model)
-
-        # Build request payload from config
-        request = _config_to_tts_request(config, text)
-
-        # Apply direct parameters (always override config when provided)
-        if reference_id is not None:
-            request.reference_id = reference_id
-
-        if references is not None:
-            request.references = references
-
-        if format is not None:
-            request.format = format
-
-        if latency is not None:
-            request.latency = latency
-
-        if speed is not None:
-            request.prosody = Prosody.from_speed_override(speed, base=config.prosody)
-
-        if language is not None:
-            request.language = language
-
-        payload = request.model_dump(exclude_none=True)
-
-        # Send the request and return once headers arrive; the body is read
-        # lazily so chunks reach the caller as the server produces them.
-        response = self._client.request(
-            "POST",
-            "/v1/tts",
-            headers={"Content-Type": "application/msgpack", "model": model},
-            msgpack=payload,
-            msgpack_field=_tts_field,
-            request_options=request_options,
-            stream=True,
+        payload = _build_tts_payload(
+            text,
+            config,
+            reference_id=reference_id,
+            references=references,
+            format=format,
+            latency=latency,
+            speed=speed,
+            language=language,
         )
-
-        # Create generator and wrap with AudioStream
-        def _stream():
-            try:
-                for chunk in iter_body(response):
-                    if chunk:
-                        yield chunk
-            finally:
-                response.close()
-
-        return AudioStream(_stream(), on_close=response.close, headers=response.headers)
+        response = self._client.send(
+            "POST", "/v1/tts", **_send_tts("/v1/tts", payload, model, request_options)
+        )
+        return AudioStream(
+            iter_body(response), on_close=response.close, headers=response.headers
+        )
 
     def convert(
         self,
@@ -338,6 +336,15 @@ class TTSClient:
 
         Returns:
             Complete audio as bytes
+
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
 
         Example:
             ```python
@@ -408,6 +415,15 @@ class TTSClient:
         Returns:
             TTSTimestampStream that yields TTSTimestampEvent objects
 
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
+
         Example:
             ```python
             from fishaudio import FishAudio
@@ -436,27 +452,20 @@ class TTSClient:
             language=language,
         )
 
-        # Return once headers arrive; events are read lazily as they are produced.
-        response = self._client.request(
+        response = self._client.send(
             "POST",
             _TIMESTAMP_PATH,
-            headers={**_TIMESTAMP_HEADERS, "model": model},
-            msgpack=payload,
-            msgpack_field=_tts_field,
-            request_options=request_options,
-            stream=True,
+            **_send_tts(_TIMESTAMP_PATH, payload, model, request_options),
         )
 
         def _events():
             decoder = SSEDecoder()
-            try:
-                for chunk in iter_body(response):
+            with contextlib.closing(iter_body(response)) as chunks:
+                for chunk in chunks:
                     for sse in decoder.feed(chunk):
                         event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
-            finally:
-                response.close()
 
         return TTSTimestampStream(
             _events(), on_close=response.close, headers=response.headers
@@ -503,6 +512,15 @@ class TTSClient:
             in seconds from the start of the audio, and the audio duration.
             When the API has no timings for the text (for example text without
             words), `segments` is empty and `duration` is None.
+
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
 
         Example:
             ```python
@@ -784,6 +802,15 @@ class AsyncTTSClient:
         Returns:
             AsyncAudioStream object that can be iterated for audio chunks
 
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
+
         Example:
             ```python
             from fishaudio import AsyncFishAudio
@@ -800,54 +827,21 @@ class AsyncTTSClient:
             ```
         """
         warn_if_deprecated_model(model)
-
-        # Build request payload from config
-        request = _config_to_tts_request(config, text)
-
-        # Apply direct parameters (always override config when provided)
-        if reference_id is not None:
-            request.reference_id = reference_id
-
-        if references is not None:
-            request.references = references
-
-        if format is not None:
-            request.format = format
-
-        if latency is not None:
-            request.latency = latency
-
-        if speed is not None:
-            request.prosody = Prosody.from_speed_override(speed, base=config.prosody)
-
-        if language is not None:
-            request.language = language
-
-        payload = request.model_dump(exclude_none=True)
-
-        # Send the request and return once headers arrive; the body is read
-        # lazily so chunks reach the caller as the server produces them.
-        response = await self._client.request(
-            "POST",
-            "/v1/tts",
-            headers={"Content-Type": "application/msgpack", "model": model},
-            msgpack=payload,
-            msgpack_field=_tts_field,
-            request_options=request_options,
-            stream=True,
+        payload = _build_tts_payload(
+            text,
+            config,
+            reference_id=reference_id,
+            references=references,
+            format=format,
+            latency=latency,
+            speed=speed,
+            language=language,
         )
-
-        # Create async generator and wrap with AsyncAudioStream
-        async def _stream():
-            try:
-                async for chunk in aiter_body(response):
-                    if chunk:
-                        yield chunk
-            finally:
-                await response.aclose()
-
+        response = await self._client.send(
+            "POST", "/v1/tts", **_send_tts("/v1/tts", payload, model, request_options)
+        )
         return AsyncAudioStream(
-            _stream(), on_close=response.aclose, headers=response.headers
+            aiter_body(response), on_close=response.aclose, headers=response.headers
         )
 
     async def convert(
@@ -886,6 +880,15 @@ class AsyncTTSClient:
 
         Returns:
             Complete audio as bytes
+
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
 
         Example:
             ```python
@@ -957,6 +960,15 @@ class AsyncTTSClient:
         Returns:
             AsyncTTSTimestampStream that yields TTSTimestampEvent objects
 
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
+
         Example:
             ```python
             from fishaudio import AsyncFishAudio
@@ -986,27 +998,23 @@ class AsyncTTSClient:
             language=language,
         )
 
-        # Return once headers arrive; events are read lazily as they are produced.
-        response = await self._client.request(
+        response = await self._client.send(
             "POST",
             _TIMESTAMP_PATH,
-            headers={**_TIMESTAMP_HEADERS, "model": model},
-            msgpack=payload,
-            msgpack_field=_tts_field,
-            request_options=request_options,
-            stream=True,
+            **_send_tts(_TIMESTAMP_PATH, payload, model, request_options),
         )
 
         async def _events():
             decoder = SSEDecoder()
+            chunks = aiter_body(response)
             try:
-                async for chunk in aiter_body(response):
+                async for chunk in chunks:
                     for sse in decoder.feed(chunk):
                         event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
             finally:
-                await response.aclose()
+                await chunks.aclose()
 
         return AsyncTTSTimestampStream(
             _events(), on_close=response.aclose, headers=response.headers
@@ -1053,6 +1061,15 @@ class AsyncTTSClient:
             in seconds from the start of the audio, and the audio duration.
             When the API has no timings for the text (for example text without
             words), `segments` is empty and `duration` is None.
+
+        Raises:
+            APIError: The API answered with an error status, as the class for
+                it (for example ``PaymentRequiredError`` for 402); raised by
+                this call, before any audio.
+            APIConnectionError: The connection failed, broke or timed out
+                (``APITimeoutError``), also while the audio arrives. The
+                request is never sent again; when it may have reached the
+                API, the message says that the API may have processed it.
 
         Example:
             ```python
