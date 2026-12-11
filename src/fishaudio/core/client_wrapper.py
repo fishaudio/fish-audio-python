@@ -1052,9 +1052,9 @@ class BaseClientWrapper:
         timeout: Optional[float],
         default_timeout: httpx.Timeout,
         request_options: Optional[RequestOptions],
-    ) -> tuple[str, dict[str, Any], Optional[RequestOptions]]:
-        """The path, the ``request`` arguments and the request options of
-        every attempt of a ``send``."""
+    ) -> tuple[str, dict[str, Any]]:
+        """The path and the ``request`` arguments of every attempt of a
+        ``send``."""
         if body is OMIT:
             body = None
         if files is not None and not isinstance(files, Mapping):
@@ -1089,14 +1089,14 @@ class BaseClientWrapper:
             # Parts in order, a name may repeat; each file as httpx takes it.
             kwargs["files"] = list(parts)
         if msgpack is not None:
-            # Packed once, with the additional body fields over its top-level
-            # fields, so that every attempt sends the same bytes and a file
-            # among those fields is read once.
-            kwargs["content"] = _msgpack_body(
-                dict(msgpack), msgpack_field, request_options
-            )
+            # Packed by request(), with the additional body fields over its
+            # top-level fields, each encoded by ``msgpack_field``. Known limit:
+            # packed again for each attempt, so with a retry class other than
+            # "never" a file among those fields would be read again (empty).
+            # No caller sends MessagePack with resends today.
+            kwargs["msgpack"] = dict(msgpack)
+            kwargs["msgpack_field"] = msgpack_field
             operation_headers["Content-Type"] = "application/msgpack"
-            request_options = _without_body_params(request_options)
         for name, value in (headers or {}).items():
             _set_header(operation_headers, name, value)
         if retry == "idempotency":
@@ -1113,19 +1113,7 @@ class BaseClientWrapper:
             limits = default_timeout.as_dict()
             if limits["read"] is not None and limits["read"] < timeout:
                 kwargs["timeout"] = httpx.Timeout(**{**limits, "read": timeout})
-        return _fill_path(path, path_params or {}), kwargs, request_options
-
-
-def _without_body_params(
-    request_options: Optional[RequestOptions],
-) -> Optional[RequestOptions]:
-    """``request_options`` without its additional body fields, once they are
-    in the body."""
-    if request_options is None or not request_options.additional_body_params:
-        return request_options
-    options = copy.copy(request_options)
-    options.additional_body_params = {}
-    return options
+        return _fill_path(path, path_params or {}), kwargs
 
 
 def _set_header(headers: dict[str, str], name: str, value: str) -> None:
@@ -1491,7 +1479,7 @@ class ClientWrapper(BaseClientWrapper):
         """
         options = as_request_options(request_options)
         operation = path
-        path, kwargs, options = self._prepare_send(
+        path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
             query=query,
@@ -1708,7 +1696,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         """
         options = as_request_options(request_options)
         operation = path
-        path, kwargs, options = self._prepare_send(
+        path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
             query=query,

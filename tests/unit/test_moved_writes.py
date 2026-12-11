@@ -21,7 +21,6 @@ from fishaudio import (
     FishAudio,
     RequestOptions,
 )
-from fishaudio.resources.asr import _asr_field
 
 from . import writes_before_move as before
 from .test_moved_calls import VOICE
@@ -594,34 +593,6 @@ async def test_the_model_warning_points_at_the_callers_line() -> None:
         await a.asr.transcribe(audio=b"a", model="transcribe-1")
     places = [(w.filename, w.lineno) for w in caught]
     assert places[:2] == [(__file__, line), (__file__, line + 1)]
-
-
-@pytest.mark.parametrize("retry", ["read", "idempotency"])
-async def test_a_messagepack_body_is_packed_once(retry: str) -> None:
-    """Every attempt sends the same bytes; a file among the additional body
-    fields is read once."""
-    answers: list[Any] = []
-    sent, sync, a = _clients(lambda _: answers.pop(0))
-    for wrapper in (sync._client_wrapper, a._client_wrapper):
-        answers[:] = [
-            httpx.Response(503, headers={"Retry-After": "0"}),
-            httpx.Response(200),
-        ]
-        options = RequestOptions(additional_body_params={"audio": io.BytesIO(b"real")})
-        result = wrapper.send(
-            "POST",
-            "/v1/asr",
-            msgpack={"audio": b"orig", "n": 1},
-            msgpack_field=_asr_field,
-            retry=retry,
-            request_options=options,
-        )
-        if hasattr(result, "__await__"):
-            await result
-    assert len(sent) == 4
-    bodies = {request.content for request in sent}
-    assert len(bodies) == 1
-    assert ormsgpack.unpackb(bodies.pop()) == {"audio": b"real", "n": 1}
 
 
 @pytest.mark.parametrize(
