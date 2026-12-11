@@ -840,3 +840,32 @@ class TestOptionValuesAsElevenLabs:
         body = api.last.content
         assert b'name="description"' not in body
         assert body.count(b'name="cover_image"') == 1
+
+    @ASYNC
+    async def test_none_also_removes_a_header_given_before_it(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_headers": {"X-Opt": "1", "x-opt": None}}
+        await _run(_client(is_async).request("GET", "/v1/x", request_options=options))
+        assert "x-opt" not in api.last.headers
+
+    @ASYNC
+    async def test_request_files_a_field_replaces_a_file_and_none_is_left_out(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_body_parameters": {"file": "x", "note": None}}
+        await _run(
+            _client(is_async).request(
+                "POST",
+                "/v1/x",
+                form={"note": "n"},
+                files={"file": ("a.bin", b"data")},
+                request_options=options,
+            )
+        )
+        body = api.last.content
+        assert body.count(b'name="file"') == 1
+        assert b"a.bin" not in body
+        assert b'name="note"' not in body
