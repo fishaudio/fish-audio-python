@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.14.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.14.0...fish-audio-sdk-v1.14.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **agents:** header values in responses are masked ([#266](https://github.com/fishaudio/fish-audio-python/issues/266)) ([a2bcc14](https://github.com/fishaudio/fish-audio-python/commit/a2bcc14175f92bf8d6689a2bba2116a8233901f3))
+
+
+### Documentation
+
+* fix the upgrade-guide link on the reference overview ([#264](https://github.com/fishaudio/fish-audio-python/issues/264)) ([9ae223f](https://github.com/fishaudio/fish-audio-python/commit/9ae223f8d17b9bbe278a3c2c23badfd5e64bc6c3))
+
 ## [1.14.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.13.1...fish-audio-sdk-v1.14.0) (2026-12-11)
 
 
