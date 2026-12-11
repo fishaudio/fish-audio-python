@@ -159,7 +159,7 @@ def test_guide_links_reach_a_heading_on_github_and_on_the_docs_site():
     out = copy_docs.fragment_links_to_mintlify(_GUIDE)
     # On the docs site the copy carries the site's ids.
     site_ids = {copy_docs.mintlify_slug(h) for h in copy_docs.headings(out)}
-    links = copy_docs._FRAGMENT_LINK.findall(out)
+    links = copy_docs.fragment_links(out)
     assert links
     assert set(links) <= site_ids
 
