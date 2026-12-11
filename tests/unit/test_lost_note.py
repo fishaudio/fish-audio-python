@@ -253,13 +253,15 @@ async def test_a_break_in_a_streamed_body_gets_the_sentence_of_its_write() -> No
     assert str(caught.value) == f"{LOST_TEXT}. {AUDIO}"
 
 
-def test_a_break_after_a_redirect_keeps_the_sentence_of_its_write() -> None:
+@pytest.mark.parametrize("status", [307, 303])
+def test_a_break_after_a_redirect_keeps_the_sentence_of_its_write(status: int) -> None:
     """An httpx_client of the caller's that follows redirects: the note of
-    the first request still applies to the body of the last."""
+    the first request still applies to the body of the last, also when a 303
+    turns the POST into a GET."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/tts":
-            return httpx.Response(307, headers={"location": "https://x/elsewhere"})
+            return httpx.Response(status, headers={"location": "https://x/elsewhere"})
 
         def body():
             yield b"ID3"

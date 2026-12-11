@@ -767,7 +767,8 @@ def _body_error(
         or _NOTES.get(first)
         or note(OTHER, _endpoint(response), keyed=False)
     )
-    _warn_if_processed(mapped, request.method, True, advice)
+    # A 302 or 303 may turn the write into a GET: the first request says.
+    _warn_if_processed(mapped, first.method, True, advice)
     return mapped
 
 
