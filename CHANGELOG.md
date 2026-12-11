@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.14.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.13.1...fish-audio-sdk-v1.14.0) (2026-12-11)
+
+
+### Features
+
+* account.get_package goes through the shared core and is sent again on 408, 429, 5xx and a lost connection ([#259](https://github.com/fishaudio/fish-audio-python/issues/259)) ([595a844](https://github.com/fishaudio/fish-audio-python/commit/595a8440cad273f3ae03bc1668aef6d714a6af6f))
+* agents.background_sounds.get_preview ([#252](https://github.com/fishaudio/fish-audio-python/issues/252)) ([e33dce2](https://github.com/fishaudio/fish-audio-python/commit/e33dce2e5d8c65fbc40dd4f5f201974797437380))
+* mask credentials when a response is printed ([#254](https://github.com/fishaudio/fish-audio-python/issues/254)) ([ac80fbd](https://github.com/fishaudio/fish-audio-python/commit/ac80fbdc27eb2a111718cf275ed13ac8101cd3ed))
+* RequestOptions also takes the ElevenLabs option names and a plain dict ([#263](https://github.com/fishaudio/fish-audio-python/issues/263)) ([bda29f7](https://github.com/fishaudio/fish-audio-python/commit/bda29f73752239df8b744e8c26e67c780133fb6c))
+* voices.list, voices.get and account.get_credits go through the shared core and are sent again on 408, 429, 5xx and a lost connection ([#261](https://github.com/fishaudio/fish-audio-python/issues/261)) ([8da52ed](https://github.com/fishaudio/fish-audio-python/commit/8da52edb07794eedc74b3d8f069d0c3efdbcfe33))
+
+
+### Documentation
+
+* **dev:** status errors page: a wait of more than 60 s fails at once ([#262](https://github.com/fishaudio/fish-audio-python/issues/262)) ([f1b588a](https://github.com/fishaudio/fish-audio-python/commit/f1b588a0d9324b01534930f1c3159c524f3f682e))
+* **dev:** status errors page: the Go column for the Agent API ([#257](https://github.com/fishaudio/fish-audio-python/issues/257)) ([02fbbeb](https://github.com/fishaudio/fish-audio-python/commit/02fbbebed377291bdbd8002135c8bd0ec520620e))
+* keep docstring continuation lines out of the reference's argument list ([#249](https://github.com/fishaudio/fish-audio-python/issues/249)) ([64d8c74](https://github.com/fishaudio/fish-audio-python/commit/64d8c749b6e73f4db7195dbbd847c228a0267a66))
+
 ## [1.13.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.13.0...fish-audio-sdk-v1.13.1) (2026-12-10)
 
 
