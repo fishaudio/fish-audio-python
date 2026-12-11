@@ -242,6 +242,12 @@ class TTSClient:
         """
         Stream text-to-speech audio chunks.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -261,12 +267,14 @@ class TTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
-            APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                it (for example ``PaymentRequiredError`` for 402). Raised by
+                this call, before the stream is returned.
+            APIConnectionError: The connection failed or timed out
+                (``APITimeoutError``) before the answer, raised by this call;
+                or it broke or timed out between chunks, raised while you
+                iterate the stream or call ``collect()``. When the request may
+                have reached the API, the message says that the API may have
+                processed it.
 
         Example:
             ```python
@@ -320,6 +328,12 @@ class TTSClient:
         This is a convenience method that streams all audio chunks and combines them.
         For chunk-by-chunk processing, use stream() instead.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -339,12 +353,11 @@ class TTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
+                it (for example ``PaymentRequiredError`` for 402).
             APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                (``APITimeoutError``), before the answer or while the audio
+                arrives. When the request may have reached the API, the
+                message says that the API may have processed it.
 
         Example:
             ```python
@@ -396,6 +409,12 @@ class TTSClient:
         Each event carries the next audio bytes and the newest timing snapshot.
         The returned stream keeps the timings up to date in `stream.segments`.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -417,12 +436,17 @@ class TTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
-            APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                it (for example ``PaymentRequiredError`` for 402). Raised by
+                this call, before the stream is returned.
+            APIConnectionError: The connection failed or timed out
+                (``APITimeoutError``) before the answer, raised by this call;
+                or it broke or timed out between chunks, raised while you
+                iterate the stream or call ``collect()``. When the request may
+                have reached the API, the message says that the API may have
+                processed it.
+            FishAudioError: The server reported an error inside the stream,
+                or sent an event the SDK cannot read; raised while you iterate
+                the stream or call ``collect()``, with the trace id.
 
         Example:
             ```python
@@ -491,6 +515,12 @@ class TTSClient:
         This is a convenience method that reads the whole stream. To use audio
         and timings while they arrive, use stream_with_timestamps() instead.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -515,12 +545,13 @@ class TTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
+                it (for example ``PaymentRequiredError`` for 402).
             APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                (``APITimeoutError``), before the answer or while the audio
+                arrives. When the request may have reached the API, the
+                message says that the API may have processed it.
+            FishAudioError: The server reported an error inside the stream,
+                or sent an event the SDK cannot read, with the trace id.
 
         Example:
             ```python
@@ -785,6 +816,12 @@ class AsyncTTSClient:
         """
         Stream text-to-speech audio chunks (async).
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -804,12 +841,14 @@ class AsyncTTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
-            APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                it (for example ``PaymentRequiredError`` for 402). Raised by
+                this call, before the stream is returned.
+            APIConnectionError: The connection failed or timed out
+                (``APITimeoutError``) before the answer, raised by this call;
+                or it broke or timed out between chunks, raised while you
+                iterate the stream or call ``collect()``. When the request may
+                have reached the API, the message says that the API may have
+                processed it.
 
         Example:
             ```python
@@ -864,6 +903,12 @@ class AsyncTTSClient:
         This is a convenience method that streams all audio chunks and combines them.
         For chunk-by-chunk processing, use stream() instead.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -883,12 +928,11 @@ class AsyncTTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
+                it (for example ``PaymentRequiredError`` for 402).
             APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                (``APITimeoutError``), before the answer or while the audio
+                arrives. When the request may have reached the API, the
+                message says that the API may have processed it.
 
         Example:
             ```python
@@ -941,6 +985,12 @@ class AsyncTTSClient:
         Each event carries the next audio bytes and the newest timing snapshot.
         The returned stream keeps the timings up to date in `stream.segments`.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -962,12 +1012,17 @@ class AsyncTTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
-            APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                it (for example ``PaymentRequiredError`` for 402). Raised by
+                this call, before the stream is returned.
+            APIConnectionError: The connection failed or timed out
+                (``APITimeoutError``) before the answer, raised by this call;
+                or it broke or timed out between chunks, raised while you
+                iterate the stream or call ``collect()``. When the request may
+                have reached the API, the message says that the API may have
+                processed it.
+            FishAudioError: The server reported an error inside the stream,
+                or sent an event the SDK cannot read; raised while you iterate
+                the stream or call ``collect()``, with the trace id.
 
         Example:
             ```python
@@ -1040,6 +1095,12 @@ class AsyncTTSClient:
         This is a convenience method that reads the whole stream. To use audio
         and timings while they arrive, use stream_with_timestamps() instead.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
         Args:
             text: Text to synthesize
             reference_id: Voice reference ID (overrides config.reference_id if provided)
@@ -1064,12 +1125,13 @@ class AsyncTTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402); raised by
-                this call, before any audio.
+                it (for example ``PaymentRequiredError`` for 402).
             APIConnectionError: The connection failed, broke or timed out
-                (``APITimeoutError``), also while the audio arrives. The
-                request is never sent again; when it may have reached the
-                API, the message says that the API may have processed it.
+                (``APITimeoutError``), before the answer or while the audio
+                arrives. When the request may have reached the API, the
+                message says that the API may have processed it.
+            FishAudioError: The server reported an error inside the stream,
+                or sent an event the SDK cannot read, with the trace id.
 
         Example:
             ```python

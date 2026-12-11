@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gc
 import inspect
 import json
 import socket
@@ -29,6 +30,7 @@ from fishaudio import (
     APITimeoutError,
     AsyncFishAudio,
     FishAudio,
+    FishAudioError,
     ReferenceAudio,
     RequestOptions,
     TTSConfig,
@@ -551,63 +553,158 @@ async def test_a_moved_tts_call_is_never_sent_again(
 # --- closing ---
 
 
-@pytest.mark.parametrize("call", ["tts.stream", "tts.stream_with_timestamps"])
+STREAMS = ["tts.stream", "tts.stream_with_timestamps"]
+
+
+def _closing_answer(bodies: list[Body], fail: bool) -> Scenario:
+    """Two items and one never read; with ``fail`` the second is a broken
+    connection (audio) or an event the SDK cannot read (timestamps)."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if _is_timestamps(request):
+            items: list[Any] = [_sse(_payload(b"aa")), _sse(_payload(b"bb"))]
+            if fail:
+                items[1] = _sse("not json")
+        else:
+            items = [b"a", b"b"]
+            if fail:
+                items[1] = httpx.ReadError("gone")
+        bodies.append(Body([*items, _sse(_payload(b"zz"))]))
+        return httpx.Response(200, stream=bodies[-1])
+
+    return answer
+
+
+async def _consume_sync(stream: Any, how: str) -> list[Any]:
+    seen: list[Any] = []
+    if how == "close before reading":
+        stream.close()
+    elif how == "break":
+        for item in stream:
+            seen.append(item)
+            break
+        stream.close()
+    elif how == "with block":
+        with stream:
+            for item in stream:
+                seen.append(item)
+                break
+    else:
+        with pytest.raises(FishAudioError):
+            for item in stream:
+                seen.append(item)  # noqa: PERF402 - one at a time, as a caller reads
+    return seen
+
+
+async def _consume_async(stream: Any, how: str) -> list[Any]:
+    seen: list[Any] = []
+    if how == "close before reading":
+        await stream.aclose()
+    elif how == "break":
+        async for item in stream:
+            seen.append(item)
+            break
+        await stream.aclose()
+    elif how == "with block":
+        async with stream:
+            async for item in stream:
+                seen.append(item)
+                break
+    else:
+        with pytest.raises(FishAudioError):
+            async for item in stream:
+                seen.append(item)
+    return seen
+
+
+@pytest.mark.parametrize("call", STREAMS)
 @pytest.mark.parametrize(
     "how", ["break", "close before reading", "with block", "error"]
 )
 async def test_the_response_is_closed_as_before(call: str, how: str) -> None:
     """After the first item, before any, by leaving a with block, and when
-    an unusable event ends the stream: the body is closed and read no
-    further, for the old and the new call alike."""
+    the second item is an error: the caller saw what it should, and the body
+    is closed and read no further, for the old and the new call alike."""
+    expected_seen = 0 if how == "close before reading" else 1
     results = []
     for run in ("old", "new"):
         for make in ("sync", "async"):
             bodies: list[Body] = []
-
-            def answer(
-                request: httpx.Request, bodies: list[Body] = bodies
-            ) -> httpx.Response:
-                if _is_timestamps(request):
-                    items = [_sse(_payload(b"aa")), _sse(_payload(b"bb"))]
-                    if how == "error":
-                        items[1] = _sse("not json")
-                else:
-                    items = [b"a", b"b"]
-                    if how == "error":
-                        items[1] = httpx.ReadError("gone")
-                bodies.append(Body(items + [b"never"]))
-                return httpx.Response(200, stream=bodies[-1])
-
-            _, sync, a = _clients(answer)
+            _, sync, a = _clients(_closing_answer(bodies, how == "error"))
             client = sync if make == "sync" else a
             stream = await _start(call, run, client, {"text": "x"})
-            seen = []
-            with contextlib.suppress(Exception):
-                if how == "close before reading":
-                    pass
-                elif make == "sync":
-                    with stream if how == "with block" else contextlib.nullcontext():
-                        for item in stream:
-                            seen.append(item)
-                            if how != "error":
-                                break
-                else:
-                    async with (
-                        stream if how == "with block" else contextlib.nullcontext()
-                    ):
-                        async for item in stream:
-                            seen.append(item)
-                            if how != "error":
-                                break
-            if how == "close before reading" or how == "break":
-                if make == "sync":
-                    stream.close()
-                else:
-                    await stream.aclose()
-            results.append((run, make, len(seen), bodies[0].produced, bodies[0].closed))
-    for run, make, *state in results:
-        assert state[-1] is True, (run, make)
-    assert [r[2:] for r in results[:2]] == [r[2:] for r in results[2:]]
+            if make == "sync":
+                seen = await _consume_sync(stream, how)
+            else:
+                seen = await _consume_async(stream, how)
+            assert len(seen) == expected_seen, (run, make)
+            assert bodies[0].closed, (run, make)
+            assert bodies[0].produced <= 2, (run, make)
+            results.append((make, len(seen), bodies[0].produced))
+    assert results[:2] == results[2:]
+
+
+@pytest.mark.parametrize("call", STREAMS)
+async def test_closing_the_iterator_before_the_first_read_releases_the_response(
+    call: str,
+) -> None:
+    """``iter(stream)`` handed to code that closes it unread (for example
+    ``contextlib.closing``). 1.14.1 left the response of ``tts.stream`` open
+    here; the timestamp stream already closed it."""
+    for make in ("sync", "async"):
+        bodies: list[Body] = []
+        _, sync, a = _clients(_closing_answer(bodies, False))
+        if make == "sync":
+            iterator = iter(await _start(call, "new", sync, {"text": "x"}))
+            iterator.close()  # type: ignore[attr-defined]
+        else:
+            stream = await _start(call, "new", a, {"text": "x"})
+            await stream.__aiter__().aclose()
+        assert bodies[0].closed, make
+        assert bodies[0].produced == 0, make
+
+
+async def test_the_core_body_closes_its_response_before_the_first_read() -> None:
+    from fishaudio.core.client_wrapper import aiter_body, iter_body
+
+    for make in ("sync", "async"):
+        bodies: list[Body] = []
+        _, sync, a = _clients(_closing_answer(bodies, False))
+        if make == "sync":
+            response = sync._client_wrapper.send("POST", "/v1/tts", stream=True)
+            iter_body(response).close()
+        else:
+            response = await a._client_wrapper.send("POST", "/v1/tts", stream=True)
+            await aiter_body(response).aclose()
+        assert response.is_closed and bodies[0].closed, make
+
+
+@pytest.mark.parametrize("keep", [True, False], ids=["stream kept", "call in the loop"])
+@pytest.mark.parametrize("call", STREAMS)
+async def test_a_bare_break_leaves_the_response_as_before(
+    call: str, keep: bool
+) -> None:
+    """``break`` without ``close()`` or a with block. A stream kept in a
+    variable stays open until it is closed, as in 1.14.1 (documented: close
+    it, or use a with block). A loop over the call itself drops the stream,
+    and CPython closes the response, as in 1.14.1."""
+    results = []
+    for run in ("old", "new"):
+        bodies: list[Body] = []
+        _, sync, _ = _clients(_closing_answer(bodies, False))
+        if keep:
+            stream = await _start(call, run, sync, {"text": "x"})
+            for _ in stream:
+                break
+        else:
+            for _ in await _start(call, run, sync, {"text": "x"}):
+                break
+            gc.collect()
+        results.append((bodies[0].produced, bodies[0].closed))
+        if keep:
+            stream.close()
+    assert results[0] == results[1]
+    assert results[1] == (1, not keep)
 
 
 # --- latency ---
@@ -797,3 +894,62 @@ def test_the_body_is_the_same_messagepack() -> None:
     sync.tts.convert(text="x", request_options={"additional_body_params": {"a": 1}})
     body = ormsgpack.unpackb(sent[0].content)
     assert body["text"] == "x" and body["a"] == 1
+
+
+# --- what the reference says ---
+
+_METHODS = ["stream", "convert", "stream_with_timestamps", "convert_with_timestamps"]
+
+
+@pytest.mark.parametrize("cls", ["TTSClient", "AsyncTTSClient"])
+@pytest.mark.parametrize("name", _METHODS)
+def test_the_docstring_says_when_each_error_comes(cls: str, name: str) -> None:
+    from fishaudio.resources import tts
+
+    doc = inspect.getdoc(getattr(getattr(tts, cls), name)) or ""
+    flat = " ".join(doc.split())
+    assert "The SDK never sends it again itself" in flat
+    assert "can still send it again below the SDK" in flat
+    raises = flat.split("Raises:")[1].split("Example:")[0]
+    assert ("FishAudioError:" in raises) == ("timestamps" in name)
+    if name.startswith("stream"):
+        assert "Raised by this call, before the stream is returned" in raises
+        assert "while you iterate the stream" in raises
+
+
+@pytest.mark.parametrize("wrapper", ["ClientWrapper", "AsyncClientWrapper"])
+def test_send_says_what_a_stream_resends(wrapper: str) -> None:
+    from fishaudio import core
+
+    flat = " ".join((inspect.getdoc(getattr(core, wrapper).send) or "").split())
+    assert "``retry`` resends it as without ``stream``" in flat
+    assert "is never sent again" in flat
+
+
+async def test_a_streamed_read_is_resent_on_a_status_but_not_after_the_body_breaks() -> (
+    None
+):
+    """What ``send(stream=True)`` documents, with ``retry="read"``."""
+    from fishaudio.core.client_wrapper import aiter_body, iter_body
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        answer.count += 1  # type: ignore[attr-defined]
+        if answer.count % 2:  # type: ignore[attr-defined]
+            return httpx.Response(503, headers={"Retry-After": "0"})
+        return httpx.Response(200, stream=Body([b"a", httpx.ReadError("gone")]))
+
+    answer.count = 0  # type: ignore[attr-defined]
+    for make in ("sync", "async"):
+        sent, sync, a = _clients(answer)
+        with pytest.raises(APIConnectionError):
+            if make == "sync":
+                response = sync._client_wrapper.send(
+                    "GET", "/v1/x", retry="read", stream=True
+                )
+                list(iter_body(response))
+            else:
+                response = await a._client_wrapper.send(
+                    "GET", "/v1/x", retry="read", stream=True
+                )
+                [chunk async for chunk in aiter_body(response)]
+        assert len(sent) == 2, make

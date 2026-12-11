@@ -760,13 +760,7 @@ def _body_error(
     return mapped
 
 
-def iter_body(response: httpx.Response) -> Generator[bytes, None, None]:
-    """The body of a response that ``send(stream=True)`` returned, each chunk
-    as soon as httpx reads it (no empty chunk). The wait for the next bytes is
-    limited by the read timeout of the request, not the whole body. A
-    connection that breaks or times out raises ``_body_error``. The response
-    is closed when the body ends, an error is raised, or the iterator is
-    closed early."""
+def _chunks(response: httpx.Response) -> Generator[bytes, None, None]:
     try:
         for chunk in response.iter_bytes():
             if chunk:
@@ -777,8 +771,7 @@ def iter_body(response: httpx.Response) -> Generator[bytes, None, None]:
         response.close()
 
 
-async def aiter_body(response: httpx.Response) -> AsyncGenerator[bytes, None]:
-    """``iter_body`` for ``AsyncClientWrapper.send(stream=True)``."""
+async def _achunks(response: httpx.Response) -> AsyncGenerator[bytes, None]:
     try:
         async for chunk in response.aiter_bytes():
             if chunk:
@@ -787,6 +780,67 @@ async def aiter_body(response: httpx.Response) -> AsyncGenerator[bytes, None]:
         raise _body_error(e, response) from e
     finally:
         await response.aclose()
+
+
+class _Body:
+    """The chunks of ``iter_body``. Not a generator, so that ``close()``
+    before the first read also closes the response: a generator that never
+    started skips its ``finally``."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        self._chunks = _chunks(response)
+
+    def __iter__(self) -> "_Body":
+        return self
+
+    def __next__(self) -> bytes:
+        return next(self._chunks)
+
+    def close(self) -> None:
+        try:
+            self._chunks.close()
+        finally:
+            self._response.close()
+
+
+class _AsyncBody:
+    """The chunks of ``aiter_body``; ``aclose()`` as ``_Body.close()``."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        self._chunks = _achunks(response)
+
+    def __aiter__(self) -> "_AsyncBody":
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await self._chunks.__anext__()
+
+    async def aclose(self) -> None:
+        try:
+            await self._chunks.aclose()
+        finally:
+            await self._response.aclose()
+
+
+def iter_body(response: httpx.Response) -> _Body:
+    """The body of a response that ``send(stream=True)`` returned, each chunk
+    as soon as httpx reads it (no empty chunk). The wait for the next bytes is
+    limited by the read timeout of the request, not the whole body. A
+    connection that breaks or times out raises ``_body_error``. The response
+    is closed when the body ends, an error is raised, or the iterator is
+    closed, also before its first read. An iterator that is dropped unread
+    without ``close()`` leaves the response open, as before: closing it from a
+    finalizer could take httpx's pool lock on a thread that already holds it."""
+    return _Body(response)
+
+
+def aiter_body(response: httpx.Response) -> _AsyncBody:
+    """``iter_body`` for ``AsyncClientWrapper.send(stream=True)``, closed with
+    ``aclose()``. A finalizer cannot await, so an unread iterator that is
+    dropped leaves the response open."""
+    return _AsyncBody(response)
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
@@ -1495,8 +1549,10 @@ class ClientWrapper(BaseClientWrapper):
             request_options: Request-level overrides
             stream: Return once the response headers arrive and leave the
                 body for ``iter_body`` to read, which closes the response.
-                An error status still reads its body and raises here; only
-                an attempt that fails before the headers can be sent again
+                An error status still reads its body and raises here, so
+                ``retry`` resends it as without ``stream``. Once a 2xx has
+                arrived, ``send`` has returned: a break while the body is
+                read raises from ``iter_body`` and is never sent again
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1719,8 +1775,10 @@ class AsyncClientWrapper(BaseClientWrapper):
             request_options: Request-level overrides
             stream: Return once the response headers arrive and leave the
                 body for ``aiter_body`` to read, which closes the response.
-                An error status still reads its body and raises here; only
-                an attempt that fails before the headers can be sent again
+                An error status still reads its body and raises here, so
+                ``retry`` resends it as without ``stream``. Once a 2xx has
+                arrived, ``send`` has returned: a break while the body is
+                read raises from ``aiter_body`` and is never sent again
 
         Raises:
             APIError: As ``request``, for the last attempt
