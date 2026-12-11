@@ -35,7 +35,7 @@ def create(noun: str, plural: str) -> Lost:
 
 def billed(what: Literal["audio", "transcript"]) -> Lost:
     """Text to speech (``audio``) or speech to text (``transcript``): safe to
-    send again, but each send is billed."""
+    send again, but a resend may be billed twice."""
     return Lost("billed", what)
 
 
@@ -44,7 +44,7 @@ UPDATE = Lost("update")
 DELETE = Lost("delete")
 """A second send answers 404."""
 KEYED = Lost("keyed")
-"""The API acts once per idempotency key. Only with the caller's own key;
+"""The API acts once per idempotency key for 24 hours. Only with the caller's own key;
 with a key the SDK made, as ``OTHER``."""
 OTHER = Lost("other")
 """Anything else: check before sending again."""
@@ -158,18 +158,18 @@ def note(lost: Lost, operation: str, keyed: bool) -> str:
         )
     if lost.kind == "billed" and lost.noun == "audio":
         return (
-            "The API may have generated the audio; sending it again is safe, "
-            "but it is billed again."
+            "The API may have generated the audio; sending "
+            "it again is safe, but may bill it twice."
         )
     if lost.kind == "billed" and lost.noun == "transcript":
         return (
-            "The API may have transcribed the audio; sending it again is safe, "
-            "but it is billed again."
+            "The API may have transcribed the audio; sending "
+            "it again is safe, but may bill it twice."
         )
     if lost.kind == "keyed" and keyed:
         return (
-            "Send it again with the same idempotency key: the API places the "
-            "call once per key."
+            "Send it again with the same idempotency key within 24 hours: "
+            "the API places the call once per key in that time."
         )
     return f"The API may have processed {operation}: check before you send it again."
 

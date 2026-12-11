@@ -41,8 +41,8 @@ from . import tts_before_move as before
 from .test_moved_writes import REACHED, _wire
 
 NOTE = (
-    " The API may have generated the audio; sending it again is safe, but it "
-    "is billed again."
+    " The API may have generated the audio; sending "
+    "it again is safe, but may bill it twice."
 )
 
 # --- the server ---

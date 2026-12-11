@@ -263,8 +263,8 @@ ADVICE = {
         "if it was."
     ),
     "asr.transcribe": (
-        "The API may have transcribed the audio; sending it again is safe, but "
-        "it is billed again."
+        "The API may have transcribed the audio; sending "
+        "it again is safe, but may bill it twice."
     ),
 }
 

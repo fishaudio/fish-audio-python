@@ -29,15 +29,16 @@ DELETE = (
     "It may already be deleted; sending it again is safe, and returns 404 if it was."
 )
 AUDIO = (
-    "The API may have generated the audio; sending it again is safe, but it is "
-    "billed again."
+    "The API may have generated the audio; sending "
+    "it again is safe, but may bill it twice."
 )
 TRANSCRIPT = (
-    "The API may have transcribed the audio; sending it again is safe, but it "
-    "is billed again."
+    "The API may have transcribed the audio; sending "
+    "it again is safe, but may bill it twice."
 )
 KEYED = (
-    "Send it again with the same idempotency key: the API places the call once per key."
+    "Send it again with the same idempotency key within 24 hours: "
+    "the API places the call once per key in that time."
 )
 
 ONCE = RequestOptions(max_retries=0)
