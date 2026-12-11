@@ -834,7 +834,13 @@ async def test_the_timeout_limits_each_wait_for_the_next_bytes(
         else:
             client = AsyncFishAudio(api_key="k", base_url=url)
         kw = {"text": "x", "request_options": options}
-        outcomes.append(await _outcome("tts.stream", run, client, kw))
+        try:
+            outcomes.append(await _outcome("tts.stream", run, client, kw))
+        finally:
+            # Closed here, so no socket is left for a later test's warnings.
+            closed = client.close()
+            if inspect.isawaitable(closed):
+                await closed
         thread.join(3)
     whole, cut = outcomes
     assert whole[1] == [b"ab"] * 3 and whole[2] is None
@@ -878,12 +884,17 @@ async def test_a_model_warning_made_an_error_stops_the_call_as_before(
 async def test_the_model_warning_points_at_the_callers_line() -> None:
     _, sync, a = _clients(SCENARIOS["empty body"])
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+        # Only the model warnings: a ResourceWarning for an object of
+        # another test can be raised wherever the garbage collector runs.
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("always", FutureWarning)
         line = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
         sync.tts.convert(text="x", model="s1")
-        await a.tts.stream(text="x", model="speech-1.5")
+        stream = await a.tts.stream(text="x", model="speech-1.5")
         sync.tts.convert_with_timestamps(text="x", model="s1")
-        await a.tts.stream_with_timestamps(text="x", model="s1")
+        timestamps = await a.tts.stream_with_timestamps(text="x", model="s1")
+    await stream.aclose()
+    await timestamps.aclose()
     places = [(w.filename, w.lineno) for w in caught]
     assert places == [(__file__, line + i) for i in range(4)]
 
