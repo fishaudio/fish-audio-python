@@ -250,3 +250,30 @@ async def test_a_break_in_a_streamed_body_gets_the_sentence_of_its_write() -> No
     with pytest.raises(APIConnectionError) as caught:
         list(client.tts.stream(text="hi"))
     assert str(caught.value) == f"{LOST_TEXT}. {AUDIO}"
+
+
+def test_a_break_after_a_redirect_keeps_the_sentence_of_its_write() -> None:
+    """An httpx_client of the caller's that follows redirects: the note of
+    the first request still applies to the body of the last."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/tts":
+            return httpx.Response(307, headers={"location": "https://x/elsewhere"})
+
+        def body():
+            yield b"ID3"
+            raise httpx.ReadError("gone")
+
+        return httpx.Response(200, content=body())
+
+    client = FishAudio(
+        api_key="k",
+        httpx_client=httpx.Client(
+            transport=httpx.MockTransport(answer),
+            base_url="https://x",
+            follow_redirects=True,
+        ),
+    )
+    with pytest.raises(APIConnectionError) as caught:
+        list(client.tts.stream(text="hi"))
+    assert str(caught.value) == f"{LOST_TEXT}. {AUDIO}"

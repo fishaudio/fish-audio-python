@@ -759,7 +759,14 @@ def _body_error(
     mapped = _transport_error(error)
     _stamp_trace_id(mapped, response.headers)
     request = response.request
-    advice = _NOTES.get(request) or note(OTHER, _endpoint(response), keyed=False)
+    # A client that follows redirects answers with the last request's
+    # response: the note is that of the first, as in ``_endpoint``.
+    first = response.history[0].request if response.history else request
+    advice = (
+        _NOTES.get(request)
+        or _NOTES.get(first)
+        or note(OTHER, _endpoint(response), keyed=False)
+    )
     _warn_if_processed(mapped, request.method, True, advice)
     return mapped
 
