@@ -148,38 +148,40 @@ def escape_mdx(content: str) -> str:
     Returns:
         Content that MDX reads as the same text
     """
-    lines = content.split("\n")
-    out: list[str] = []
-    text: list[str] = []
+    return "".join(
+        _escape_text(part) if kind == "text" else part
+        for kind, part in _paragraph_parts(content)
+    )
+
+
+def _fenced_blocks(content: str) -> list[tuple[bool, list[str]]]:
+    """
+    Split a page into runs of lines, each marked as in a code block or not.
+
+    A fence counts at any indentation, in a block quote and after a list
+    marker. A backtick fence cannot have a backtick after it on its line
+    (```x``` is a code span in a paragraph), and a closing fence is at least
+    as long as its opener, of the same character, with nothing after it.
+    """
+    blocks: list[tuple[bool, list[str]]] = []
+
+    def add(code: bool, line: str) -> None:
+        if blocks and blocks[-1][0] == code:
+            blocks[-1][1].append(line)
+        else:
+            blocks.append((code, [line]))
+
     fence: str | None = None
-
-    def flush() -> None:
-        # A code span does not cross a blank line, so each paragraph is one unit.
-        paragraph: list[str] = []
-        for line in text + [""]:
-            if line.strip():
-                paragraph.append(line)
-            else:
-                if paragraph:
-                    out.extend(_escape_text("\n".join(paragraph)).split("\n"))
-                    paragraph = []
-                out.append(line)
-        out.pop()
-        text.clear()
-
-    for line in lines:
+    for line in content.split("\n"):
         m = _FENCE.match(line)
         if fence is None:
-            # A backtick fence cannot have a backtick after it on its line:
-            # ```x``` is a code span in a paragraph.
             if m and not (m.group(1)[0] == "`" and "`" in line[m.end() :]):
-                flush()
                 fence = m.group(1)
-                out.append(line)
+                add(True, line)
             else:
-                text.append(line)
+                add(False, line)
         else:
-            out.append(line)
+            add(True, line)
             if (
                 m
                 and m.group(1)[0] == fence[0]
@@ -187,12 +189,82 @@ def escape_mdx(content: str) -> str:
                 and not line[m.end() :].strip()
             ):
                 fence = None
-    flush()
-    return "\n".join(out)
+    return blocks
+
+
+def _code_spans(text: str) -> list[tuple[str, str]]:
+    """
+    Split one paragraph into ("text", ...) and ("code", ...) parts.
+
+    A code span opens with a run of backticks and closes with a run of the
+    same length; a backslash escapes the next character; a run that is never
+    closed is text.
+    """
+    parts: list[tuple[str, str]] = []
+    buf: list[str] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and i + 1 < len(text):
+            buf.append(text[i : i + 2])
+            i += 2
+        elif c == "`":
+            run = len(text) - i - len(text[i:].lstrip("`"))
+            closing = re.compile(r"(?<!`)" + "`" * run + r"(?!`)")
+            end = closing.search(text, i + run)
+            if end:
+                parts.append(("text", "".join(buf)))
+                buf = []
+                parts.append(("code", text[i : end.end()]))
+                i = end.end()
+            else:
+                buf.append("`" * run)
+                i += run
+        else:
+            buf.append(c)
+            i += 1
+    parts.append(("text", "".join(buf)))
+    return [p for p in parts if p[1]]
+
+
+def _paragraph_parts(content: str) -> list[tuple[str, str]]:
+    """
+    Split a page into ("text", ...) and ("code", ...) parts that join back
+    into the page: code blocks and code spans are "code", the rest "text".
+    A text part is one paragraph (a code span does not cross a blank line);
+    the line breaks between parts are "code" so that they stay as they are.
+    """
+    parts: list[tuple[str, str]] = []
+    for code, lines in _fenced_blocks(content):
+        groups = ["\n".join(lines)] if code else _paragraphs(lines)
+        for group in groups:
+            if parts:
+                parts.append(("code", "\n"))
+            if code or not group.strip():
+                parts.append(("code", group))
+            else:
+                parts.extend(_code_spans(group))
+    return parts
+
+
+def _paragraphs(lines: list[str]) -> list[str]:
+    """Group lines into paragraphs and blank lines, each joined by newlines."""
+    groups: list[str] = []
+    paragraph: list[str] = []
+    for line in lines:
+        if line.strip():
+            paragraph.append(line)
+        else:
+            if paragraph:
+                groups.append("\n".join(paragraph))
+                paragraph = []
+            groups.append(line)
+    if paragraph:
+        groups.append("\n".join(paragraph))
+    return groups
 
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
-_PLAIN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FRAGMENT_LINK = re.compile(r"\]\(#([^)\s]+)\)")
 
 
@@ -227,18 +299,13 @@ def mintlify_slug(heading: str) -> str:
 
 def headings(content: str) -> list[str]:
     """The ATX headings of a Markdown page, leaving out ``#`` lines in code blocks."""
-    found: list[str] = []
-    fence: str | None = None
-    for line in content.split("\n"):
-        m = _PLAIN_FENCE.match(line)
-        if fence is None:
-            if m:
-                fence = m.group(1)
-            elif h := _HEADING.match(line):
-                found.append(h.group(2))
-        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
-            fence = None
-    return found
+    return [
+        h.group(2)
+        for code, lines in _fenced_blocks(content)
+        if not code
+        for line in lines
+        if (h := _HEADING.match(line))
+    ]
 
 
 def fragment_links_to_mintlify(content: str) -> str:
@@ -262,12 +329,34 @@ def fragment_links_to_mintlify(content: str) -> str:
         ValueError: A fragment link names no heading of the page
     """
     ids = {github_slug(h): mintlify_slug(h) for h in headings(content)}
-    missing = sorted({f for f in _FRAGMENT_LINK.findall(content) if f not in ids})
+    parts = _paragraph_parts(content)
+    links = {
+        f
+        for kind, part in parts
+        if kind == "text"
+        for f in _FRAGMENT_LINK.findall(part)
+    }
+    missing = sorted(links - ids.keys())
     if missing:
         raise ValueError(
             "links to no heading of the page: " + ", ".join(f"#{f}" for f in missing)
         )
-    return _FRAGMENT_LINK.sub(lambda m: f"](#{ids[m.group(1)]})", content)
+    return "".join(
+        _FRAGMENT_LINK.sub(lambda m: f"](#{ids[m.group(1)]})", part)
+        if kind == "text"
+        else part
+        for kind, part in parts
+    )
+
+
+def fragment_links(text: str) -> list[str]:
+    """The ``](#id)`` link targets in Markdown text, outside code."""
+    return [
+        f
+        for kind, part in _paragraph_parts(text)
+        if kind == "text"
+        for f in _FRAGMENT_LINK.findall(part)
+    ]
 
 
 def copy_file_with_extension_change(

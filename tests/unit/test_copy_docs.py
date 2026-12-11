@@ -170,3 +170,27 @@ def test_readme_links_into_the_guide_reach_a_heading():
     fragments = re.findall(r"docs/guide\.md#([^)\s]+)", readme)
     assert fragments
     assert set(fragments) <= ids
+
+
+def test_links_in_a_code_block_are_left_as_they_are():
+    source = "## Up 2025.x\n\n```markdown\n[Gone](#gone) [Up](#up-2025x)\n```\n"
+    assert copy_docs.fragment_links_to_mintlify(source) == source
+
+
+def test_links_in_a_code_span_are_left_as_they_are():
+    source = "## Up 2025.x\n\nWrite `[Gone](#gone)` or ``[Up](#up-2025x)``.\n"
+    assert copy_docs.fragment_links_to_mintlify(source) == source
+
+
+def test_code_span_on_one_line_does_not_open_a_code_block():
+    source = "```x``` runs first.\n\n## Up 2025.x\n\n[Up](#up-2025x)\n"
+    assert copy_docs.headings(source) == ["Up 2025.x"]
+    assert copy_docs.fragment_links_to_mintlify(source) == source.replace(
+        "(#up-2025x)", "(#up-2025-x)"
+    )
+
+
+def test_fence_with_text_after_it_does_not_close_the_block():
+    source = "## Up 2025.x\n\n```\n``` not a close\n## In code\n[Gone](#gone)\n```\n"
+    assert copy_docs.headings(source) == ["Up 2025.x"]
+    assert copy_docs.fragment_links_to_mintlify(source) == source
