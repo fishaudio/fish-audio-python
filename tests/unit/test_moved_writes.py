@@ -251,6 +251,23 @@ CALLS: dict[str, tuple[Any, Any, Any, Any, dict, dict]] = {
     ),
 }
 
+# The sentence each write adds to a lost connection (``core._lost``).
+ADVICE = {
+    "voices.create": (
+        "The API may have created the voice: list your voices before you "
+        "create it again, or you may get two."
+    ),
+    "voices.update": "The API may have applied the change; sending it again is safe.",
+    "voices.delete": (
+        "It may already be deleted; sending it again is safe, and returns 404 "
+        "if it was."
+    ),
+    "asr.transcribe": (
+        "The API may have transcribed the audio; sending it again is safe, but "
+        "it is billed again."
+    ),
+}
+
 CASES = [
     (call, case, option)
     for call, (*_, cases, options) in CALLS.items()
@@ -487,7 +504,7 @@ async def test_a_moved_write_says_it_may_have_been_processed(
     def answer(_: httpx.Request) -> httpx.Response:
         raise failure
 
-    advice = " The API may have processed the request: check before you send it again."
+    advice = " " + ADVICE[call]
     kw = next(iter(CALLS[call][4].values()))
     sent, sync, a = _clients(answer)
     for client in (sync, a):

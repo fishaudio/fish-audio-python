@@ -11,6 +11,7 @@ from .core import (
     FileInput,
     RequestOptionsLike,
 )
+from .core._lost import OTHER
 from .resources import (
     AccountClient,
     ASRClient,
@@ -173,6 +174,7 @@ class FishAudio:
             files=files,
             retry="read" if method.upper() == "GET" else "never",
             request_options=request_options,
+            lost=OTHER,
         )
 
     def close(self) -> None:
@@ -330,6 +332,7 @@ class AsyncFishAudio:
             files=files,
             retry="read" if method.upper() == "GET" else "never",
             request_options=request_options,
+            lost=OTHER,
         )
 
     async def close(self) -> None:

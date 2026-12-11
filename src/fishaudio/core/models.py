@@ -142,22 +142,39 @@ URL's own path, the ids, a query or a fragment, it reads as the reference
 does."""
 
 
+_NOTE: ContextVar[Optional[str]] = ContextVar("fishaudio_lost_note", default=None)
+"""The sentence for a lost connection on the write being sent (``_lost``).
+``send()`` sets it around ``request()``."""
+
+_NOTES: "WeakKeyDictionary[httpx.Request, str]" = WeakKeyDictionary()
+"""The sentence of ``_NOTE`` for each request sent while it was set, for a
+break while the body of its response is read."""
+
+
 @contextmanager
-def _operation(template: str) -> Generator[None, None, None]:
-    """Name the requests sent inside by their path ``template``."""
+def _operation(
+    template: str, note: Optional[str] = None
+) -> Generator[None, None, None]:
+    """Name the requests sent inside by their path ``template``, and give
+    them ``note`` for a lost connection."""
     token = _TEMPLATE.set(template)
+    note_token = _NOTE.set(note)
     try:
         yield
     finally:
+        _NOTE.reset(note_token)
         _TEMPLATE.reset(token)
 
 
 def _record_operation(request: httpx.Request, path: str) -> None:
     """Record the operation of ``request``, sent to ``path``: the template
-    of ``_operation`` if one is set, else ``path``."""
+    of ``_operation`` if one is set, else ``path``; and its note, if set."""
     template = _TEMPLATE.get() or path
     template = template.split("#", 1)[0].split("?", 1)[0]
     _OPERATIONS[request] = f"{request.method} {template}"
+    note = _NOTE.get()
+    if note is not None:
+        _NOTES[request] = note
 
 
 def _endpoint(response: httpx.Response) -> str:

@@ -44,7 +44,9 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
+from ._lost import OTHER, Lost, note, operation_of, tag
 from .models import (
+    _NOTES,
     M,
     _endpoint,
     _operation,
@@ -756,7 +758,9 @@ def _body_error(
     write whose body ``request()`` reads gets from ``send()``."""
     mapped = _transport_error(error)
     _stamp_trace_id(mapped, response.headers)
-    _warn_if_processed(mapped, response.request.method, reached=True)
+    request = response.request
+    advice = _NOTES.get(request) or note(OTHER, _endpoint(response), keyed=False)
+    _warn_if_processed(mapped, request.method, True, advice)
     return mapped
 
 
@@ -1108,6 +1112,27 @@ class BaseClientWrapper:
                 kwargs.pop("data", None)
                 kwargs["content"] = f"--{boundary}--\r\n".encode()
 
+    def _lost_note(
+        self,
+        method: str,
+        template: str,
+        lost: Optional[Lost],
+        idempotency_key: Optional[str],
+        request_options: Optional[RequestOptions],
+    ) -> str:
+        """The sentence for a lost connection on the write ``method
+        template``: of ``lost``, else of the operation's tag."""
+        lost = lost or tag(method, template)
+        keyed = lost.kind == "keyed" and (
+            _caller_idempotency_key(
+                idempotency_key,
+                request_options,
+                self.client.headers.get("Idempotency-Key"),
+            )
+            is not None
+        )
+        return note(lost, operation_of(method, template), keyed)
+
     def _prepare_send(
         self,
         path: str,
@@ -1282,13 +1307,13 @@ def _msgpack_body(
     return ormsgpack.packb(payload)
 
 
-def _idempotency_key(
+def _caller_idempotency_key(
     key: Optional[str],
     request_options: Optional[RequestOptions],
     client_key: Optional[str],
-) -> str:
-    """The caller's key, as an argument, a header of the call or of the client,
-    or else a new one."""
+) -> Optional[str]:
+    """The caller's key, as an argument, a header of the call or of the
+    client, if there is one."""
     if key is OMIT:
         key = None
     if key is None and request_options:
@@ -1297,6 +1322,17 @@ def _idempotency_key(
                 key = value
     if key is None:
         key = client_key
+    return key
+
+
+def _idempotency_key(
+    key: Optional[str],
+    request_options: Optional[RequestOptions],
+    client_key: Optional[str],
+) -> str:
+    """The caller's key, as an argument, a header of the call or of the client,
+    or else a new one."""
+    key = _caller_idempotency_key(key, request_options, client_key)
     if key is None:
         return str(uuid.uuid4())
     if not key.strip():
@@ -1352,17 +1388,17 @@ def _reached(error: FishAudioError) -> bool:
 _READS = ("GET", "HEAD", "OPTIONS")
 
 
-def _warn_if_processed(error: FishAudioError, method: str, reached: bool) -> None:
-    """Add to the message of a lost connection that the write may have been
-    done, unless the call is a read or no attempt reached the API."""
+def _warn_if_processed(
+    error: FishAudioError, method: str, reached: bool, advice: str
+) -> None:
+    """Add ``advice`` (``_lost.note``) to the message of a lost connection:
+    the write may have been done. Not for a read, nor when no attempt
+    reached the API."""
     if (
         isinstance(error, APIConnectionError)
         and reached
         and method.upper() not in _READS
     ):
-        advice = (
-            "The API may have processed the request: check before you send it again."
-        )
         error.args = (f"{str(error).rstrip('.')}. {advice}",)
 
 
@@ -1524,6 +1560,7 @@ class ClientWrapper(BaseClientWrapper):
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
+        lost: Optional[Lost] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1553,6 +1590,9 @@ class ClientWrapper(BaseClientWrapper):
                 ``retry`` resends it as without ``stream``. Once a 2xx has
                 arrived, ``send`` has returned: a break while the body is
                 read raises from ``iter_body`` and is never sent again
+            lost: What the message of a lost connection on a write says
+                to do (``_lost``). By default the tag of the operation in
+                ``_lost.LOST``, else ``OTHER``
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1577,11 +1617,12 @@ class ClientWrapper(BaseClientWrapper):
             default_timeout=self._client.timeout,
             request_options=options,
         )
+        advice = self._lost_note(method, operation, lost, idempotency_key, options)
         resent = 0
         reached = False
         while True:
             try:
-                with _operation(operation):
+                with _operation(operation, advice):
                     return self.request(
                         method, path, request_options=options, stream=stream, **kwargs
                     )
@@ -1589,7 +1630,7 @@ class ClientWrapper(BaseClientWrapper):
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(options):
-                    _warn_if_processed(error, method, reached)
+                    _warn_if_processed(error, method, reached, advice)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1750,6 +1791,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
+        lost: Optional[Lost] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1779,6 +1821,9 @@ class AsyncClientWrapper(BaseClientWrapper):
                 ``retry`` resends it as without ``stream``. Once a 2xx has
                 arrived, ``send`` has returned: a break while the body is
                 read raises from ``aiter_body`` and is never sent again
+            lost: What the message of a lost connection on a write says
+                to do (``_lost``). By default the tag of the operation in
+                ``_lost.LOST``, else ``OTHER``
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1803,11 +1848,12 @@ class AsyncClientWrapper(BaseClientWrapper):
             default_timeout=self._client.timeout,
             request_options=options,
         )
+        advice = self._lost_note(method, operation, lost, idempotency_key, options)
         resent = 0
         reached = False
         while True:
             try:
-                with _operation(operation):
+                with _operation(operation, advice):
                     return await self.request(
                         method, path, request_options=options, stream=stream, **kwargs
                     )
@@ -1815,7 +1861,7 @@ class AsyncClientWrapper(BaseClientWrapper):
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(options):
-                    _warn_if_processed(error, method, reached)
+                    _warn_if_processed(error, method, reached, advice)
                     raise
             await anyio.sleep(delay)
             resent += 1

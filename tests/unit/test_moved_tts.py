@@ -40,7 +40,10 @@ from fishaudio.types import Prosody
 from . import tts_before_move as before
 from .test_moved_writes import REACHED, _wire
 
-NOTE = " The API may have processed the request: check before you send it again."
+NOTE = (
+    " The API may have generated the audio; sending it again is safe, but it "
+    "is billed again."
+)
 
 # --- the server ---
 
