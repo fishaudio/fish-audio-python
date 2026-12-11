@@ -196,8 +196,12 @@ class TestResending:
         lost, refused = httpx.ReadTimeout("slow"), httpx.ConnectError("refused")
         api = API(lost, refused, lost, refused, refused, refused)
         agents = api.client().agents
-        with pytest.raises(APITimeoutError, match="check before you send it again"):
+        with pytest.raises(APITimeoutError) as timed_out:
             agents.delete("a")
+        assert str(timed_out.value) == (
+            "Request timed out: slow. It may already be deleted; sending it "
+            "again is safe, and returns 404 if it was."
+        )
         for call in (
             lambda: agents.delete("a"),
             lambda: agents.sessions.get("s"),
@@ -205,7 +209,7 @@ class TestResending:
         ):
             with pytest.raises(APIConnectionError) as error:
                 call()
-            assert "processed" not in str(error.value)
+            assert "again" not in str(error.value)
 
 
 class TestASuppliedClient:

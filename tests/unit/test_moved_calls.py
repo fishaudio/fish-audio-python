@@ -293,7 +293,7 @@ async def test_a_lost_write_says_it_may_have_been_processed_once() -> None:
     _, sync, a = _clients(_sequence(lost, lost))
     expected = (
         "Connection failed: Server disconnected. The API may have processed "
-        "the request: check before you send it again."
+        "POST /w: check before you send it again."
     )
     with pytest.raises(APIConnectionError) as caught:
         sync._client_wrapper.send("POST", "/w", body={})

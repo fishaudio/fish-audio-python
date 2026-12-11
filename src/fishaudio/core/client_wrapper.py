@@ -10,8 +10,9 @@ import sys
 import time
 import uuid
 from collections.abc import (
-    AsyncIterator,
+    AsyncGenerator,
     Callable,
+    Generator,
     Iterable,
     Iterator,
     Mapping,
@@ -43,7 +44,9 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
+from ._lost import OTHER, Lost, note, operation_of, tag
 from .models import (
+    _NOTES,
     M,
     _endpoint,
     _operation,
@@ -746,27 +749,110 @@ def _session_error(
     return error
 
 
-def iter_body(response: httpx.Response) -> Iterator[bytes]:
-    """``response.iter_bytes()``, with a connection that breaks off raising
-    ``APIConnectionError`` as on the request itself, with the response's
-    trace id."""
+def _body_error(
+    error: httpx.TransportError, response: httpx.Response
+) -> APIConnectionError:
+    """The error for a connection that broke or timed out while the body of
+    ``response`` was read: ``_transport_error``, with the response's trace
+    id, and for a write the note that the API may have processed it, as a
+    write whose body ``request()`` reads gets from ``send()``."""
+    mapped = _transport_error(error)
+    _stamp_trace_id(mapped, response.headers)
+    request = response.request
+    # A client that follows redirects answers with the last request's
+    # response: the note is that of the first, as in ``_endpoint``.
+    first = response.history[0].request if response.history else request
+    advice = (
+        _NOTES.get(request)
+        or _NOTES.get(first)
+        or note(OTHER, _endpoint(response), keyed=False)
+    )
+    # A 302 or 303 may turn the write into a GET: the first request says.
+    _warn_if_processed(mapped, first.method, True, advice)
+    return mapped
+
+
+def _chunks(response: httpx.Response) -> Generator[bytes, None, None]:
     try:
-        yield from response.iter_bytes()
+        for chunk in response.iter_bytes():
+            if chunk:
+                yield chunk
     except httpx.TransportError as e:
-        error = _transport_error(e)
-        _stamp_trace_id(error, response.headers)
-        raise error from e
+        raise _body_error(e, response) from e
+    finally:
+        response.close()
 
 
-async def aiter_body(response: httpx.Response) -> AsyncIterator[bytes]:
-    """``response.aiter_bytes()``, as ``iter_body``."""
+async def _achunks(response: httpx.Response) -> AsyncGenerator[bytes, None]:
     try:
         async for chunk in response.aiter_bytes():
-            yield chunk
+            if chunk:
+                yield chunk
     except httpx.TransportError as e:
-        error = _transport_error(e)
-        _stamp_trace_id(error, response.headers)
-        raise error from e
+        raise _body_error(e, response) from e
+    finally:
+        await response.aclose()
+
+
+class _Body:
+    """The chunks of ``iter_body``. Not a generator, so that ``close()``
+    before the first read also closes the response: a generator that never
+    started skips its ``finally``."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        self._chunks = _chunks(response)
+
+    def __iter__(self) -> "_Body":
+        return self
+
+    def __next__(self) -> bytes:
+        return next(self._chunks)
+
+    def close(self) -> None:
+        try:
+            self._chunks.close()
+        finally:
+            self._response.close()
+
+
+class _AsyncBody:
+    """The chunks of ``aiter_body``; ``aclose()`` as ``_Body.close()``."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        self._chunks = _achunks(response)
+
+    def __aiter__(self) -> "_AsyncBody":
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await self._chunks.__anext__()
+
+    async def aclose(self) -> None:
+        try:
+            await self._chunks.aclose()
+        finally:
+            await self._response.aclose()
+
+
+def iter_body(response: httpx.Response) -> _Body:
+    """The body of a response that ``send(stream=True)`` returned, each chunk
+    as soon as httpx reads it (no empty chunk). The wait for the next bytes is
+    limited by the read timeout of the request, not the whole body. A
+    connection that breaks or times out raises ``_body_error``. The response
+    is closed when the body ends, an error is raised, or the iterator is
+    closed, also before its first read. An iterator that is dropped unread
+    without ``close()`` leaves the response open, as before: closing it from a
+    finalizer could take httpx's pool lock on a thread that already holds it."""
+    return _Body(response)
+
+
+def aiter_body(response: httpx.Response) -> _AsyncBody:
+    """``iter_body`` for ``AsyncClientWrapper.send(stream=True)``, closed with
+    ``aclose()``. A finalizer cannot await, so an unread iterator that is
+    dropped leaves the response open."""
+    return _AsyncBody(response)
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
@@ -1034,6 +1120,27 @@ class BaseClientWrapper:
                 kwargs.pop("data", None)
                 kwargs["content"] = f"--{boundary}--\r\n".encode()
 
+    def _lost_note(
+        self,
+        method: str,
+        template: str,
+        lost: Optional[Lost],
+        idempotency_key: Optional[str],
+        request_options: Optional[RequestOptions],
+    ) -> str:
+        """The sentence for a lost connection on the write ``method
+        template``: of ``lost``, else of the operation's tag."""
+        lost = lost or tag(method, template)
+        keyed = lost.kind == "keyed" and (
+            _caller_idempotency_key(
+                idempotency_key,
+                request_options,
+                self.client.headers.get("Idempotency-Key"),
+            )
+            is not None
+        )
+        return note(lost, operation_of(method, template), keyed)
+
     def _prepare_send(
         self,
         path: str,
@@ -1208,13 +1315,13 @@ def _msgpack_body(
     return ormsgpack.packb(payload)
 
 
-def _idempotency_key(
+def _caller_idempotency_key(
     key: Optional[str],
     request_options: Optional[RequestOptions],
     client_key: Optional[str],
-) -> str:
-    """The caller's key, as an argument, a header of the call or of the client,
-    or else a new one."""
+) -> Optional[str]:
+    """The caller's key, as an argument, a header of the call or of the
+    client, if there is one."""
     if key is OMIT:
         key = None
     if key is None and request_options:
@@ -1223,6 +1330,17 @@ def _idempotency_key(
                 key = value
     if key is None:
         key = client_key
+    return key
+
+
+def _idempotency_key(
+    key: Optional[str],
+    request_options: Optional[RequestOptions],
+    client_key: Optional[str],
+) -> str:
+    """The caller's key, as an argument, a header of the call or of the client,
+    or else a new one."""
+    key = _caller_idempotency_key(key, request_options, client_key)
     if key is None:
         return str(uuid.uuid4())
     if not key.strip():
@@ -1278,17 +1396,17 @@ def _reached(error: FishAudioError) -> bool:
 _READS = ("GET", "HEAD", "OPTIONS")
 
 
-def _warn_if_processed(error: FishAudioError, method: str, reached: bool) -> None:
-    """Add to the message of a lost connection that the write may have been
-    done, unless the call is a read or no attempt reached the API."""
+def _warn_if_processed(
+    error: FishAudioError, method: str, reached: bool, advice: str
+) -> None:
+    """Add ``advice`` (``_lost.note``) to the message of a lost connection:
+    the write may have been done. Not for a read, nor when no attempt
+    reached the API."""
     if (
         isinstance(error, APIConnectionError)
         and reached
         and method.upper() not in _READS
     ):
-        advice = (
-            "The API may have processed the request: check before you send it again."
-        )
         error.args = (f"{str(error).rstrip('.')}. {advice}",)
 
 
@@ -1449,6 +1567,8 @@ class ClientWrapper(BaseClientWrapper):
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
+        stream: bool = False,
+        lost: Optional[Lost] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1472,6 +1592,15 @@ class ClientWrapper(BaseClientWrapper):
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
             request_options: Request-level overrides
+            stream: Return once the response headers arrive and leave the
+                body for ``iter_body`` to read, which closes the response.
+                An error status still reads its body and raises here, so
+                ``retry`` resends it as without ``stream``. Once a 2xx has
+                arrived, ``send`` has returned: a break while the body is
+                read raises from ``iter_body`` and is never sent again
+            lost: What the message of a lost connection on a write says
+                to do (``_lost``). By default the tag of the operation in
+                ``_lost.LOST``, else ``OTHER``
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1496,17 +1625,20 @@ class ClientWrapper(BaseClientWrapper):
             default_timeout=self._client.timeout,
             request_options=options,
         )
+        advice = self._lost_note(method, operation, lost, idempotency_key, options)
         resent = 0
         reached = False
         while True:
             try:
-                with _operation(operation):
-                    return self.request(method, path, request_options=options, **kwargs)
+                with _operation(operation, advice):
+                    return self.request(
+                        method, path, request_options=options, stream=stream, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(options):
-                    _warn_if_processed(error, method, reached)
+                    _warn_if_processed(error, method, reached, advice)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1666,6 +1798,8 @@ class AsyncClientWrapper(BaseClientWrapper):
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
+        stream: bool = False,
+        lost: Optional[Lost] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1689,6 +1823,15 @@ class AsyncClientWrapper(BaseClientWrapper):
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
             request_options: Request-level overrides
+            stream: Return once the response headers arrive and leave the
+                body for ``aiter_body`` to read, which closes the response.
+                An error status still reads its body and raises here, so
+                ``retry`` resends it as without ``stream``. Once a 2xx has
+                arrived, ``send`` has returned: a break while the body is
+                read raises from ``aiter_body`` and is never sent again
+            lost: What the message of a lost connection on a write says
+                to do (``_lost``). By default the tag of the operation in
+                ``_lost.LOST``, else ``OTHER``
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1713,19 +1856,20 @@ class AsyncClientWrapper(BaseClientWrapper):
             default_timeout=self._client.timeout,
             request_options=options,
         )
+        advice = self._lost_note(method, operation, lost, idempotency_key, options)
         resent = 0
         reached = False
         while True:
             try:
-                with _operation(operation):
+                with _operation(operation, advice):
                     return await self.request(
-                        method, path, request_options=options, **kwargs
+                        method, path, request_options=options, stream=stream, **kwargs
                     )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(options):
-                    _warn_if_processed(error, method, reached)
+                    _warn_if_processed(error, method, reached, advice)
                     raise
             await anyio.sleep(delay)
             resent += 1
