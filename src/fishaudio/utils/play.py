@@ -16,7 +16,6 @@ def _is_installed(command: str) -> bool:
 
 def play(
     audio: Union[bytes, Iterable[bytes]],
-    *,
     notebook: bool = False,
     use_ffmpeg: bool = True,
 ) -> None:
@@ -34,6 +33,10 @@ def play(
             non-zero status (an ffplay that reports a problem but exits with
             0 counts as played). False plays with sounddevice (the
             ``[utils]`` extra).
+
+    ``notebook`` and ``use_ffmpeg`` can also be given by position, in this
+    order, as in the ``play`` of the ElevenLabs Python SDK:
+    ``play(audio, False, False)``.
 
     Raises:
         DependencyError: If IPython is not installed (``notebook=True``, which

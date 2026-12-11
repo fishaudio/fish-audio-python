@@ -8,7 +8,7 @@ import anyio
 
 from fishaudio.exceptions import BatchTimeoutError
 
-from .request_options import RequestOptions
+from .request_options import RequestOptionsLike, as_request_options
 
 if TYPE_CHECKING:
     from fishaudio.resources.agents import (
@@ -49,7 +49,7 @@ class BatchWait:
         *,
         timeout: float = 1800,
         poll_interval: float = 3,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> "AgentTestBatch":
         """
         Wait until every run of a test batch has finished, and return the batch
@@ -69,17 +69,18 @@ class BatchWait:
                 It goes on running: call ``wait`` again, or ``batches.cancel``
                 to drop the runs that have not started
         """
+        options = as_request_options(request_options)
         poll = _Poll(timeout, poll_interval)
         while True:
             batch = self.get(
                 agent_id,
                 batch_id,
                 include_runs=False,
-                request_options=request_options,
+                request_options=options,
             )
             if batch.completed:
                 # This read can be older than the one before.
-                batch = self.get(agent_id, batch_id, request_options=request_options)
+                batch = self.get(agent_id, batch_id, request_options=options)
                 if batch.completed:
                     return batch
             time.sleep(poll.pause(batch))
@@ -93,7 +94,7 @@ class AsyncBatchWait:
         *,
         timeout: float = 1800,
         poll_interval: float = 3,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> "AgentTestBatch":
         """
         Wait until every run of a test batch has finished, and return the batch
@@ -113,19 +114,18 @@ class AsyncBatchWait:
                 It goes on running: call ``wait`` again, or ``batches.cancel``
                 to drop the runs that have not started
         """
+        options = as_request_options(request_options)
         poll = _Poll(timeout, poll_interval)
         while True:
             batch = await self.get(
                 agent_id,
                 batch_id,
                 include_runs=False,
-                request_options=request_options,
+                request_options=options,
             )
             if batch.completed:
                 # This read can be older than the one before.
-                batch = await self.get(
-                    agent_id, batch_id, request_options=request_options
-                )
+                batch = await self.get(agent_id, batch_id, request_options=options)
                 if batch.completed:
                     return batch
             await anyio.sleep(poll.pause(batch))

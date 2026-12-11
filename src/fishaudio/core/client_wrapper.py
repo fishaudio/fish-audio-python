@@ -9,13 +9,14 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
 from urllib.parse import quote
 
 import anyio
 import httpx
+import ormsgpack
 
 from fishaudio._version import __version__
 from fishaudio.exceptions import (
@@ -45,7 +46,12 @@ from .models import (
 )
 from .omit import OMIT
 from .pagination import AsyncPage, AsyncPager, Page
-from .request_options import RequestOptions
+from .request_options import (
+    RequestOptions,
+    RequestOptionsLike,
+    as_request_options,
+    option_name,
+)
 from .retry import DEFAULT_MAX_RETRIES, Retry, retry_delay
 from .websocket_options import WebSocketOptions
 
@@ -908,6 +914,12 @@ class BaseClientWrapper:
             if lowered == "user-agent":
                 caller = value
                 continue
+            if value is None:
+                # Not given, as in the ElevenLabs SDK: also not under
+                # another spelling given before it.
+                for given in [k for k in extra if k.lower() == lowered]:
+                    del extra[given]
+                continue
             if lowered == "authorization":
                 # Sent once: with two spellings, the last one given wins,
                 # as for User-Agent.
@@ -950,24 +962,39 @@ class BaseClientWrapper:
         if request_options and request_options.additional_query_params:
             params = kwargs.get("params", {})
             if isinstance(params, dict):
-                params.update(request_options.additional_query_params)
-                kwargs["params"] = params
+                # None leaves a parameter out, as in the ElevenLabs SDK.
+                merged = {**params, **request_options.additional_query_params}
+                kwargs["params"] = {k: v for k, v in merged.items() if v is not None}
 
-        if request_options and request_options.additional_body_params:
-            if "content" in kwargs or method.upper() == "GET":
-                raise TypeError("This call does not take additional_body_params")
+        if "msgpack" in kwargs:
+            # A MessagePack body: the additional fields replace the top-level
+            # fields of the same name, each encoded by ``msgpack_field``.
+            kwargs["content"] = _msgpack_body(
+                kwargs.pop("msgpack"),
+                kwargs.pop("msgpack_field", None),
+                request_options,
+            )
+        elif request_options and request_options.additional_body_params:
+            if "content" in kwargs or method.upper() in _READS:
+                name = option_name(request_options, "additional_body_params")
+                raise TypeError(f"This call does not take {name}")
             extra = request_options.additional_body_params
             part = "data" if "data" in kwargs or "files" in kwargs else "json"
-            kwargs[part] = {**(kwargs.get(part) or {}), **extra}
-            if isinstance(kwargs.get("files"), dict):
+            body = kwargs.get(part)
+            if body is None or isinstance(body, Mapping):
+                kwargs[part] = {**(body or {}), **extra}
+            # else a JSON body that is not an object, such as a list, is sent
+            # unchanged, as in the ElevenLabs SDK.
+            if part == "data":
+                # A form leaves None out; a field replaces a file of its name.
                 kwargs["data"] = _given(kwargs["data"], none=False)
-                kwargs["files"] = {
-                    name: file
-                    for name, file in kwargs["files"].items()
-                    if name not in extra
-                }
+                files = kwargs.get("files")
+                if isinstance(files, dict):
+                    kwargs["files"] = {n: f for n, f in files.items() if n not in extra}
+                elif isinstance(files, list):
+                    kwargs["files"] = [f for f in files if f[0] not in extra]
 
-        if kwargs.get("files") == {}:
+        if kwargs.get("files") in ({}, []):
             # Without a file httpx would send the form urlencoded, so its fields
             # become parts without a file name, which is the same multipart form.
             kwargs["files"] = _field_parts(kwargs.pop("data", {}))
@@ -1100,6 +1127,34 @@ def _fill_path(path: str, params: Mapping[str, Union[str, int]]) -> str:
             raise ValueError(f"{name} must be an id, not {value!r}")
         path = path.replace(f"{{{name}}}", quote(text, safe=""))
     return path
+
+
+MsgpackField = Callable[[str, Any], Any]
+"""Encodes one additional body field of a MessagePack body, by its name:
+returns the value to send, or raises TypeError."""
+
+
+def _msgpack_body(
+    payload: dict[str, Any],
+    encode: Optional[MsgpackField],
+    request_options: Optional[RequestOptions],
+) -> bytes:
+    """``payload`` packed, with the additional body fields of
+    ``request_options`` over its top-level fields."""
+    extra = request_options.additional_body_params if request_options else None
+    if not extra:
+        return ormsgpack.packb(payload)
+    option = option_name(request_options, "additional_body_params")
+    payload = dict(payload)
+    for name, value in extra.items():
+        try:
+            if encode is not None:
+                value = encode(name, value)
+            ormsgpack.packb(value)
+        except (TypeError, ValueError, ormsgpack.MsgpackEncodeError) as e:
+            raise TypeError(f"{option}: field {name!r} cannot be sent: {e}") from e
+        payload[name] = value
+    return ormsgpack.packb(payload)
 
 
 def _idempotency_key(
@@ -1257,7 +1312,7 @@ class ClientWrapper(BaseClientWrapper):
         method: str,
         path: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
@@ -1281,7 +1336,8 @@ class ClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs, method)
+        options = as_request_options(request_options)
+        self._prepare_request_kwargs(options, kwargs, method)
         url = self.url(path)
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
@@ -1327,7 +1383,7 @@ class ClientWrapper(BaseClientWrapper):
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1349,6 +1405,7 @@ class ClientWrapper(BaseClientWrapper):
             APIError: As ``request``, for the last attempt
             APIConnectionError: As ``request``, for the last attempt
         """
+        options = as_request_options(request_options)
         operation = path
         path, kwargs = self._prepare_send(
             path,
@@ -1361,20 +1418,18 @@ class ClientWrapper(BaseClientWrapper):
             idempotency_key=idempotency_key,
             timeout=timeout,
             default_timeout=self._client.timeout,
-            request_options=request_options,
+            request_options=options,
         )
         resent = 0
         reached = False
         while True:
             try:
                 with _operation(operation):
-                    return self.request(
-                        method, path, request_options=request_options, **kwargs
-                    )
+                    return self.request(method, path, request_options=options, **kwargs)
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
-                if delay is None or resent >= _max_retries(request_options):
+                if delay is None or resent >= _max_retries(options):
                     _warn_if_processed(error, method, reached)
                     raise
             time.sleep(delay)
@@ -1388,11 +1443,11 @@ class ClientWrapper(BaseClientWrapper):
         model: type[M],
         path_params: Optional[Mapping[str, Union[str, int]]] = None,
         query: Optional[Mapping[str, Any]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> Page[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
-        start, options = _list_options(query, request_options)
+        start, options = _list_options(query, as_request_options(request_options))
 
         def fetch(cursor: Optional[str]) -> Page[M]:
             response = self.send(
@@ -1459,7 +1514,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         method: str,
         path: str,
         *,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
@@ -1483,7 +1538,8 @@ class AsyncClientWrapper(BaseClientWrapper):
             APIConnectionError: If the connection fails, breaks or times out
                 (APITimeoutError)
         """
-        self._prepare_request_kwargs(request_options, kwargs, method)
+        options = as_request_options(request_options)
+        self._prepare_request_kwargs(options, kwargs, method)
         url = self.url(path)
 
         timeout = kwargs.pop("timeout", httpx.USE_CLIENT_DEFAULT)
@@ -1529,7 +1585,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1551,6 +1607,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             APIError: As ``request``, for the last attempt
             APIConnectionError: As ``request``, for the last attempt
         """
+        options = as_request_options(request_options)
         operation = path
         path, kwargs = self._prepare_send(
             path,
@@ -1563,7 +1620,7 @@ class AsyncClientWrapper(BaseClientWrapper):
             idempotency_key=idempotency_key,
             timeout=timeout,
             default_timeout=self._client.timeout,
-            request_options=request_options,
+            request_options=options,
         )
         resent = 0
         reached = False
@@ -1571,12 +1628,12 @@ class AsyncClientWrapper(BaseClientWrapper):
             try:
                 with _operation(operation):
                     return await self.request(
-                        method, path, request_options=request_options, **kwargs
+                        method, path, request_options=options, **kwargs
                     )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
-                if delay is None or resent >= _max_retries(request_options):
+                if delay is None or resent >= _max_retries(options):
                     _warn_if_processed(error, method, reached)
                     raise
             await anyio.sleep(delay)
@@ -1590,11 +1647,11 @@ class AsyncClientWrapper(BaseClientWrapper):
         model: type[M],
         path_params: Optional[Mapping[str, Union[str, int]]] = None,
         query: Optional[Mapping[str, Any]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> AsyncPager[M]:
         """GET a list. ``items`` is the field of the response that holds the
         items, each a ``model``."""
-        start, options = _list_options(query, request_options)
+        start, options = _list_options(query, as_request_options(request_options))
 
         async def fetch(cursor: Optional[str]) -> AsyncPage[M]:
             response = await self.send(

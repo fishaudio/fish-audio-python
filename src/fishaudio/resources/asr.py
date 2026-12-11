@@ -4,7 +4,6 @@ from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
 from typing import Any, Optional, Union
 
 import httpx
-import ormsgpack
 from httpx_ws import aconnect_ws, connect_ws
 from pydantic import TypeAdapter
 
@@ -13,10 +12,12 @@ from fishaudio.core import (
     AsyncClientWrapper,
     ClientWrapper,
     RequestOptions,
+    RequestOptionsLike,
     WebSocketOptions,
 )
 from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
 from fishaudio.core.models import json_object
+from fishaudio.core.request_options import as_request_options
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 from fishaudio.types import (
     ASRContext,
@@ -41,22 +42,36 @@ from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStre
 
 
 def _requested_model(
-    model: Optional[str], request_options: Optional[RequestOptions]
+    model: Optional[str],
+    options: Optional[RequestOptions],
 ) -> Optional[str]:
     """Return the model the request names: the argument, else a model header."""
     if model is not None:
         return model
-    if request_options is None:
+    if options is None:
         return None
-    for name, value in request_options.additional_headers.items():
+    for name, value in options.additional_headers.items():
         if name.lower() == "model":
             return value
     return None
 
 
+def _asr_field(name: str, value: Any) -> Any:
+    """An additional body field of a transcription: bytes or a binary file as
+    binary, any other value as it is, such as a list of key terms."""
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if callable(getattr(value, "read", None)):
+        content = value.read()
+        if not isinstance(content, (bytes, bytearray)):
+            raise TypeError("a file must be opened in binary mode ('rb')")
+        return bytes(content)
+    return value
+
+
 def _sent_model(
     model: Optional[str],
-    request_options: Optional[RequestOptions],
+    options: Optional[RequestOptions],
     client_headers: httpx.Headers,
 ) -> Optional[str]:
     """Return the model header the request sends, as httpx will merge it.
@@ -65,7 +80,7 @@ def _sent_model(
     model header on the httpx client itself. Each one is skipped only when it
     is absent (None), so an empty value is sent as it is.
     """
-    requested = _requested_model(model, request_options)
+    requested = _requested_model(model, options)
     if requested is not None:
         return requested
     return client_headers.get("model")
@@ -184,7 +199,7 @@ class ASRClient:
         verbatim: Optional[bool] = None,
         keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> ASRResponse:
         """
         Transcribe audio to text.
@@ -257,11 +272,10 @@ class ASRClient:
             print(plain.text)
             ```
         """
-        requested = _requested_model(model, request_options)
+        options = as_request_options(request_options)
+        requested = _requested_model(model, options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        warn_if_no_asr_model(
-            _sent_model(model, request_options, self._client.client.headers)
-        )
+        warn_if_no_asr_model(_sent_model(model, options, self._client.client.headers))
 
         # Build request payload
         payload = {
@@ -288,8 +302,9 @@ class ASRClient:
                 "Content-Type": "application/msgpack",
                 **({"model": model} if model is not None else {}),
             },
-            content=ormsgpack.packb(payload),
-            request_options=request_options,
+            msgpack=payload,
+            msgpack_field=_asr_field,
+            request_options=options,
         )
 
         # Parse and return response
@@ -477,7 +492,7 @@ class AsyncASRClient:
         verbatim: Optional[bool] = None,
         keyterms: Optional[Sequence[str]] = None,
         model: Optional[str] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> ASRResponse:
         """
         Transcribe audio to text (async).
@@ -550,11 +565,10 @@ class AsyncASRClient:
             print(plain.text)
             ```
         """
-        requested = _requested_model(model, request_options)
+        options = as_request_options(request_options)
+        requested = _requested_model(model, options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        warn_if_no_asr_model(
-            _sent_model(model, request_options, self._client.client.headers)
-        )
+        warn_if_no_asr_model(_sent_model(model, options, self._client.client.headers))
 
         # Build request payload
         payload = {
@@ -581,8 +595,9 @@ class AsyncASRClient:
                 "Content-Type": "application/msgpack",
                 **({"model": model} if model is not None else {}),
             },
-            content=ormsgpack.packb(payload),
-            request_options=request_options,
+            msgpack=payload,
+            msgpack_field=_asr_field,
+            request_options=options,
         )
 
         # Parse and return response

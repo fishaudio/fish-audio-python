@@ -16,7 +16,12 @@ Also guarded elsewhere, so not repeated here:
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import sys
+import warnings
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -33,7 +38,7 @@ from fishaudio import (
     RequestOptions,
     ServerError,
 )
-from fishaudio.types import Voice
+from fishaudio.types import Prosody, ReferenceAudio, Voice
 
 BASE = "https://eu.example"
 VOICE = {
@@ -336,3 +341,547 @@ class TestTimeout:
             )
         assert api.last.extensions["timeout"] == _timeouts(0.05)
         assert len(api.requests) == 1
+
+
+# The ElevenLabs Python SDK (2.82.0, elevenlabs/core/request_options.py) names
+# three request options differently. Each pair: ours, theirs, a value, and
+# what the value must do on the wire.
+ALIASES = {
+    "timeout": ("timeout", "timeout_in_seconds", 7),
+    "query": ("additional_query_params", "additional_query_parameters", {"x": "1"}),
+    "body": ("additional_body_params", "additional_body_parameters", {"extra": "e"}),
+}
+PACKAGE = {
+    "id": "p",
+    "user_id": "u",
+    "type": "standard",
+    "total": 1,
+    "balance": 1,
+    "created_at": "2024-01-01T00:00:00Z",
+    "updated_at": "2024-01-01T00:00:00Z",
+    "finished_at": "2024-12-31T23:59:59Z",
+}
+# Calls through request() (old path) and through send() (shared core). A GET
+# takes no body, so the body option is tried on a call with one.
+CALLS = {
+    "voices.list (request)": (
+        lambda c, o: c.voices.list(request_options=o),
+        httpx.Response(200, json={"total": 0, "items": []}),
+    ),
+    "account.get_package (send)": (
+        lambda c, o: c.account.get_package(request_options=o),
+        httpx.Response(200, json=PACKAGE),
+    ),
+}
+BODY_CALLS = {
+    "voices.update (request)": (
+        lambda c, o: c.voices.update("v1", title="T", request_options=o),
+        httpx.Response(200, json={}),
+    ),
+    "client.request POST (send)": (
+        lambda c, o: c.request("POST", "/v1/x", body={"a": 1}, request_options=o),
+        httpx.Response(200, json={}),
+    ),
+}
+
+
+def _wire(request: httpx.Request) -> tuple[Any, ...]:
+    return (
+        request.method,
+        str(request.url),
+        sorted(request.headers.multi_items()),
+        request.content,
+        request.extensions["timeout"],
+    )
+
+
+def _calls(option: str) -> dict[str, Any]:
+    return BODY_CALLS if option == "body" else CALLS
+
+
+class TestElevenLabsOptionNames:
+    """``request_options`` as an ElevenLabs user writes it: their names, as a
+    dict or as RequestOptions arguments, with the effect of ours."""
+
+    @ASYNC
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["object", "dict"])
+    @pytest.mark.parametrize(
+        "option,call",
+        [(o, c) for o in ALIASES for c in _calls(o)],
+    )
+    async def test_alias_has_the_effect_of_our_name(
+        self, monkeypatch, is_async, as_dict, option, call
+    ):
+        ours, theirs, value = ALIASES[option]
+        run, reply = _calls(option)[call]
+        api = API(monkeypatch, reply)
+        client = _client(is_async)
+        sent = []
+        for name in (ours, theirs):
+            options = {name: value} if as_dict else RequestOptions(**{name: value})
+            await _run(run(client, options))
+            sent.append(_wire(api.last))
+        assert sent[0] == sent[1]
+        if option == "timeout":
+            assert api.last.extensions["timeout"] == _timeouts(7)
+        elif option == "query":
+            assert api.last.url.params["x"] == "1"
+        else:
+            assert b"extra" in api.last.content
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(CALLS))
+    async def test_dict_with_our_names_is_the_object(self, monkeypatch, is_async, call):
+        run, reply = CALLS[call]
+        api = API(monkeypatch, reply)
+        client = _client(is_async)
+        options = {
+            "timeout": 9,
+            "max_retries": 0,
+            "additional_headers": {"x-h": "v"},
+            "additional_query_params": {"q": "2"},
+        }
+        await _run(run(client, RequestOptions(**options)))
+        await _run(run(client, dict(options)))
+        assert _wire(api.requests[0]) == _wire(api.requests[1])
+        assert api.last.headers["x-h"] == "v"
+
+    @ASYNC
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["object", "dict"])
+    @pytest.mark.parametrize("option", list(ALIASES))
+    async def test_both_names_raise_value_error_before_sending(
+        self, monkeypatch, is_async, as_dict, option
+    ):
+        ours, theirs, value = ALIASES[option]
+        api = API(monkeypatch, CALLS["account.get_package (send)"][1])
+        with pytest.raises(ValueError, match=f"{ours} and {theirs}"):
+            options = {ours: value, theirs: value}
+            if not as_dict:
+                options = RequestOptions(**options)
+            await _run(_client(is_async).account.get_package(request_options=options))
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(CALLS))
+    @pytest.mark.parametrize("key", ["chunk_size", "timout"])
+    async def test_unknown_key_raises_type_error_before_sending(
+        self, monkeypatch, is_async, call, key
+    ):
+        run, reply = CALLS[call]
+        api = API(monkeypatch, reply)
+        with pytest.raises(TypeError, match=repr(key)):
+            await _run(run(_client(is_async), {key: 1024}))
+        assert api.requests == []
+
+    @ASYNC
+    async def test_dict_on_an_agents_call(self, monkeypatch, is_async):
+        api = API(monkeypatch, httpx.Response(200, json={"llm_models": []}))
+        await _run(
+            _client(is_async).agents.llm_models.list(
+                request_options={"timeout_in_seconds": 3}
+            )
+        )
+        assert str(api.last.url) == BASE + "/v1/agent/llm-models"
+        assert api.last.extensions["timeout"] == _timeouts(3)
+
+    @ASYNC
+    async def test_dict_model_header_counts_on_transcribe(self, monkeypatch, is_async):
+        api = API(
+            monkeypatch,
+            httpx.Response(200, json={"text": "hi", "duration": 1.0, "segments": []}),
+        )
+        options = {"additional_headers": {"model": "transcribe-2-pro"}}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            await _run(
+                _client(is_async).asr.transcribe(audio=b"a", request_options=options)
+            )
+        assert api.last.headers["model"] == "transcribe-2-pro"
+
+    @ASYNC
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["object", "dict"])
+    @pytest.mark.parametrize("option", list(ALIASES))
+    @pytest.mark.parametrize("none", ["ours", "theirs", "both"])
+    async def test_an_explicit_none_counts_as_given(
+        self, monkeypatch, is_async, as_dict, option, none
+    ):
+        ours, theirs, value = ALIASES[option]
+        api = API(monkeypatch, CALLS["account.get_package (send)"][1])
+        options = {
+            ours: None if none in ("ours", "both") else value,
+            theirs: None if none in ("theirs", "both") else value,
+        }
+        with pytest.raises(ValueError, match=f"{ours} and {theirs}"):
+            if not as_dict:
+                options = RequestOptions(**options)
+            await _run(_client(is_async).account.get_package(request_options=options))
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(CALLS))
+    async def test_an_object_with_the_attributes_is_used_as_it_is(
+        self, monkeypatch, is_async, call
+    ):
+        run, reply = CALLS[call]
+        api = API(monkeypatch, reply)
+        options = SimpleNamespace(**vars(RequestOptions(timeout=5)))
+        await _run(run(_client(is_async), options))
+        assert api.last.extensions["timeout"] == _timeouts(5)
+
+    @ASYNC
+    async def test_transcribe_converts_a_dict_once(self, monkeypatch, is_async):
+        API(
+            monkeypatch,
+            httpx.Response(200, json={"text": "hi", "duration": 1.0, "segments": []}),
+        )
+        made: list[Any] = []
+        init = RequestOptions.__init__
+
+        def counted(self: RequestOptions, **kwargs: Any) -> None:
+            made.append(kwargs)
+            init(self, **kwargs)
+
+        monkeypatch.setattr(RequestOptions, "__init__", counted)
+        options = {"additional_headers": {"model": "transcribe-2-pro"}}
+        await _run(
+            _client(is_async).asr.transcribe(audio=b"a", request_options=options)
+        )
+        assert len(made) == 1
+
+    def test_play_takes_notebook_and_use_ffmpeg_by_position(self, monkeypatch):
+        from fishaudio import play
+
+        played: list[Any] = []
+
+        class Sounddevice:
+            @staticmethod
+            def play(*args: Any) -> None:
+                played.append(args)
+
+            @staticmethod
+            def wait() -> None:
+                pass
+
+        class Soundfile:
+            @staticmethod
+            def read(_file: Any) -> tuple[str, int]:
+                return ("samples", 44100)
+
+        monkeypatch.setitem(sys.modules, "sounddevice", Sounddevice)
+        monkeypatch.setitem(sys.modules, "soundfile", Soundfile)
+        # As in elevenlabs/play.py: play(audio, notebook, use_ffmpeg)
+        play(b"audio", False, False)
+        assert played == [("samples", 44100)]
+
+
+# The MessagePack bodies of TTS and ASR, as origin/main (e33dce2) sent them
+# for the calls below without additional body fields: sha256 and length.
+MAIN_BODIES = {
+    "tts.convert": (
+        "880d6564c5f84f377afe430c91a2d7cb903f959e37b50765ab7fc6e1bfd66ec7",
+        286,
+    ),
+    "tts.stream": (
+        "0fc71e1221cacf97d407ebd037e3dd30381e59be0e3a66a92f12914f28b08163",
+        283,
+    ),
+    "tts.convert_with_timestamps": (
+        "4e2a856a538d1d9b9f52d20c16c336066d5983d2df06d926e876993d6119da89",
+        286,
+    ),
+    "tts.stream_with_timestamps": (
+        "adedf1e088d32d8d3d8dfe9b30021df0f3cc3cebfd50b0d8757e95b2fdbb0e5b",
+        265,
+    ),
+    "asr.transcribe": (
+        "d560c257f2605dc31657c2dd1ce38599b1959294607431461cf0b97e5ed00017",
+        42,
+    ),
+}
+REFS = [ReferenceAudio(audio=b"\x00\x01\xff", text="ref")]
+ASR_REPLY = httpx.Response(200, json={"text": "hi", "duration": 1.0, "segments": []})
+SSE_REPLY = httpx.Response(200, headers={"content-type": "text/event-stream"})
+MSGPACK_CALLS: dict[str, tuple[Any, httpx.Response]] = {
+    "tts.convert": (
+        lambda c, **o: c.tts.convert(text="hi", references=REFS, format="wav", **o),
+        httpx.Response(200, content=b"audio"),
+    ),
+    "tts.stream": (
+        lambda c, **o: c.tts.stream(text="hi", reference_id="v1", **o),
+        httpx.Response(200, content=b"audio"),
+    ),
+    "tts.convert_with_timestamps": (
+        lambda c, **o: c.tts.convert_with_timestamps(text="hi", references=REFS, **o),
+        SSE_REPLY,
+    ),
+    "tts.stream_with_timestamps": (
+        lambda c, **o: c.tts.stream_with_timestamps(text="hi", **o),
+        SSE_REPLY,
+    ),
+    "asr.transcribe": (
+        lambda c, **o: c.asr.transcribe(
+            audio=b"\x01\x02", language="en", model="transcribe-2-pro", **o
+        ),
+        ASR_REPLY,
+    ),
+}
+BODY_NAMES = ["additional_body_params", "additional_body_parameters"]
+
+
+class TestMessagePackBodyFields:
+    """``additional_body_params`` (either name) on the MessagePack calls of
+    TTS and ASR: top-level fields over the body, the caller's winning."""
+
+    @ASYNC
+    @pytest.mark.parametrize("call", list(MSGPACK_CALLS))
+    async def test_without_the_option_the_body_is_main_s(
+        self, monkeypatch, is_async, call
+    ):
+        run, reply = MSGPACK_CALLS[call]
+        api = API(monkeypatch, reply)
+        await _run(run(_client(is_async)))
+        body = api.last.content
+        assert (hashlib.sha256(body).hexdigest(), len(body)) == MAIN_BODIES[call]
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    @pytest.mark.parametrize("call", list(MSGPACK_CALLS))
+    async def test_fields_replace_and_add_top_level_fields(
+        self, monkeypatch, is_async, name, call
+    ):
+        run, reply = MSGPACK_CALLS[call]
+        api = API(monkeypatch, reply)
+        client = _client(is_async)
+        await _run(run(client))
+        before = ormsgpack.unpackb(api.last.content)
+        extra = {"language": "de", "new_field": 3}
+        await _run(run(client, request_options={name: extra}))
+        assert api.last.headers["content-type"] == "application/msgpack"
+        assert ormsgpack.unpackb(api.last.content) == {**before, **extra}
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    @pytest.mark.parametrize("as_dicts", [False, True], ids=["objects", "dicts"])
+    async def test_tts_references_are_encoded_as_the_argument(
+        self, monkeypatch, is_async, name, as_dicts
+    ):
+        api = API(monkeypatch)
+        client = _client(is_async)
+        await _run(client.tts.convert(text="hi", references=REFS))
+        refs: list[Any] = [r.model_dump() for r in REFS] if as_dicts else REFS
+        await _run(
+            client.tts.convert(text="hi", request_options={name: {"references": refs}})
+        )
+        assert api.requests[0].content == api.requests[1].content
+        sent = ormsgpack.unpackb(api.last.content)["references"]
+        assert sent == [{"audio": b"\x00\x01\xff", "text": "ref"}]
+
+    @ASYNC
+    async def test_asr_file_goes_as_bytes(self, monkeypatch, is_async):
+        api = API(monkeypatch, ASR_REPLY)
+        options = {"additional_body_params": {"audio": io.BytesIO(b"\x09"), "n": 1.5}}
+        await _run(
+            _client(is_async).asr.transcribe(
+                audio=b"\x01", model="transcribe-2-pro", request_options=options
+            )
+        )
+        sent = ormsgpack.unpackb(api.last.content)
+        assert sent["audio"] == b"\x09"
+        assert sent["n"] == 1.5
+
+    @ASYNC
+    async def test_asr_bytearray_goes_as_bytes(self, monkeypatch, is_async):
+        api = API(monkeypatch, ASR_REPLY)
+        options = {"additional_body_params": {"audio": bytearray(b"\x07")}}
+        await _run(
+            _client(is_async).asr.transcribe(
+                audio=b"\x01", model="transcribe-2-pro", request_options=options
+            )
+        )
+        assert ormsgpack.unpackb(api.last.content)["audio"] == b"\x07"
+
+    @ASYNC
+    async def test_tts_model_value_goes_as_its_fields(self, monkeypatch, is_async):
+        api = API(monkeypatch)
+        options = {"additional_body_params": {"prosody": Prosody(speed=1.5)}}
+        await _run(_client(is_async).tts.convert(text="hi", request_options=options))
+        sent = ormsgpack.unpackb(api.last.content)["prosody"]
+        assert sent == Prosody(speed=1.5).model_dump(exclude_none=True)
+
+    @ASYNC
+    @pytest.mark.parametrize(
+        "value", [None, ["Fish Audio"], {"a": 1}], ids=["none", "list", "dict"]
+    )
+    async def test_asr_other_values_are_sent_as_given(
+        self, monkeypatch, is_async, value
+    ):
+        api = API(monkeypatch, ASR_REPLY)
+        await _run(
+            _client(is_async).asr.transcribe(
+                audio=b"\x01",
+                model="transcribe-2-pro",
+                request_options={"additional_body_parameters": {"keyterms": value}},
+            )
+        )
+        assert ormsgpack.unpackb(api.last.content)["keyterms"] == value
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    async def test_asr_text_file_raises_type_error_naming_the_field(
+        self, monkeypatch, is_async, name
+    ):
+        api = API(monkeypatch, ASR_REPLY)
+        with pytest.raises(TypeError, match=f"{name}: field 'audio'.*binary mode"):
+            await _run(
+                _client(is_async).asr.transcribe(
+                    audio=b"\x01",
+                    model="transcribe-2-pro",
+                    request_options={name: {"audio": io.StringIO("text")}},
+                )
+            )
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    async def test_tts_value_that_cannot_be_packed_raises_naming_the_field(
+        self, monkeypatch, is_async, name
+    ):
+        api = API(monkeypatch)
+        with pytest.raises(TypeError, match=f"{name}: field 'odd'"):
+            await _run(
+                _client(is_async).tts.convert(
+                    text="hi", request_options={name: {"odd": object()}}
+                )
+            )
+        assert api.requests == []
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    async def test_a_get_names_the_option_as_written(self, monkeypatch, is_async, name):
+        api = API(monkeypatch, httpx.Response(200, json={"total": 0, "items": []}))
+        with pytest.raises(TypeError, match=f"does not take {name}$"):
+            await _run(_client(is_async).voices.list(request_options={name: {"x": 1}}))
+        assert api.requests == []
+
+
+JSON_REPLY = httpx.Response(200, json={})
+
+
+class TestOptionValuesAsElevenLabs:
+    """None and odd bodies with the option names of either SDK, as the
+    ElevenLabs SDK treats them."""
+
+    @ASYNC
+    @pytest.mark.parametrize("body", [[], [{"a": 1}], 0], ids=["empty", "list", "zero"])
+    async def test_a_json_body_that_is_not_an_object_is_sent_unchanged(
+        self, monkeypatch, is_async, body
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_body_parameters": {"x": 1}}
+        await _run(
+            _client(is_async).request(
+                "POST", "/v1/x", body=body, request_options=options
+            )
+        )
+        assert json.loads(api.last.content) == body
+
+    @ASYNC
+    @pytest.mark.parametrize("method", ["HEAD", "OPTIONS"])
+    async def test_head_and_options_take_no_body_fields(
+        self, monkeypatch, is_async, method
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        with pytest.raises(TypeError, match="does not take additional_body_parameters"):
+            await _run(
+                _client(is_async).request(
+                    method,
+                    "/v1/x",
+                    request_options={"additional_body_parameters": {"x": 1}},
+                )
+            )
+        assert api.requests == []
+
+    @ASYNC
+    async def test_none_leaves_a_query_parameter_out(self, monkeypatch, is_async):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_query_parameters": {"title": None, "n": 5}}
+        await _run(
+            _client(is_async).request(
+                "GET", "/v1/x", query={"title": "foo"}, request_options=options
+            )
+        )
+        assert dict(api.last.url.params) == {"n": "5"}
+
+    @ASYNC
+    async def test_none_leaves_a_header_out(self, monkeypatch, is_async):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_headers": {"x-opt": None, "x-on": "1"}}
+        await _run(_client(is_async).request("GET", "/v1/x", request_options=options))
+        assert "x-opt" not in api.last.headers
+        assert api.last.headers["x-on"] == "1"
+
+    @ASYNC
+    async def test_upload_leaves_none_out_and_a_field_replaces_a_file(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, httpx.Response(200, json=VOICE))
+        options = {
+            "additional_body_parameters": {"description": None, "cover_image": "x"}
+        }
+        await _run(
+            _client(is_async).voices.create(
+                title="T",
+                voices=[b"w"],
+                description="d",
+                cover_image=b"img",
+                request_options=options,
+            )
+        )
+        body = api.last.content
+        assert b'name="description"' not in body
+        assert body.count(b'name="cover_image"') == 1
+
+    @ASYNC
+    async def test_none_also_removes_a_header_given_before_it(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_headers": {"X-Opt": "1", "x-opt": None}}
+        await _run(_client(is_async).request("GET", "/v1/x", request_options=options))
+        assert "x-opt" not in api.last.headers
+
+    @ASYNC
+    async def test_request_files_a_field_replaces_a_file_and_none_is_left_out(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_body_parameters": {"file": "x", "note": None}}
+        await _run(
+            _client(is_async).request(
+                "POST",
+                "/v1/x",
+                form={"note": "n"},
+                files={"file": ("a.bin", b"data")},
+                request_options=options,
+            )
+        )
+        body = api.last.content
+        assert body.count(b'name="file"') == 1
+        assert b"a.bin" not in body
+        assert b'name="note"' not in body
+
+    @ASYNC
+    async def test_upload_without_its_last_file_is_still_multipart(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, httpx.Response(200, json=VOICE))
+        options = {"additional_body_parameters": {"cover_image": None}}
+        await _run(
+            _client(is_async).voices.update(
+                "v1", title="T", cover_image=b"img", request_options=options
+            )
+        )
+        boundary = api.last.headers["content-type"].split("boundary=")[1]
+        assert boundary.encode() in api.last.content
+        assert b'name="title"' in api.last.content
+        assert b'name="cover_image"' not in api.last.content

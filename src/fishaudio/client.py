@@ -5,7 +5,12 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
 
-from .core import AsyncClientWrapper, ClientWrapper, FileInput, RequestOptions
+from .core import (
+    AsyncClientWrapper,
+    ClientWrapper,
+    FileInput,
+    RequestOptionsLike,
+)
 from .resources import (
     AccountClient,
     ASRClient,
@@ -130,7 +135,7 @@ class FishAudio:
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, FileInput]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Call an endpoint of the API that this version of the SDK has no method
@@ -287,7 +292,7 @@ class AsyncFishAudio:
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, FileInput]] = None,
-        request_options: Optional[RequestOptions] = None,
+        request_options: Optional[RequestOptionsLike] = None,
     ) -> httpx.Response:
         """
         Call an endpoint of the API that this version of the SDK has no method

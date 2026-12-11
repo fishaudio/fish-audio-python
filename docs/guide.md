@@ -746,6 +746,22 @@ The [Agents guide](https://docs.fish.audio/agents/overview) on docs.fish.audio e
 | `client.account` | Account info | `get_credits()`, `get_package()` |
 | `client.agents` | Voice agents | `create()`, `publish()`, `config.update()`, `sessions.create()`, and more under `tools`, `knowledge`, `tests`, `versions`, `calls`, `phone_numbers`, `integrations` |
 
+## Request options
+
+Every HTTP call takes `request_options` for that one request: `timeout` (seconds), `max_retries`, `additional_headers`, `additional_query_params` and `additional_body_params`. Pass a `RequestOptions` or a plain dict with the same names; a type checker accepts the dict on every call except those of `client.agents`, which declare `RequestOptions`. `additional_body_params` sets top-level body fields, and replaces a field the call sets itself; it works on the MessagePack bodies of TTS and `asr.transcribe` too (`{"references": [...]}` is encoded as the `references` argument), a JSON body that is not an object is sent unchanged, and a GET, HEAD or OPTIONS takes none. `None` leaves a query parameter or an upload field out, and a header counts as not given. The WebSocket calls, `tts.stream_websocket()` and `asr.stream_websocket()`, take `ws_options` (`WebSocketOptions`) instead.
+
+Code written for the ElevenLabs Python SDK keeps its names: `timeout_in_seconds`, `additional_query_parameters` and `additional_body_parameters` do the same as `timeout`, `additional_query_params` and `additional_body_params`. Give one name per option: both raise `ValueError`, also when one of them is `None`. A key that is no option, such as ElevenLabs' `chunk_size`, raises `TypeError`, so a typo is not ignored. `play(audio, notebook, use_ffmpeg)` also takes its arguments by position, as ElevenLabs' `play` does.
+
+```python
+from fishaudio import RequestOptions
+
+# As written for ElevenLabs
+audio = client.tts.convert(text="Hello!", request_options={"timeout_in_seconds": 60})
+
+# The same with our names
+audio = client.tts.convert(text="Hello!", request_options=RequestOptions(timeout=60))
+```
+
 ## Webhooks
 
 A voice agent sends requests to your server: [webhooks](https://docs.fish.audio/agents/monitor/webhooks) when a call ends or its analysis is ready, a request before an inbound call is answered, and [webhook-tool](https://docs.fish.audio/agents/build/webhook-tools) requests during a call. `fishaudio.webhooks` checks that a request comes from Fish Audio and gives you its content. It needs the signing secret of the endpoint or the tool, not an API key.

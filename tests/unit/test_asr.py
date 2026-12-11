@@ -66,7 +66,7 @@ class TestASRClient:
         assert call_args[0][1] == "/v1/asr"
         assert call_args[1]["headers"]["Content-Type"] == "application/msgpack"
 
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["audio"] == b"fake_audio"
         assert payload["ignore_timestamps"] is False
         assert "language" not in payload
@@ -82,7 +82,7 @@ class TestASRClient:
         asr_client.transcribe(audio=b"fake_audio", language="en")
 
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["language"] == "en"
 
     def test_transcribe_without_timestamps(
@@ -96,7 +96,7 @@ class TestASRClient:
         asr_client.transcribe(audio=b"fake_audio", include_timestamps=False)
 
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["ignore_timestamps"] is True
 
     def test_transcribe_with_request_options(
@@ -124,7 +124,7 @@ class TestASRClient:
         asr_client.transcribe(audio=b"fake_audio", language=None)
 
         call_args = mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["language"] is None
 
     def test_transcribe_standard_model_response(
@@ -202,7 +202,7 @@ class TestAsyncASRClient:
         assert call_args[0][0] == "POST"
         assert call_args[0][1] == "/v1/asr"
 
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["audio"] == b"fake_audio"
         assert payload["ignore_timestamps"] is False
         assert "language" not in payload
@@ -219,7 +219,7 @@ class TestAsyncASRClient:
         await async_asr_client.transcribe(audio=b"fake_audio", language="zh")
 
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["language"] == "zh"
 
     @pytest.mark.asyncio
@@ -234,7 +234,7 @@ class TestAsyncASRClient:
         await async_asr_client.transcribe(audio=b"fake_audio", include_timestamps=False)
 
         call_args = async_mock_client_wrapper.request.call_args
-        payload = ormsgpack.unpackb(call_args[1]["content"])
+        payload = call_args[1]["msgpack"]
         assert payload["ignore_timestamps"] is True
 
     @pytest.mark.asyncio
