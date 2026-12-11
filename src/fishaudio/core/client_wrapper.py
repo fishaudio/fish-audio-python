@@ -909,26 +909,24 @@ class BaseClientWrapper:
         # client carries USER_AGENT, which user_agent() does not double.
         caller = _caller_user_agent(getattr(self, "_client", None))
         extra = {}
-        removed = set()
         for name, value in (additional_headers or {}).items():
             lowered = name.lower()
             if lowered == "user-agent":
                 caller = value
                 continue
             if value is None:
-                # Left out, as in the ElevenLabs SDK, also the SDK's own.
+                # Not given, as in the ElevenLabs SDK: also not under
+                # another spelling given before it.
                 for given in [k for k in extra if k.lower() == lowered]:
                     del extra[given]
-                removed.add(lowered)
                 continue
-            removed.discard(lowered)
             if lowered == "authorization":
                 # Sent once: with two spellings, the last one given wins,
                 # as for User-Agent.
                 for given in [k for k in extra if k.lower() == lowered]:
                     del extra[given]
             extra[name] = value
-        replaced = {name.lower() for name in extra} | removed
+        replaced = {name.lower() for name in extra}
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
         headers.update(extra)
         headers["User-Agent"] = user_agent(caller)
@@ -996,7 +994,7 @@ class BaseClientWrapper:
                 elif isinstance(files, list):
                     kwargs["files"] = [f for f in files if f[0] not in extra]
 
-        if kwargs.get("files") == {}:
+        if kwargs.get("files") in ({}, []):
             # Without a file httpx would send the form urlencoded, so its fields
             # become parts without a file name, which is the same multipart form.
             kwargs["files"] = _field_parts(kwargs.pop("data", {}))

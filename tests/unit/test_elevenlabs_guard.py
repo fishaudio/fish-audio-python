@@ -869,3 +869,19 @@ class TestOptionValuesAsElevenLabs:
         assert body.count(b'name="file"') == 1
         assert b"a.bin" not in body
         assert b'name="note"' not in body
+
+    @ASYNC
+    async def test_upload_without_its_last_file_is_still_multipart(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, httpx.Response(200, json=VOICE))
+        options = {"additional_body_parameters": {"cover_image": None}}
+        await _run(
+            _client(is_async).voices.update(
+                "v1", title="T", cover_image=b"img", request_options=options
+            )
+        )
+        boundary = api.last.headers["content-type"].split("boundary=")[1]
+        assert boundary.encode() in api.last.content
+        assert b'name="title"' in api.last.content
+        assert b'name="cover_image"' not in api.last.content
