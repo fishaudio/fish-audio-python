@@ -191,6 +191,85 @@ def escape_mdx(content: str) -> str:
     return "\n".join(out)
 
 
+_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
+_PLAIN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_FRAGMENT_LINK = re.compile(r"\]\(#([^)\s]+)\)")
+
+
+def _heading_text(heading: str) -> str:
+    """The text of a Markdown heading, without code-span, link and emphasis marks."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+    return re.sub(r"`|\*+|(?<!\w)_+|_+(?!\w)", "", text).strip()
+
+
+def github_slug(heading: str) -> str:
+    """
+    The id GitHub gives a heading: lower case, every character that is not a
+    letter, digit, ``_``, ``-`` or space dropped, each space made ``-``.
+    "Upgrading from 2025.x" -> "upgrading-from-2025x".
+    """
+    text = _heading_text(heading).lower()
+    return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+
+
+def mintlify_slug(heading: str) -> str:
+    """
+    The id docs.fish.audio (Mintlify) gives a heading: lower case, each run of
+    characters that are not a letter, digit, ``_`` or apostrophe made one
+    ``-``, with none at the ends; an apostrophe is kept as ``’``.
+    "Upgrading from 2025.x" -> "upgrading-from-2025-x",
+    "Agent events: `agent-event`" -> "agent-events-agent-event".
+    Read from the ids on the live site, 2026-12.
+    """
+    text = _heading_text(heading).lower().replace("'", "’")
+    return re.sub(r"[^\w’]+", "-", text).strip("-")
+
+
+def headings(content: str) -> list[str]:
+    """The ATX headings of a Markdown page, leaving out ``#`` lines in code blocks."""
+    found: list[str] = []
+    fence: str | None = None
+    for line in content.split("\n"):
+        m = _PLAIN_FENCE.match(line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+            elif h := _HEADING.match(line):
+                found.append(h.group(2))
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+            fence = None
+    return found
+
+
+def fragment_links_to_mintlify(content: str) -> str:
+    """
+    Point the page's own ``](#heading)`` links at the ids the docs site gives.
+
+    The guide (docs/guide.md) is read on GitHub and on docs.fish.audio, and the
+    two give some headings different ids: "Upgrading from 2025.x" is
+    ``#upgrading-from-2025x`` on GitHub and ``#upgrading-from-2025-x`` on the
+    docs site. The guide links by the GitHub id; here each such link becomes
+    the docs site's id of the same heading. A link to no heading of the page
+    stops the copy, so a broken link does not reach the site.
+
+    Args:
+        content: Markdown content whose fragment links use GitHub ids
+
+    Returns:
+        Content whose fragment links use the docs site's ids
+
+    Raises:
+        ValueError: A fragment link names no heading of the page
+    """
+    ids = {github_slug(h): mintlify_slug(h) for h in headings(content)}
+    missing = sorted({f for f in _FRAGMENT_LINK.findall(content) if f not in ids})
+    if missing:
+        raise ValueError(
+            "links to no heading of the page: " + ", ".join(f"#{f}" for f in missing)
+        )
+    return _FRAGMENT_LINK.sub(lambda m: f"](#{ids[m.group(1)]})", content)
+
+
 def copy_file_with_extension_change(
     source: Path, dest_dir: Path, new_extension: str = ".mdx"
 ) -> None:
@@ -293,7 +372,7 @@ def copy_docs(sdk_root: Path, docs_root: Path) -> None:
         index_file,
         python_sdk_dir,
         lambda content: add_frontmatter(
-            html_comments_to_mdx(escape_mdx(content)),
+            html_comments_to_mdx(escape_mdx(fragment_links_to_mintlify(content))),
             title="Overview",
             description="Fish Audio Python SDK for text-to-speech and voice cloning",
             icon="python",
