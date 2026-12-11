@@ -1,4 +1,4 @@
-"""A credential in a response (signed URL, token, secret) is masked when the
+"""A credential in a response (signed URL, token, secret, header values) is masked when the
 model is printed or logged, and kept for the caller."""
 
 import copy
@@ -9,10 +9,13 @@ import pickle
 from fishaudio.core.models import HIDDEN
 from fishaudio.types.agents import (
     AgentBackgroundSoundPreview,
+    AgentLLMCustomConfigRedacted,
     AgentSessionListenToken,
     AgentSessionRecording,
     AgentSessionToken,
     AgentToolSigningSecret,
+    AgentToolTestResult,
+    ToolHeader,
 )
 
 URL = "https://r2.test/a.ogg?X-Amz-Signature=secret1"
@@ -98,3 +101,47 @@ def test_a_listen_token_is_masked():
         assert f"token='{HIDDEN}'" in text
         assert "livekit_url='wss://lk.test'" in text
     assert listen.token == "eyJ.secret4"
+
+
+def test_header_values_are_masked_and_their_names_shown(caplog):
+    llm = AgentLLMCustomConfigRedacted.model_validate(
+        {
+            "base_url": "https://llm.test/v1",
+            "model": "m",
+            "api_key": None,
+            "headers": {"x-vercel-protection-bypass": "bypass-secret5"},
+        }
+    )
+    header = ToolHeader.model_validate(
+        {"name": "x-tenant", "kind": "custom", "value": "tenant-secret6"}
+    )
+    written_only = ToolHeader.model_validate(
+        {"name": "Authorization", "kind": "authorization_bearer", "has_secret": True}
+    )
+    result = AgentToolTestResult.model_validate(
+        {
+            "status_code": 200,
+            "latency_ms": 5,
+            "response_headers": {"set-cookie": "sid=secret7"},
+        }
+    )
+
+    for model in (llm, header, result):
+        for text in (repr(model), str(model)):
+            assert "secret" not in text.replace("has_secret", "")
+    assert f"headers={{'x-vercel-protection-bypass': '{HIDDEN}'}}" in repr(llm)
+    assert f"value='{HIDDEN}'" in repr(header)
+    assert "name='x-tenant'" in repr(header)
+    assert "value=None" in repr(written_only)
+    assert f"response_headers={{'set-cookie': '{HIDDEN}'}}" in repr(result)
+    with caplog.at_level(logging.INFO):
+        logging.getLogger("app").info("%s %r %s", llm, header, result)
+    assert "secret5" not in caplog.text and "secret7" not in caplog.text
+
+    assert llm.headers == {"x-vercel-protection-bypass": "bypass-secret5"}
+    assert header.value == "tenant-secret6"
+    assert result.response_headers == {"set-cookie": "sid=secret7"}
+    assert llm.to_dict()["headers"] == {"x-vercel-protection-bypass": "bypass-secret5"}
+    assert json.loads(result.model_dump_json())["response_headers"] == {
+        "set-cookie": "sid=secret7"
+    }
