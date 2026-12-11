@@ -4,6 +4,7 @@ Each sends on the wire what it sent through ``request()`` in release 1.14.0
 
 from __future__ import annotations
 
+import inspect
 import io
 import warnings
 from typing import TYPE_CHECKING, Any, Callable, Optional
@@ -20,6 +21,7 @@ from fishaudio import (
     FishAudio,
     RequestOptions,
 )
+from fishaudio.resources.asr import _asr_field
 
 from . import writes_before_move as before
 from .test_moved_calls import VOICE
@@ -34,7 +36,7 @@ Answer = Callable[[httpx.Request], httpx.Response]
 
 def _ok(request: httpx.Request) -> httpx.Response:
     if request.url.path.endswith("/v1/asr"):
-        return httpx.Response(200, json=ASR)
+        return httpx.Response(200, json=ASR, headers={"x-fish-trace-id": "t-asr"})
     if request.method == "POST":
         return httpx.Response(200, json=VOICE)
     return httpx.Response(200)
@@ -281,9 +283,12 @@ async def _call(call: str, run: str, client: Any, options: Any, kwargs: dict) ->
 async def _try(call: str, run: str, client: Any, options: Any, kwargs: dict) -> Any:
     """What the call returned, or the class and text of what it raised."""
     try:
-        return ("returned", await _call(call, run, client, options, kwargs))
+        result = await _call(call, run, client, options, kwargs)
     except Exception as e:  # noqa: BLE001 - compared, not handled
         return ("raised", type(e), str(e))
+    # The response headers of a result are not part of its equality.
+    headers = getattr(result, "headers", None)
+    return ("returned", result, dict(headers) if headers is not None else None)
 
 
 def _outcome(run: Callable[[], Any]) -> Any:
@@ -425,18 +430,52 @@ async def test_a_moved_write_is_never_sent_again(
         assert len(sent) == 1
 
 
+# Every httpx error raised for an attempt that got no response, and whether
+# the request may have reached the API.
+REACHED = {
+    httpx.ReadError: True,
+    httpx.WriteError: True,
+    httpx.CloseError: True,
+    httpx.RemoteProtocolError: True,
+    httpx.ReadTimeout: True,
+    httpx.WriteTimeout: True,
+    httpx.ConnectError: False,
+    httpx.ConnectTimeout: False,
+    httpx.PoolTimeout: False,
+    httpx.ProxyError: False,
+    httpx.UnsupportedProtocol: False,
+    httpx.LocalProtocolError: False,
+}
+
+
+def test_every_transport_error_is_classified() -> None:
+    """Each class of httpx's own that a failed attempt raises, the most
+    specific ones (the SDK's catchable copies left out)."""
+    kinds = {
+        kind
+        for kind in vars(httpx).values()
+        if isinstance(kind, type) and issubclass(kind, httpx.TransportError)
+    }
+    leaves = {
+        k for k in kinds if not any(o is not k and issubclass(o, k) for o in kinds)
+    }
+    assert leaves == set(REACHED)
+
+
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 @pytest.mark.parametrize(
     ("failure", "error", "note"),
     [
-        (httpx.ReadError("Server disconnected."), APIConnectionError, True),
-        (httpx.RemoteProtocolError("Server disconnected"), APIConnectionError, True),
-        (httpx.ReadTimeout("The read operation timed out"), APITimeoutError, True),
-        (httpx.WriteTimeout(""), APITimeoutError, True),
-        (httpx.ConnectError("refused"), APIConnectionError, False),
-        (httpx.ConnectTimeout("slow"), APITimeoutError, False),
+        (
+            kind("Server disconnected."),
+            APITimeoutError
+            if issubclass(kind, httpx.TimeoutException)
+            else APIConnectionError,
+            reached,
+        )
+        for kind, reached in REACHED.items()
     ],
-    ids=["lost", "protocol", "read timeout", "write timeout", "refused", "connect"],
+    ids=[kind.__name__ for kind in REACHED],
 )
 @pytest.mark.parametrize("call", CALLS)
 async def test_a_moved_write_says_it_may_have_been_processed(
@@ -487,8 +526,8 @@ def test_a_path_is_not_taken_as_a_voice_file(tmp_path: pathlib.Path) -> None:
     [
         {"body": {"a": 1}, "msgpack": {"a": 1}},
         {"form": {"a": 1}, "msgpack": {"a": 1}},
-        {"files": [("f", b"x")], "msgpack": {"a": 1}},
-        {"body": {"a": 1}, "files": [("f", b"x")]},
+        {"parts": [("f", b"x")], "msgpack": {"a": 1}},
+        {"body": {"a": 1}, "parts": [("f", b"x")]},
     ],
 )
 def test_a_request_has_one_body(bodies: dict) -> None:
@@ -536,3 +575,62 @@ async def test_an_operation_header_has_one_value_per_name() -> None:
     for request in sent:
         assert request.headers.get_list("content-type") == ["application/x-msgpack"]
         assert request.headers.get_list("model") == ["n"]
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+async def test_a_transcription_keeps_the_response_headers() -> None:
+    _, sync, a = _clients(_ok)
+    for client in (sync, a):
+        outcome = await _try("asr.transcribe", "new", client, None, {"audio": b"a"})
+        assert outcome[2]["x-fish-trace-id"] == "t-asr"
+
+
+async def test_the_model_warning_points_at_the_callers_line() -> None:
+    _, sync, a = _clients(_ok)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        line = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
+        sync.asr.transcribe(audio=b"a")
+        await a.asr.transcribe(audio=b"a", model="transcribe-1")
+    places = [(w.filename, w.lineno) for w in caught]
+    assert places[:2] == [(__file__, line), (__file__, line + 1)]
+
+
+@pytest.mark.parametrize("retry", ["read", "idempotency"])
+async def test_a_messagepack_body_is_packed_once(retry: str) -> None:
+    """Every attempt sends the same bytes; a file among the additional body
+    fields is read once."""
+    answers: list[Any] = []
+    sent, sync, a = _clients(lambda _: answers.pop(0))
+    for wrapper in (sync._client_wrapper, a._client_wrapper):
+        answers[:] = [
+            httpx.Response(503, headers={"Retry-After": "0"}),
+            httpx.Response(200),
+        ]
+        options = RequestOptions(additional_body_params={"audio": io.BytesIO(b"real")})
+        result = wrapper.send(
+            "POST",
+            "/v1/asr",
+            msgpack={"audio": b"orig", "n": 1},
+            msgpack_field=_asr_field,
+            retry=retry,
+            request_options=options,
+        )
+        if hasattr(result, "__await__"):
+            await result
+    assert len(sent) == 4
+    bodies = {request.content for request in sent}
+    assert len(bodies) == 1
+    assert ormsgpack.unpackb(bodies.pop()) == {"audio": b"real", "n": 1}
+
+
+@pytest.mark.parametrize(
+    "files", [[("source", "README.md")], [("source", b"raw")], (("s", b"x"),)]
+)
+async def test_client_request_takes_files_only_by_field(files: Any) -> None:
+    sent, sync, a = _clients(_ok)
+    with pytest.raises(TypeError, match="files takes a mapping"):
+        sync.request("POST", "/v1/x", files=files)
+    with pytest.raises(TypeError, match="files takes a mapping"):
+        await a.request("POST", "/v1/x", files=files)
+    assert sent == []

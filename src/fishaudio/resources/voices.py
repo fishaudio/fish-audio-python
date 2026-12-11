@@ -181,7 +181,8 @@ class VoicesClient:
         The SDK never sends it again itself, also not after a lost connection,
         408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
         may have processed it. An ``httpx_client`` of your own that follows
-        redirects or runs an auth flow can still send it again below the SDK.
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
 
         Args:
             title: Voice model name
@@ -236,7 +237,7 @@ class VoicesClient:
             "POST",
             "/model",
             form=data,
-            files=files,
+            parts=files,
             retry="never",
             request_options=request_options,
         )
@@ -260,7 +261,8 @@ class VoicesClient:
         The SDK never sends it again itself, also not after a lost connection,
         408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
         may have processed it. An ``httpx_client`` of your own that follows
-        redirects or runs an auth flow can still send it again below the SDK.
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
 
         Args:
             voice_id: Voice model ID
@@ -303,7 +305,7 @@ class VoicesClient:
             path_params={"voice_id": voice_id},
             form=data,
             # Without a cover image the form is sent urlencoded.
-            files=files if files else None,
+            parts=files if files else None,
             retry="never",
             request_options=request_options,
         )
@@ -321,7 +323,8 @@ class VoicesClient:
         The SDK never sends it again itself, also not after a lost connection,
         408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
         may have processed it. An ``httpx_client`` of your own that follows
-        redirects or runs an auth flow can still send it again below the SDK.
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
 
         Args:
             voice_id: Voice model ID
@@ -444,7 +447,7 @@ class AsyncVoicesClient:
             "POST",
             "/model",
             form=data,
-            files=files,
+            parts=files,
             retry="never",
             request_options=request_options,
         )
@@ -482,7 +485,7 @@ class AsyncVoicesClient:
             path_params={"voice_id": voice_id},
             form=data,
             # Without a cover image the form is sent urlencoded.
-            files=files if files else None,
+            parts=files if files else None,
             retry="never",
             request_options=request_options,
         )

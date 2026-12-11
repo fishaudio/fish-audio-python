@@ -76,11 +76,11 @@ MsgpackField = Callable[[str, Any], Any]
 returns the value to send, or raises TypeError."""
 
 
-Files = Union[Mapping[str, Any], Sequence[tuple[str, Any]]]
-"""The files of a multipart form for ``send``: by field name, one named file
-each (``FileInput``), or as ``(field, file)`` pairs in order, where a field may
-repeat and each file is sent as httpx takes it (bytes without a name are sent
-as ``upload``)."""
+Parts = Sequence[tuple[str, Any]]
+"""The files of a multipart form for ``send(parts=...)``, as ``(field, file)``
+pairs in order: a field may repeat and each file is sent as httpx takes it
+(bytes without a name are sent as ``upload``). Only the SDK's own calls that
+sent such a form before the shared core use it; ``files`` checks each file."""
 
 _STATUS_ERRORS: dict[int, type[APIError]] = {
     400: BadRequestError,
@@ -1042,7 +1042,8 @@ class BaseClientWrapper:
         query: Optional[Mapping[str, Any]],
         body: Any,
         form: Optional[Mapping[str, Any]],
-        files: Optional[Files],
+        files: Optional[Mapping[str, Any]],
+        parts: Optional[Parts],
         msgpack: Optional[Mapping[str, Any]],
         msgpack_field: Optional[MsgpackField],
         headers: Optional[Mapping[str, str]],
@@ -1051,12 +1052,20 @@ class BaseClientWrapper:
         timeout: Optional[float],
         default_timeout: httpx.Timeout,
         request_options: Optional[RequestOptions],
-    ) -> tuple[str, dict[str, Any]]:
-        """The path and the ``request`` arguments of every attempt of a
-        ``send``."""
+    ) -> tuple[str, dict[str, Any], Optional[RequestOptions]]:
+        """The path, the ``request`` arguments and the request options of
+        every attempt of a ``send``."""
         if body is OMIT:
             body = None
-        kinds = [body is not None, form is not None or files is not None]
+        if files is not None and not isinstance(files, Mapping):
+            raise TypeError(
+                "files takes a mapping of form field to file, such as "
+                '{"source": ("faq.md", content)}'
+            )
+        kinds = [
+            body is not None,
+            form is not None or files is not None or parts is not None,
+        ]
         if sum(kinds) + (msgpack is not None) > 1:
             raise TypeError("A request has one body: JSON, a form or MessagePack")
         operation_headers: dict[str, str] = {}
@@ -1071,20 +1080,23 @@ class BaseClientWrapper:
         if form is not None:
             # A form has no null: None is not sent.
             kwargs["data"] = _given(form, none=False)
-        if isinstance(files, Mapping):
+        if files is not None:
             kwargs["files"] = {
                 name: _file_part(file)
                 for name, file in _given(files, none=False).items()
             }
-        elif files is not None:
+        elif parts is not None:
             # Parts in order, a name may repeat; each file as httpx takes it.
-            kwargs["files"] = list(files)
+            kwargs["files"] = list(parts)
         if msgpack is not None:
-            # Packed by request(), with the additional body fields over its
-            # top-level fields, each encoded by ``msgpack_field``.
-            kwargs["msgpack"] = dict(msgpack)
-            kwargs["msgpack_field"] = msgpack_field
+            # Packed once, with the additional body fields over its top-level
+            # fields, so that every attempt sends the same bytes and a file
+            # among those fields is read once.
+            kwargs["content"] = _msgpack_body(
+                dict(msgpack), msgpack_field, request_options
+            )
             operation_headers["Content-Type"] = "application/msgpack"
+            request_options = _without_body_params(request_options)
         for name, value in (headers or {}).items():
             _set_header(operation_headers, name, value)
         if retry == "idempotency":
@@ -1101,7 +1113,19 @@ class BaseClientWrapper:
             limits = default_timeout.as_dict()
             if limits["read"] is not None and limits["read"] < timeout:
                 kwargs["timeout"] = httpx.Timeout(**{**limits, "read": timeout})
-        return _fill_path(path, path_params or {}), kwargs
+        return _fill_path(path, path_params or {}), kwargs, request_options
+
+
+def _without_body_params(
+    request_options: Optional[RequestOptions],
+) -> Optional[RequestOptions]:
+    """``request_options`` without its additional body fields, once they are
+    in the body."""
+    if request_options is None or not request_options.additional_body_params:
+        return request_options
+    options = copy.copy(request_options)
+    options.additional_body_params = {}
+    return options
 
 
 def _set_header(headers: dict[str, str], name: str, value: str) -> None:
@@ -1230,7 +1254,17 @@ _NOT_SENT = (
     httpx.ConnectTimeout,
     httpx.PoolTimeout,
     httpx.ProxyError,
+    # The URL has no scheme httpx can send to: no connection is opened.
+    httpx.UnsupportedProtocol,
+    # The client refused to send what it built, such as a header name that
+    # is not one. The request line and headers go first, so the API cannot
+    # have a whole request; only a body longer than its declared length,
+    # which the SDK's own bodies are not, fails after it is written.
+    httpx.LocalProtocolError,
 )
+"""The httpx errors for an attempt that did not reach the API. Every other
+TransportError (ReadError, WriteError, CloseError, RemoteProtocolError,
+ReadTimeout, WriteTimeout) may follow a request the API received."""
 
 
 def _without_body(response: httpx.Response) -> httpx.Response:
@@ -1418,7 +1452,8 @@ class ClientWrapper(BaseClientWrapper):
         query: Optional[Mapping[str, Any]] = None,
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
-        files: Optional[Files] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        parts: Optional[Parts] = None,
         msgpack: Optional[Mapping[str, Any]] = None,
         msgpack_field: Optional[MsgpackField] = None,
         headers: Optional[Mapping[str, str]] = None,
@@ -1438,7 +1473,8 @@ class ClientWrapper(BaseClientWrapper):
             body: JSON body. At its top level OMIT is not sent; None is null
             form: Form fields. OMIT and None are not sent; a list is sent
                 as one field per item
-            files: Files of a multipart form (``Files``)
+            files: Files of a multipart form, by field, each with its name
+            parts: Files of a multipart form in order (``Parts``)
             msgpack: MessagePack body, with the additional body fields of
                 ``request_options`` over its top-level fields
             msgpack_field: Encodes one additional field of ``msgpack``
@@ -1455,13 +1491,14 @@ class ClientWrapper(BaseClientWrapper):
         """
         options = as_request_options(request_options)
         operation = path
-        path, kwargs = self._prepare_send(
+        path, kwargs, options = self._prepare_send(
             path,
             path_params=path_params,
             query=query,
             body=body,
             form=form,
             files=files,
+            parts=parts,
             msgpack=msgpack,
             msgpack_field=msgpack_field,
             headers=headers,
@@ -1632,7 +1669,8 @@ class AsyncClientWrapper(BaseClientWrapper):
         query: Optional[Mapping[str, Any]] = None,
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
-        files: Optional[Files] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        parts: Optional[Parts] = None,
         msgpack: Optional[Mapping[str, Any]] = None,
         msgpack_field: Optional[MsgpackField] = None,
         headers: Optional[Mapping[str, str]] = None,
@@ -1652,7 +1690,8 @@ class AsyncClientWrapper(BaseClientWrapper):
             body: JSON body. At its top level OMIT is not sent; None is null
             form: Form fields. OMIT and None are not sent; a list is sent
                 as one field per item
-            files: Files of a multipart form (``Files``)
+            files: Files of a multipart form, by field, each with its name
+            parts: Files of a multipart form in order (``Parts``)
             msgpack: MessagePack body, with the additional body fields of
                 ``request_options`` over its top-level fields
             msgpack_field: Encodes one additional field of ``msgpack``
@@ -1669,13 +1708,14 @@ class AsyncClientWrapper(BaseClientWrapper):
         """
         options = as_request_options(request_options)
         operation = path
-        path, kwargs = self._prepare_send(
+        path, kwargs, options = self._prepare_send(
             path,
             path_params=path_params,
             query=query,
             body=body,
             form=form,
             files=files,
+            parts=parts,
             msgpack=msgpack,
             msgpack_field=msgpack_field,
             headers=headers,

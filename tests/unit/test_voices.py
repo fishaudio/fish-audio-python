@@ -143,5 +143,5 @@ class TestVoicesClient:
         assert call_args[0][1] == "/model"
         # Check that the form and files were passed
         assert "form" in call_args[1]
-        assert call_args[1]["files"] == [("voices", b"audio1"), ("voices", b"audio2")]
+        assert call_args[1]["parts"] == [("voices", b"audio1"), ("voices", b"audio2")]
         assert call_args[1]["retry"] == "never"
