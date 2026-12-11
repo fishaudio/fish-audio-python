@@ -754,8 +754,8 @@ def _body_error(
 ) -> APIConnectionError:
     """The error for a connection that broke or timed out while the body of
     ``response`` was read: ``_transport_error``, with the response's trace
-    id, and for a write the note that the API may have processed it, as a
-    write whose body ``request()`` reads gets from ``send()``."""
+    id, and for a write the sentence of its kind of call (``_lost.note``), as
+    a write whose body ``request()`` reads gets from ``send()``."""
     mapped = _transport_error(error)
     _stamp_trace_id(mapped, response.headers)
     request = response.request
@@ -840,7 +840,9 @@ def iter_body(response: httpx.Response) -> _Body:
     """The body of a response that ``send(stream=True)`` returned, each chunk
     as soon as httpx reads it (no empty chunk). The wait for the next bytes is
     limited by the read timeout of the request, not the whole body. A
-    connection that breaks or times out raises ``_body_error``. The response
+    connection that breaks raises ``APIConnectionError``, one that times out
+    ``APITimeoutError``; for a write whose request may have reached the API,
+    the message ends with the sentence of its kind of call. The response
     is closed when the body ends, an error is raised, or the iterator is
     closed, also before its first read. An iterator that is dropped unread
     without ``close()`` leaves the response open, as before: closing it from a

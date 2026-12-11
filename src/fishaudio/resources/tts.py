@@ -273,8 +273,10 @@ class TTSClient:
                 (``APITimeoutError``) before the answer, raised by this call;
                 or it broke or timed out between chunks, raised while you
                 iterate the stream or call ``collect()``. When the request may
-                have reached the API, the message says that the API may have
-                processed it.
+                have reached the API, the message ends with "The API may have
+                generated the audio; sending it again is safe, but may bill it
+                twice." Audio you read before a break is yours; ``collect()``
+                raises and drops it.
 
         Example:
             ```python
@@ -357,7 +359,8 @@ class TTSClient:
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the
-                message says that the API may have processed it.
+                message ends with "The API may have generated the audio;
+                sending it again is safe, but may bill it twice."
 
         Example:
             ```python
@@ -442,8 +445,10 @@ class TTSClient:
                 (``APITimeoutError``) before the answer, raised by this call;
                 or it broke or timed out between chunks, raised while you
                 iterate the stream or call ``collect()``. When the request may
-                have reached the API, the message says that the API may have
-                processed it.
+                have reached the API, the message ends with "The API may have
+                generated the audio; sending it again is safe, but may bill it
+                twice." Audio you read before a break is yours; ``collect()``
+                raises and drops it.
             FishAudioError: The server reported an error inside the stream,
                 or sent an event the SDK cannot read; raised while you iterate
                 the stream or call ``collect()``, with the trace id.
@@ -549,7 +554,8 @@ class TTSClient:
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the
-                message says that the API may have processed it.
+                message ends with "The API may have generated the audio;
+                sending it again is safe, but may bill it twice."
             FishAudioError: The server reported an error inside the stream,
                 or sent an event the SDK cannot read, with the trace id.
 
@@ -847,8 +853,10 @@ class AsyncTTSClient:
                 (``APITimeoutError``) before the answer, raised by this call;
                 or it broke or timed out between chunks, raised while you
                 iterate the stream or call ``collect()``. When the request may
-                have reached the API, the message says that the API may have
-                processed it.
+                have reached the API, the message ends with "The API may have
+                generated the audio; sending it again is safe, but may bill it
+                twice." Audio you read before a break is yours; ``collect()``
+                raises and drops it.
 
         Example:
             ```python
@@ -932,7 +940,8 @@ class AsyncTTSClient:
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the
-                message says that the API may have processed it.
+                message ends with "The API may have generated the audio;
+                sending it again is safe, but may bill it twice."
 
         Example:
             ```python
@@ -1018,8 +1027,10 @@ class AsyncTTSClient:
                 (``APITimeoutError``) before the answer, raised by this call;
                 or it broke or timed out between chunks, raised while you
                 iterate the stream or call ``collect()``. When the request may
-                have reached the API, the message says that the API may have
-                processed it.
+                have reached the API, the message ends with "The API may have
+                generated the audio; sending it again is safe, but may bill it
+                twice." Audio you read before a break is yours; ``collect()``
+                raises and drops it.
             FishAudioError: The server reported an error inside the stream,
                 or sent an event the SDK cannot read; raised while you iterate
                 the stream or call ``collect()``, with the trace id.
@@ -1129,7 +1140,8 @@ class AsyncTTSClient:
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the
-                message says that the API may have processed it.
+                message ends with "The API may have generated the audio;
+                sending it again is safe, but may bill it twice."
             FishAudioError: The server reported an error inside the stream,
                 or sent an event the SDK cannot read, with the trace id.
 

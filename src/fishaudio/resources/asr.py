@@ -210,6 +210,11 @@ class ASRClient:
         redirects, runs an auth flow or has a transport that retries can still
         send it again below the SDK.
 
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have transcribed the audio; sending it again
+        is safe, but may bill it twice."
+
         Args:
             audio: Audio file bytes
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
@@ -506,6 +511,11 @@ class AsyncASRClient:
         may have processed it. An ``httpx_client`` of your own that follows
         redirects, runs an auth flow or has a transport that retries can still
         send it again below the SDK.
+
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have transcribed the audio; sending it again
+        is safe, but may bill it twice."
 
         Args:
             audio: Audio file bytes

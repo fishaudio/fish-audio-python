@@ -184,6 +184,11 @@ class VoicesClient:
         redirects, runs an auth flow or has a transport that retries can still
         send it again below the SDK.
 
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have created the voice: list your voices
+        before you create it again, or you may get two."
+
         Args:
             title: Voice model name
             voices: List of audio file bytes for training
@@ -264,6 +269,11 @@ class VoicesClient:
         redirects, runs an auth flow or has a transport that retries can still
         send it again below the SDK.
 
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have applied the change; sending it again is
+        safe."
+
         Args:
             voice_id: Voice model ID
             title: New title
@@ -325,6 +335,11 @@ class VoicesClient:
         may have processed it. An ``httpx_client`` of your own that follows
         redirects, runs an auth flow or has a transport that retries can still
         send it again below the SDK.
+
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "It may already be deleted; sending it again is safe, and
+        returns 404 if it was."
 
         Args:
             voice_id: Voice model ID
