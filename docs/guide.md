@@ -510,7 +510,7 @@ session = agents.sessions.create(agent_id=agent_id)
 for_browser = session.to_dict()  # give this to the browser SDK to join
 ```
 
-Printing a response shows its credentials (a session's `token`, a signed URL, a new signing secret) as `**********`, so they stay out of what you log; the attribute, `to_dict()` and `model_dump()` give the value. A logger that reads the fields or dumps the model itself still records it.
+Printing a response shows its credentials (a session's `token`, a signed URL, a new signing secret, the values of stored or received headers) as `**********`, with header names kept, so they stay out of what you log; the attribute, `to_dict()` and `model_dump()` give the value. A logger that reads the fields or dumps the model itself still records it. A credential placed in a URL's query (a tool's `url`, a custom LLM's `base_url`) is printed with the URL, and a tool test's `response_body` is printed as received.
 
 When the conversation is over, end the session and delete the agent. A session ended before anyone joined is cancelled.
 

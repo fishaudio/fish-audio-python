@@ -428,7 +428,7 @@ class AgentTransferDestination(APIModel):
     `auth_username` and `auth_password` for credentials and `headers` for SIP headers.
     Dynamic variables are not supported in the URI.
     """
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     SIP destinations only: custom SIP headers sent with the transferred call, as an
     object of header names and values, up to 20. A name starts with `X-` followed by
@@ -950,7 +950,7 @@ class AgentLLMCustomConfigRedacted(APIModel):
     base_url: str
     model: str
     api_key: Any = None
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
 
 
 class AgentLLMParallel(APIModel):
@@ -2476,7 +2476,7 @@ class AgentTransferDestinationPatch(APIModel):
     `auth_username` and `auth_password` for credentials and `headers` for SIP headers.
     Dynamic variables are not supported in the URI.
     """
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     SIP destinations only: custom SIP headers sent with the transferred call, as an
     object of header names and values, up to 20. A name starts with `X-` followed by
@@ -2551,7 +2551,7 @@ class AgentTransferDestinationPatch(APIModel):
     same SIP URI) while it stays a warm SIP destination on the same host and port, and
     loses them otherwise.
     """
-    auth_password: Optional[str] = None
+    auth_password: Optional[str] = Field(default=None, repr=False)
     """
     Write-only digest password that goes with `auth_username`. It is stored encrypted
     and no response ever returns it. Omit it, or send an empty string, to keep the
@@ -2773,7 +2773,7 @@ class AgentToolsPatch(APIModel):
 
 class ConversationInitWebhookPayload(APIModel):
     url: str
-    secret: Optional[str] = None
+    secret: Optional[str] = Field(default=None, repr=False)
     """
     Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
     report `has_secret` instead of the value. Omit it (or send null) to keep the secret
@@ -2796,7 +2796,7 @@ class ConversationInitWebhookPayload(APIModel):
 
 class PostCallWebhookPayload(APIModel):
     url: str
-    secret: Optional[str] = None
+    secret: Optional[str] = Field(default=None, repr=False)
     """
     Optional HMAC-SHA256 signing secret (X-Fish-Webhook-Signature). Write-only: reads
     report `has_secret` instead of the value. Omit it (or send null) to keep the secret
@@ -2941,12 +2941,12 @@ class AgentContextPatch(APIModel):
 class AgentLLMCustomConfig(APIModel):
     base_url: str
     model: str
-    api_key: Optional[str] = None
+    api_key: Optional[str] = Field(default=None, repr=False)
     """
     Sent to your endpoint as the Authorization bearer token; write-only, reads return
     null. Required when introducing `custom`; omit to keep the stored key when updating.
     """
-    headers: Optional[dict[str, str]] = None
+    headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     Extra headers sent on every request to your endpoint, such as
     `x-vercel-protection-bypass`. Reads return the stored map. Omit to keep the stored
@@ -3981,7 +3981,7 @@ class AgentWebhookArgumentPayload(APIModel):
 class ToolHeader(APIModel):
     name: str
     kind: Union[Literal["custom", "authorization_bearer", "authorization_basic"], str]
-    value: Optional[str] = None
+    value: Optional[str] = Field(default=None, repr=False)
     """
     Header value; null for write-only headers: the credential kinds
     (authorization_bearer / authorization_basic) and custom headers whose name looks
@@ -4143,7 +4143,7 @@ class AgentToolTestResult(APIModel):
     """Time from sending the request to the response, in milliseconds."""
     response_body: Optional[str] = None
     """Response body as text, cut to a size limit (see `response_truncated`)."""
-    response_headers: Optional[dict[str, str]] = None
+    response_headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """Response headers from your endpoint."""
     response_truncated: Optional[bool] = None
     """
@@ -4723,7 +4723,7 @@ class PhoneNumber(APIModel):
     """
     Imported `sip` numbers: the termination digest username. Passwords are never echoed.
     """
-    termination_headers: Optional[dict[str, str]] = None
+    termination_headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     Imported `sip` numbers: custom SIP headers added to every outbound INVITE through
     the termination.
@@ -4820,7 +4820,7 @@ class PhoneNumberSummary(APIModel):
     """
     Imported `sip` numbers: the termination digest username. Passwords are never echoed.
     """
-    termination_headers: Optional[dict[str, str]] = None
+    termination_headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     Imported `sip` numbers: custom SIP headers added to every outbound INVITE through
     the termination.
@@ -4881,7 +4881,7 @@ class WhatsAppAccount(APIModel):
     The callback URL to enter in your Meta app's WhatsApp webhook settings. Empty (`""`)
     when this deployment has no public origin configured.
     """
-    webhook_verify_token: str
+    webhook_verify_token: str = Field(repr=False)
     """
     The verify token to enter next to the callback URL in your Meta app's webhook
     settings. Not a secret of the platform: it is the handshake value Meta sends back.
