@@ -49,7 +49,7 @@ class TestASRClient:
         """Test basic transcription."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         result = asr_client.transcribe(audio=b"fake_audio")
 
@@ -60,11 +60,11 @@ class TestASRClient:
         assert result.language_code is None
         assert result.speaker_turns is None
 
-        mock_client_wrapper.request.assert_called_once()
-        call_args = mock_client_wrapper.request.call_args
+        mock_client_wrapper.send.assert_called_once()
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[0][0] == "POST"
         assert call_args[0][1] == "/v1/asr"
-        assert call_args[1]["headers"]["Content-Type"] == "application/msgpack"
+        assert call_args[1]["retry"] == "never"
 
         payload = call_args[1]["msgpack"]
         assert payload["audio"] == b"fake_audio"
@@ -77,11 +77,11 @@ class TestASRClient:
         """Test transcription with language specified."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         asr_client.transcribe(audio=b"fake_audio", language="en")
 
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["language"] == "en"
 
@@ -91,11 +91,11 @@ class TestASRClient:
         """Test transcription with timestamps disabled."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         asr_client.transcribe(audio=b"fake_audio", include_timestamps=False)
 
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["ignore_timestamps"] is True
 
@@ -105,12 +105,12 @@ class TestASRClient:
         """Test transcription with custom request options."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         request_options = RequestOptions(timeout=60.0)
         asr_client.transcribe(audio=b"fake_audio", request_options=request_options)
 
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["request_options"] == request_options
 
     def test_transcribe_language_none(
@@ -119,11 +119,11 @@ class TestASRClient:
         """Test transcription with language explicitly set to None."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         asr_client.transcribe(audio=b"fake_audio", language=None)
 
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["language"] is None
 
@@ -133,7 +133,7 @@ class TestASRClient:
         """Test that a transcribe-1 response keeps its language fields."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_standard_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         result = asr_client.transcribe(audio=b"fake_audio")
 
@@ -150,7 +150,7 @@ class TestASRClient:
         """Test that a transcribe-1-pro response keeps request_id and speaker_turns."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_pro_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         request_options = RequestOptions(
             additional_headers={"model": "transcribe-1-pro"}
@@ -172,7 +172,7 @@ class TestASRClient:
         assert result.speaker_turns[1].start == 1.8
         assert result.speaker_turns[1].end == 3.1
 
-        call_args = mock_client_wrapper.request.call_args
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[1]["request_options"] is request_options
 
 
@@ -186,7 +186,7 @@ class TestAsyncASRClient:
         """Test basic transcription (async)."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         result = await async_asr_client.transcribe(audio=b"fake_audio")
 
@@ -197,8 +197,8 @@ class TestAsyncASRClient:
         assert result.language_code is None
         assert result.speaker_turns is None
 
-        async_mock_client_wrapper.request.assert_called_once()
-        call_args = async_mock_client_wrapper.request.call_args
+        async_mock_client_wrapper.send.assert_called_once()
+        call_args = async_mock_client_wrapper.send.call_args
         assert call_args[0][0] == "POST"
         assert call_args[0][1] == "/v1/asr"
 
@@ -214,11 +214,11 @@ class TestAsyncASRClient:
         """Test transcription with language specified (async)."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_asr_client.transcribe(audio=b"fake_audio", language="zh")
 
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["language"] == "zh"
 
@@ -229,11 +229,11 @@ class TestAsyncASRClient:
         """Test transcription with timestamps disabled (async)."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         await async_asr_client.transcribe(audio=b"fake_audio", include_timestamps=False)
 
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["ignore_timestamps"] is True
 
@@ -244,14 +244,14 @@ class TestAsyncASRClient:
         """Test transcription with custom request options (async)."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_response
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         request_options = RequestOptions(timeout=60.0)
         await async_asr_client.transcribe(
             audio=b"fake_audio", request_options=request_options
         )
 
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         assert call_args[1]["request_options"] == request_options
 
     @pytest.mark.asyncio
@@ -261,7 +261,7 @@ class TestAsyncASRClient:
         """Test that a transcribe-1 response keeps its language fields (async)."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_standard_response
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         result = await async_asr_client.transcribe(audio=b"fake_audio")
 
@@ -279,7 +279,7 @@ class TestAsyncASRClient:
         """Test that a transcribe-1-pro response keeps request_id and speaker_turns (async)."""
         mock_response = Mock()
         mock_response.json.return_value = sample_asr_pro_response
-        async_mock_client_wrapper.request = AsyncMock(return_value=mock_response)
+        async_mock_client_wrapper.send = AsyncMock(return_value=mock_response)
 
         request_options = RequestOptions(
             additional_headers={"model": "transcribe-1-pro"}
@@ -301,7 +301,7 @@ class TestAsyncASRClient:
         assert result.speaker_turns[0].start == 0.24
         assert result.speaker_turns[0].end == 1.2
 
-        call_args = async_mock_client_wrapper.request.call_args
+        call_args = async_mock_client_wrapper.send.call_args
         assert call_args[1]["request_options"] is request_options
 
 

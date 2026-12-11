@@ -9,7 +9,14 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
 from urllib.parse import quote
@@ -63,6 +70,17 @@ FileInput = Union[
 ]
 """A file to upload: a ``Path``, an open binary file, or a tuple of file name,
 content and optionally content type. The API needs the file's name."""
+
+MsgpackField = Callable[[str, Any], Any]
+"""Encodes one additional body field of a MessagePack body, by its name:
+returns the value to send, or raises TypeError."""
+
+
+Parts = Sequence[tuple[str, Any]]
+"""The files of a multipart form for ``send(parts=...)``, as ``(field, file)``
+pairs in order: a field may repeat and each file is sent as httpx takes it
+(bytes without a name are sent as ``upload``). Only the SDK's own calls that
+sent such a form before the shared core use it; ``files`` checks each file."""
 
 _STATUS_ERRORS: dict[int, type[APIError]] = {
     400: BadRequestError,
@@ -1025,6 +1043,10 @@ class BaseClientWrapper:
         body: Any,
         form: Optional[Mapping[str, Any]],
         files: Optional[Mapping[str, Any]],
+        parts: Optional[Parts],
+        msgpack: Optional[Mapping[str, Any]],
+        msgpack_field: Optional[MsgpackField],
+        headers: Optional[Mapping[str, str]],
         retry: Retry,
         idempotency_key: Optional[str],
         timeout: Optional[float],
@@ -1035,8 +1057,18 @@ class BaseClientWrapper:
         ``send``."""
         if body is OMIT:
             body = None
-        if body is not None and (form is not None or files is not None):
-            raise TypeError("A request has a JSON body or a form, not both")
+        if files is not None and not isinstance(files, Mapping):
+            raise TypeError(
+                "files takes a mapping of form field to file, such as "
+                '{"source": ("faq.md", content)}'
+            )
+        kinds = [
+            body is not None,
+            form is not None or files is not None or parts is not None,
+        ]
+        if sum(kinds) + (msgpack is not None) > 1:
+            raise TypeError("A request has one body: JSON, a form or MessagePack")
+        operation_headers: dict[str, str] = {}
         kwargs: dict[str, Any] = {}
         params = _given(query, none=False)
         if params:
@@ -1053,19 +1085,43 @@ class BaseClientWrapper:
                 name: _file_part(file)
                 for name, file in _given(files, none=False).items()
             }
+        elif parts is not None:
+            # Parts in order, a name may repeat; each file as httpx takes it.
+            kwargs["files"] = list(parts)
+        if msgpack is not None:
+            # Packed by request(), with the additional body fields over its
+            # top-level fields, each encoded by ``msgpack_field``. Known limit:
+            # packed again for each attempt, so with a retry class other than
+            # "never" a file among those fields would be read again (empty).
+            # No caller sends MessagePack with resends today.
+            kwargs["msgpack"] = dict(msgpack)
+            kwargs["msgpack_field"] = msgpack_field
+            operation_headers["Content-Type"] = "application/msgpack"
+        for name, value in (headers or {}).items():
+            _set_header(operation_headers, name, value)
         if retry == "idempotency":
             key = _idempotency_key(
                 idempotency_key,
                 request_options,
                 self.client.headers.get("Idempotency-Key"),
             )
-            kwargs["headers"] = {"Idempotency-Key": key}
+            _set_header(operation_headers, "Idempotency-Key", key)
+        if operation_headers:
+            kwargs["headers"] = operation_headers
         if timeout is not None:
             # For an operation slower than the client's default; never shorter.
             limits = default_timeout.as_dict()
             if limits["read"] is not None and limits["read"] < timeout:
                 kwargs["timeout"] = httpx.Timeout(**{**limits, "read": timeout})
         return _fill_path(path, path_params or {}), kwargs
+
+
+def _set_header(headers: dict[str, str], name: str, value: str) -> None:
+    """Set ``name`` in ``headers``, replacing it in any spelling: one value
+    per name."""
+    for given in [k for k in headers if k.lower() == name.lower()]:
+        del headers[given]
+    headers[name] = value
 
 
 def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[str, Any]:
@@ -1129,11 +1185,6 @@ def _fill_path(path: str, params: Mapping[str, Union[str, int]]) -> str:
     return path
 
 
-MsgpackField = Callable[[str, Any], Any]
-"""Encodes one additional body field of a MessagePack body, by its name:
-returns the value to send, or raises TypeError."""
-
-
 def _msgpack_body(
     payload: dict[str, Any],
     encode: Optional[MsgpackField],
@@ -1191,7 +1242,17 @@ _NOT_SENT = (
     httpx.ConnectTimeout,
     httpx.PoolTimeout,
     httpx.ProxyError,
+    # The URL has no scheme httpx can send to: no connection is opened.
+    httpx.UnsupportedProtocol,
+    # The client refused to send what it built, such as a header name that
+    # is not one. The request line and headers go first, so the API cannot
+    # have a whole request; only a body longer than its declared length,
+    # which the SDK's own bodies are not, fails after it is written.
+    httpx.LocalProtocolError,
 )
+"""The httpx errors for an attempt that did not reach the API. Every other
+TransportError (ReadError, WriteError, CloseError, RemoteProtocolError,
+ReadTimeout, WriteTimeout) may follow a request the API received."""
 
 
 def _without_body(response: httpx.Response) -> httpx.Response:
@@ -1380,6 +1441,10 @@ class ClientWrapper(BaseClientWrapper):
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, Any]] = None,
+        parts: Optional[Parts] = None,
+        msgpack: Optional[Mapping[str, Any]] = None,
+        msgpack_field: Optional[MsgpackField] = None,
+        headers: Optional[Mapping[str, str]] = None,
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
@@ -1394,8 +1459,15 @@ class ClientWrapper(BaseClientWrapper):
             path_params: The ids, by name
             query: Query parameters. OMIT and None are not sent
             body: JSON body. At its top level OMIT is not sent; None is null
-            form: Form fields. OMIT and None are not sent
-            files: Files of a multipart form
+            form: Form fields. OMIT and None are not sent; a list is sent
+                as one field per item
+            files: Files of a multipart form, by field, each with its name
+            parts: Files of a multipart form in order (``Parts``)
+            msgpack: MessagePack body, with the additional body fields of
+                ``request_options`` over its top-level fields
+            msgpack_field: Encodes one additional field of ``msgpack``
+            headers: Headers of the operation, such as ``model``; they win
+                over those of ``request_options``
             retry: When the request is sent again
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
@@ -1414,6 +1486,10 @@ class ClientWrapper(BaseClientWrapper):
             body=body,
             form=form,
             files=files,
+            parts=parts,
+            msgpack=msgpack,
+            msgpack_field=msgpack_field,
+            headers=headers,
             retry=retry,
             idempotency_key=idempotency_key,
             timeout=timeout,
@@ -1582,6 +1658,10 @@ class AsyncClientWrapper(BaseClientWrapper):
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, Any]] = None,
+        parts: Optional[Parts] = None,
+        msgpack: Optional[Mapping[str, Any]] = None,
+        msgpack_field: Optional[MsgpackField] = None,
+        headers: Optional[Mapping[str, str]] = None,
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
@@ -1596,8 +1676,15 @@ class AsyncClientWrapper(BaseClientWrapper):
             path_params: The ids, by name
             query: Query parameters. OMIT and None are not sent
             body: JSON body. At its top level OMIT is not sent; None is null
-            form: Form fields. OMIT and None are not sent
-            files: Files of a multipart form
+            form: Form fields. OMIT and None are not sent; a list is sent
+                as one field per item
+            files: Files of a multipart form, by field, each with its name
+            parts: Files of a multipart form in order (``Parts``)
+            msgpack: MessagePack body, with the additional body fields of
+                ``request_options`` over its top-level fields
+            msgpack_field: Encodes one additional field of ``msgpack``
+            headers: Headers of the operation, such as ``model``; they win
+                over those of ``request_options``
             retry: When the request is sent again
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
@@ -1616,6 +1703,10 @@ class AsyncClientWrapper(BaseClientWrapper):
             body=body,
             form=form,
             files=files,
+            parts=parts,
+            msgpack=msgpack,
+            msgpack_field=msgpack_field,
+            headers=headers,
             retry=retry,
             idempotency_key=idempotency_key,
             timeout=timeout,

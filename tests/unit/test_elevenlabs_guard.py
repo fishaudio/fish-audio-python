@@ -364,9 +364,9 @@ PACKAGE = {
 # Calls through request() (old path) and through send() (shared core). A GET
 # takes no body, so the body option is tried on a call with one.
 CALLS = {
-    "voices.list (request)": (
-        lambda c, o: c.voices.list(request_options=o),
-        httpx.Response(200, json={"total": 0, "items": []}),
+    "tts.convert (request)": (
+        lambda c, o: c.tts.convert(text="hi", request_options=o),
+        httpx.Response(200, content=b"audio"),
     ),
     "account.get_package (send)": (
         lambda c, o: c.account.get_package(request_options=o),
@@ -374,9 +374,9 @@ CALLS = {
     ),
 }
 BODY_CALLS = {
-    "voices.update (request)": (
-        lambda c, o: c.voices.update("v1", title="T", request_options=o),
-        httpx.Response(200, json={}),
+    "tts.convert (request)": (
+        lambda c, o: c.tts.convert(text="hi", request_options=o),
+        httpx.Response(200, content=b"audio"),
     ),
     "client.request POST (send)": (
         lambda c, o: c.request("POST", "/v1/x", body={"a": 1}, request_options=o),
