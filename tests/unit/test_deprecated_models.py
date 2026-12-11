@@ -42,6 +42,7 @@ def _sync_wrapper() -> Mock:
     wrapper.client = Mock()
     wrapper.get_headers.return_value = {}
     wrapper.request.side_effect = _Stop()
+    wrapper.send.side_effect = _Stop()
     return wrapper
 
 
@@ -50,6 +51,7 @@ def _async_wrapper() -> Mock:
     wrapper.client = Mock()
     wrapper.get_headers.return_value = {}
     wrapper.request.side_effect = _Stop()
+    wrapper.send.side_effect = _Stop()
     return wrapper
 
 
@@ -446,6 +448,7 @@ class TestASRWithoutModel:
                 with pytest.raises(FutureWarning, match="No speech-to-text model"):
                     client.transcribe(audio=b"audio")
         wrapper.request.assert_not_called()
+        wrapper.send.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_async_error_filter_raises_on_every_call_and_sends_nothing(self):
@@ -457,6 +460,7 @@ class TestASRWithoutModel:
                 with pytest.raises(FutureWarning, match="No speech-to-text model"):
                     await client.transcribe(audio=b"audio")
         wrapper.request.assert_not_called()
+        wrapper.send.assert_not_called()
 
     def test_ignored_call_does_not_silence_a_later_one(self):
         client = ASRClient(_asr_wrapper(_sync_wrapper))

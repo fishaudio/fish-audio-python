@@ -204,6 +204,9 @@ class ASRClient:
         """
         Transcribe audio to text.
 
+        Sent once, also after a lost connection, 408, 429 or 5xx, whatever
+        ``request_options.max_retries`` says: the API may have processed it.
+
         Args:
             audio: Audio file bytes
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
@@ -295,15 +298,13 @@ class ASRClient:
         }
 
         # Make request
-        response = self._client.request(
+        response = self._client.send(
             "POST",
             "/v1/asr",
-            headers={
-                "Content-Type": "application/msgpack",
-                **({"model": model} if model is not None else {}),
-            },
             msgpack=payload,
             msgpack_field=_asr_field,
+            headers={"model": model} if model is not None else None,
+            retry="never",
             request_options=options,
         )
 
@@ -588,15 +589,13 @@ class AsyncASRClient:
         }
 
         # Make request
-        response = await self._client.request(
+        response = await self._client.send(
             "POST",
             "/v1/asr",
-            headers={
-                "Content-Type": "application/msgpack",
-                **({"model": model} if model is not None else {}),
-            },
             msgpack=payload,
             msgpack_field=_asr_field,
+            headers={"model": model} if model is not None else None,
+            retry="never",
             request_options=options,
         )
 

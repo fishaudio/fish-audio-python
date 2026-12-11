@@ -102,16 +102,19 @@ class TestVoicesClient:
     def test_delete_voice(self, voices_client, mock_client_wrapper):
         # Setup mock response
         mock_response = Mock()
-        mock_client_wrapper.request.return_value = mock_response
+        mock_response.content = b""
+        mock_client_wrapper.send.return_value = mock_response
 
         # Call method
         voices_client.delete("voice123")
 
         # Verify request
-        mock_client_wrapper.request.assert_called_once()
-        call_args = mock_client_wrapper.request.call_args
+        mock_client_wrapper.send.assert_called_once()
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[0][0] == "DELETE"
-        assert call_args[0][1] == "/model/voice123"
+        assert call_args[0][1] == "/model/{voice_id}"
+        assert call_args[1]["path_params"] == {"voice_id": "voice123"}
+        assert call_args[1]["retry"] == "never"
 
     def test_create_voice(
         self, voices_client, mock_client_wrapper, sample_voice_response
@@ -119,7 +122,7 @@ class TestVoicesClient:
         # Setup mock response
         mock_response = Mock()
         mock_response.json.return_value = sample_voice_response
-        mock_client_wrapper.request.return_value = mock_response
+        mock_client_wrapper.send.return_value = mock_response
 
         # Call method
         result = voices_client.create(
@@ -134,10 +137,11 @@ class TestVoicesClient:
         assert result.title == "Test Voice"
 
         # Verify request
-        mock_client_wrapper.request.assert_called_once()
-        call_args = mock_client_wrapper.request.call_args
+        mock_client_wrapper.send.assert_called_once()
+        call_args = mock_client_wrapper.send.call_args
         assert call_args[0][0] == "POST"
         assert call_args[0][1] == "/model"
-        # Check that data and files were passed
-        assert "data" in call_args[1]
-        assert "files" in call_args[1]
+        # Check that the form and files were passed
+        assert "form" in call_args[1]
+        assert call_args[1]["files"] == [("voices", b"audio1"), ("voices", b"audio2")]
+        assert call_args[1]["retry"] == "never"
