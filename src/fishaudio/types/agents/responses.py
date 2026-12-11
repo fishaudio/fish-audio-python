@@ -4881,7 +4881,7 @@ class WhatsAppAccount(APIModel):
     The callback URL to enter in your Meta app's WhatsApp webhook settings. Empty (`""`)
     when this deployment has no public origin configured.
     """
-    webhook_verify_token: str
+    webhook_verify_token: str = Field(repr=False)
     """
     The verify token to enter next to the callback URL in your Meta app's webhook
     settings. Not a secret of the platform: it is the handshake value Meta sends back.

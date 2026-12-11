@@ -4,7 +4,7 @@ import copy
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Optional, TypeVar
+from typing import Any, Optional, TypeVar, get_args, get_origin
 from weakref import WeakKeyDictionary
 
 import httpx
@@ -26,12 +26,21 @@ HIDDEN = "**********"
 """How a credential in a response is shown when the model is printed."""
 
 
-def _masked(value: Any) -> Any:
+def _masked(value: Any, annotation: Any) -> Any:
+    # A field declared as a map (header values) keeps its names; any other
+    # credential is hidden whole, even when the API sends an object instead.
     if value is None:
         return None
-    if isinstance(value, Mapping):
+    if isinstance(value, Mapping) and _is_map(annotation):
         return dict.fromkeys(value, HIDDEN)
     return HIDDEN
+
+
+def _is_map(annotation: Any) -> bool:
+    origin = get_origin(annotation)
+    if origin in (dict, Mapping):
+        return True
+    return any(_is_map(arg) for arg in get_args(annotation)) if origin else False
 
 
 class APIModel(BaseModel):
@@ -57,7 +66,7 @@ class APIModel(BaseModel):
         shown = dict(super().__repr_args__())
         for name, field in type(self).model_fields.items():
             if not field.repr:
-                yield name, _masked(getattr(self, name, None))
+                yield name, _masked(getattr(self, name, None), field.annotation)
             elif name in shown:
                 yield name, shown.pop(name)
         yield from shown.items()

@@ -145,3 +145,17 @@ def test_header_values_are_masked_and_their_names_shown(caplog):
     assert json.loads(result.model_dump_json())["response_headers"] == {
         "set-cookie": "sid=secret7"
     }
+
+
+def test_a_token_sent_as_an_object_is_hidden_whole():
+    session = AgentSessionListenToken.model_validate(
+        {
+            "session_id": "s",
+            "expires_at": "x",
+            "livekit_url": "wss://lk.test",
+            "token": {"secret9": 1},
+        }
+    )
+
+    assert "secret9" not in repr(session)
+    assert f"token='{HIDDEN}'" in repr(session)
