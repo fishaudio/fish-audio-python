@@ -709,20 +709,34 @@ class TestMessagePackBodyFields:
         assert sent == Prosody(speed=1.5).model_dump(exclude_none=True)
 
     @ASYNC
-    @pytest.mark.parametrize("name", BODY_NAMES)
     @pytest.mark.parametrize(
-        "value", [None, {"a": 1}, [1]], ids=["none", "dict", "list"]
+        "value", [None, ["Fish Audio"], {"a": 1}], ids=["none", "list", "dict"]
     )
-    async def test_asr_other_values_raise_type_error_naming_the_field(
-        self, monkeypatch, is_async, name, value
+    async def test_asr_other_values_are_sent_as_given(
+        self, monkeypatch, is_async, value
     ):
         api = API(monkeypatch, ASR_REPLY)
-        with pytest.raises(TypeError, match=f"{name}: field 'odd'"):
+        await _run(
+            _client(is_async).asr.transcribe(
+                audio=b"\x01",
+                model="transcribe-2-pro",
+                request_options={"additional_body_parameters": {"keyterms": value}},
+            )
+        )
+        assert ormsgpack.unpackb(api.last.content)["keyterms"] == value
+
+    @ASYNC
+    @pytest.mark.parametrize("name", BODY_NAMES)
+    async def test_asr_text_file_raises_type_error_naming_the_field(
+        self, monkeypatch, is_async, name
+    ):
+        api = API(monkeypatch, ASR_REPLY)
+        with pytest.raises(TypeError, match=f"{name}: field 'audio'.*binary mode"):
             await _run(
                 _client(is_async).asr.transcribe(
                     audio=b"\x01",
                     model="transcribe-2-pro",
-                    request_options={name: {"odd": value}},
+                    request_options={name: {"audio": io.StringIO("text")}},
                 )
             )
         assert api.requests == []
@@ -748,3 +762,81 @@ class TestMessagePackBodyFields:
         with pytest.raises(TypeError, match=f"does not take {name}$"):
             await _run(_client(is_async).voices.list(request_options={name: {"x": 1}}))
         assert api.requests == []
+
+
+JSON_REPLY = httpx.Response(200, json={})
+
+
+class TestOptionValuesAsElevenLabs:
+    """None and odd bodies with the option names of either SDK, as the
+    ElevenLabs SDK treats them."""
+
+    @ASYNC
+    @pytest.mark.parametrize("body", [[], [{"a": 1}], 0], ids=["empty", "list", "zero"])
+    async def test_a_json_body_that_is_not_an_object_is_sent_unchanged(
+        self, monkeypatch, is_async, body
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_body_parameters": {"x": 1}}
+        await _run(
+            _client(is_async).request(
+                "POST", "/v1/x", body=body, request_options=options
+            )
+        )
+        assert json.loads(api.last.content) == body
+
+    @ASYNC
+    @pytest.mark.parametrize("method", ["HEAD", "OPTIONS"])
+    async def test_head_and_options_take_no_body_fields(
+        self, monkeypatch, is_async, method
+    ):
+        api = API(monkeypatch, JSON_REPLY)
+        with pytest.raises(TypeError, match="does not take additional_body_parameters"):
+            await _run(
+                _client(is_async).request(
+                    method,
+                    "/v1/x",
+                    request_options={"additional_body_parameters": {"x": 1}},
+                )
+            )
+        assert api.requests == []
+
+    @ASYNC
+    async def test_none_leaves_a_query_parameter_out(self, monkeypatch, is_async):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_query_parameters": {"title": None, "n": 5}}
+        await _run(
+            _client(is_async).request(
+                "GET", "/v1/x", query={"title": "foo"}, request_options=options
+            )
+        )
+        assert dict(api.last.url.params) == {"n": "5"}
+
+    @ASYNC
+    async def test_none_leaves_a_header_out(self, monkeypatch, is_async):
+        api = API(monkeypatch, JSON_REPLY)
+        options = {"additional_headers": {"x-opt": None, "x-on": "1"}}
+        await _run(_client(is_async).request("GET", "/v1/x", request_options=options))
+        assert "x-opt" not in api.last.headers
+        assert api.last.headers["x-on"] == "1"
+
+    @ASYNC
+    async def test_upload_leaves_none_out_and_a_field_replaces_a_file(
+        self, monkeypatch, is_async
+    ):
+        api = API(monkeypatch, httpx.Response(200, json=VOICE))
+        options = {
+            "additional_body_parameters": {"description": None, "cover_image": "x"}
+        }
+        await _run(
+            _client(is_async).voices.create(
+                title="T",
+                voices=[b"w"],
+                description="d",
+                cover_image=b"img",
+                request_options=options,
+            )
+        )
+        body = api.last.content
+        assert b'name="description"' not in body
+        assert body.count(b'name="cover_image"') == 1

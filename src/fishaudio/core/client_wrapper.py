@@ -909,18 +909,26 @@ class BaseClientWrapper:
         # client carries USER_AGENT, which user_agent() does not double.
         caller = _caller_user_agent(getattr(self, "_client", None))
         extra = {}
+        removed = set()
         for name, value in (additional_headers or {}).items():
             lowered = name.lower()
             if lowered == "user-agent":
                 caller = value
                 continue
+            if value is None:
+                # Left out, as in the ElevenLabs SDK, also the SDK's own.
+                for given in [k for k in extra if k.lower() == lowered]:
+                    del extra[given]
+                removed.add(lowered)
+                continue
+            removed.discard(lowered)
             if lowered == "authorization":
                 # Sent once: with two spellings, the last one given wins,
                 # as for User-Agent.
                 for given in [k for k in extra if k.lower() == lowered]:
                     del extra[given]
             extra[name] = value
-        replaced = {name.lower() for name in extra}
+        replaced = {name.lower() for name in extra} | removed
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
         headers.update(extra)
         headers["User-Agent"] = user_agent(caller)
@@ -956,8 +964,9 @@ class BaseClientWrapper:
         if request_options and request_options.additional_query_params:
             params = kwargs.get("params", {})
             if isinstance(params, dict):
-                params.update(request_options.additional_query_params)
-                kwargs["params"] = params
+                # None leaves a parameter out, as in the ElevenLabs SDK.
+                merged = {**params, **request_options.additional_query_params}
+                kwargs["params"] = {k: v for k, v in merged.items() if v is not None}
 
         if "msgpack" in kwargs:
             # A MessagePack body: the additional fields replace the top-level
@@ -968,19 +977,24 @@ class BaseClientWrapper:
                 request_options,
             )
         elif request_options and request_options.additional_body_params:
-            if "content" in kwargs or method.upper() == "GET":
+            if "content" in kwargs or method.upper() in _READS:
                 name = option_name(request_options, "additional_body_params")
                 raise TypeError(f"This call does not take {name}")
             extra = request_options.additional_body_params
             part = "data" if "data" in kwargs or "files" in kwargs else "json"
-            kwargs[part] = {**(kwargs.get(part) or {}), **extra}
-            if isinstance(kwargs.get("files"), dict):
+            body = kwargs.get(part)
+            if body is None or isinstance(body, Mapping):
+                kwargs[part] = {**(body or {}), **extra}
+            # else a JSON body that is not an object, such as a list, is sent
+            # unchanged, as in the ElevenLabs SDK.
+            if part == "data":
+                # A form leaves None out; a field replaces a file of its name.
                 kwargs["data"] = _given(kwargs["data"], none=False)
-                kwargs["files"] = {
-                    name: file
-                    for name, file in kwargs["files"].items()
-                    if name not in extra
-                }
+                files = kwargs.get("files")
+                if isinstance(files, dict):
+                    kwargs["files"] = {n: f for n, f in files.items() if n not in extra}
+                elif isinstance(files, list):
+                    kwargs["files"] = [f for f in files if f[0] not in extra]
 
         if kwargs.get("files") == {}:
             # Without a file httpx would send the form urlencoded, so its fields

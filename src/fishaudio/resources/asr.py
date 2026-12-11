@@ -58,16 +58,15 @@ def _requested_model(
 
 def _asr_field(name: str, value: Any) -> Any:
     """An additional body field of a transcription: bytes or a binary file as
-    binary, a str, int, float or bool as it is."""
+    binary, any other value as it is, such as a list of key terms."""
     if isinstance(value, (bytes, bytearray)):
         return bytes(value)
     if callable(getattr(value, "read", None)):
-        return value.read()
-    if isinstance(value, (str, int, float, bool)):
-        return value
-    raise TypeError(
-        f"{type(value).__name__} is not bytes, a binary file, str, int, float or bool"
-    )
+        content = value.read()
+        if not isinstance(content, (bytes, bytearray)):
+            raise TypeError("a file must be opened in binary mode ('rb')")
+        return bytes(content)
+    return value
 
 
 def _sent_model(
