@@ -1,6 +1,7 @@
 """The guide's HTML comments (docs/guide.md) must not reach the docs site as they are."""
 
 import importlib.util
+import re
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
@@ -95,3 +96,101 @@ def test_braces_in_a_converted_link_label_are_escaped():
     assert copy_docs.escape_mdx("<https://example.com/{agent_id}>") == (
         "[https://example.com/\\{agent_id\\}](<https://example.com/{agent_id}>)"
     )
+
+
+# Heading -> id pairs read from docs.fish.audio pages, 2026-12.
+_MINTLIFY_IDS = [
+    ("Upgrading from 2025.x", "upgrading-from-2025-x"),
+    ("Voice agents: when the reply pauses", "voice-agents-when-the-reply-pauses"),
+    ("Create the template's tests", "create-the-template’s-tests"),
+    ("What `total_timeout_ms` covers", "what-total_timeout_ms-covers"),
+    ("`client_tool.call`", "client_tool-call"),
+    (
+        "Tool lifecycle: `tool.started`, `tool.completed`, `tool.failed`",
+        "tool-lifecycle-tool-started-tool-completed-tool-failed",
+    ),
+    ("`useConversation(defaults?, options?)`", "useconversation-defaults-options"),
+    ("1. Decide what can go wrong", "1-decide-what-can-go-wrong"),
+    ("Detach vs. delete", "detach-vs-delete"),
+    ("Install (Expo)", "install-expo"),
+]
+
+
+def test_mintlify_slug_matches_the_docs_site():
+    for heading, expected in _MINTLIFY_IDS:
+        assert copy_docs.mintlify_slug(heading) == expected, heading
+
+
+def test_github_slug():
+    assert copy_docs.github_slug("Upgrading from 2025.x") == "upgrading-from-2025x"
+    assert copy_docs.github_slug("Text-to-Speech") == "text-to-speech"
+    assert copy_docs.github_slug("Create the template's tests") == (
+        "create-the-templates-tests"
+    )
+
+
+def test_fragment_links_take_the_docs_site_ids():
+    source = (
+        "[Up](#upgrading-from-2025x) · [Q](#quick-start)\n\n"
+        "```bash\n# Not a heading\n```\n\n"
+        "## Quick Start\n\n## Upgrading from 2025.x\n"
+    )
+    assert copy_docs.fragment_links_to_mintlify(source) == source.replace(
+        "(#upgrading-from-2025x)", "(#upgrading-from-2025-x)"
+    )
+
+
+def test_fragment_link_to_no_heading_stops_the_copy():
+    source = "[Gone](#not-here) [Code](#not-a-heading)\n\n```\n# Not a heading\n```\n"
+    try:
+        copy_docs.fragment_links_to_mintlify(source)
+    except ValueError as e:
+        assert "#not-a-heading" in str(e) and "#not-here" in str(e)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+_ROOT = Path(__file__).parents[2]
+_GUIDE = (_ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
+
+
+def test_guide_links_reach_a_heading_on_github_and_on_the_docs_site():
+    # On GitHub the guide is read as it is: every link names a GitHub id.
+    out = copy_docs.fragment_links_to_mintlify(_GUIDE)
+    # On the docs site the copy carries the site's ids.
+    site_ids = {copy_docs.mintlify_slug(h) for h in copy_docs.headings(out)}
+    links = copy_docs.fragment_links(out)
+    assert links
+    assert set(links) <= site_ids
+
+
+def test_readme_links_into_the_guide_reach_a_heading():
+    readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+    ids = {copy_docs.github_slug(h) for h in copy_docs.headings(_GUIDE)}
+    fragments = re.findall(r"docs/guide\.md#([^)\s]+)", readme)
+    assert fragments
+    assert set(fragments) <= ids
+
+
+def test_links_in_a_code_block_are_left_as_they_are():
+    source = "## Up 2025.x\n\n```markdown\n[Gone](#gone) [Up](#up-2025x)\n```\n"
+    assert copy_docs.fragment_links_to_mintlify(source) == source
+
+
+def test_links_in_a_code_span_are_left_as_they_are():
+    source = "## Up 2025.x\n\nWrite `[Gone](#gone)` or ``[Up](#up-2025x)``.\n"
+    assert copy_docs.fragment_links_to_mintlify(source) == source
+
+
+def test_code_span_on_one_line_does_not_open_a_code_block():
+    source = "```x``` runs first.\n\n## Up 2025.x\n\n[Up](#up-2025x)\n"
+    assert copy_docs.headings(source) == ["Up 2025.x"]
+    assert copy_docs.fragment_links_to_mintlify(source) == source.replace(
+        "(#up-2025x)", "(#up-2025-x)"
+    )
+
+
+def test_fence_with_text_after_it_does_not_close_the_block():
+    source = "## Up 2025.x\n\n```\n``` not a close\n## In code\n[Gone](#gone)\n```\n"
+    assert copy_docs.headings(source) == ["Up 2025.x"]
+    assert copy_docs.fragment_links_to_mintlify(source) == source
