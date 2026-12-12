@@ -74,6 +74,20 @@ dev = [
 type = "python"
 packages = ["fishaudio", "fish_audio_sdk"]
 
+# The default filter keeps modules and parents with documented children.
+[[tool.pydoc-markdown.processors]]
+type = "filter"
+expression = """default() and all(
+    not part.startswith('_') or (part.startswith('__') and part.endswith('__'))
+    for part in name.split('.')
+)"""
+
+[[tool.pydoc-markdown.processors]]
+type = "smart"
+
+[[tool.pydoc-markdown.processors]]
+type = "crossref"
+
 [tool.pydoc-markdown.renderer]
 type = "mkdocs"
 pages = [
@@ -132,7 +146,7 @@ fix = ["lint-fix", "format-fix"]
 test = "pytest tests/unit/ -v --cov=src/fishaudio --cov-report=xml --cov-report=term"
 test-integration = "pytest tests/integration/ -v"
 
-docs = "pydoc-markdown"
+docs = { script = "scripts.copy_docs:generate_docs" }
 
 [tool.poe.tasks.build]
 cmd = "uv build"

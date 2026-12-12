@@ -4,6 +4,10 @@ import importlib.util
 import re
 from pathlib import Path
 
+from docspec import get_member
+from docspec_python import parse_python_module
+from pydoc_markdown import PydocMarkdown
+
 _spec = importlib.util.spec_from_file_location(
     "copy_docs", Path(__file__).parents[2] / "scripts" / "copy_docs.py"
 )
@@ -152,6 +156,27 @@ def test_fragment_link_to_no_heading_stops_the_copy():
 
 _ROOT = Path(__file__).parents[2]
 _GUIDE = (_ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
+
+
+def test_reference_keeps_inherited_methods_under_public_names(monkeypatch):
+    monkeypatch.chdir(_ROOT)
+    config = PydocMarkdown()
+    config.load_config("pyproject.toml")
+    core = _ROOT / "src" / "fishaudio" / "core"
+    pages = parse_python_module(
+        core / "pagination.py", module_name="fishaudio.core.pagination"
+    )
+    private = parse_python_module(core / "_sse.py", module_name="fishaudio.core._sse")
+    modules = [pages, private]
+    copy_docs.document_pages(pages)
+    config.process(modules)
+
+    assert modules == [pages]
+    assert get_member(pages, "_BasePage") is None
+    for name in ("Page", "AsyncPage"):
+        page = get_member(pages, name)
+        assert page and page.docstring
+        assert get_member(page, "to_dict").parent is page
 
 
 def test_guide_links_reach_a_heading_on_github_and_on_the_docs_site():

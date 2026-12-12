@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Script to copy generated documentation files to the docs repository.
+Generate the Python reference and copy it to the docs repository.
 
 Usage:
+    uv run poe docs
     python scripts/copy_docs.py <sdk_root> <docs_root>
 
 Example:
@@ -16,7 +17,47 @@ import argparse
 import re
 import shutil
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    import docspec
+
+
+def document_pages(module: docspec.Module) -> None:
+    """Include the computed page docstrings and inherited methods before filtering."""
+    from copy import deepcopy
+    from inspect import getdoc
+
+    import docspec
+
+    from fishaudio.core import AsyncPage, Page
+
+    classes = {c.name: c for c in module.members if isinstance(c, docspec.Class)}
+    base = classes["_BasePage"]
+    for cls in (Page, AsyncPage):
+        page = classes[cls.__name__]
+        page.docstring = docspec.Docstring(page.location, getdoc(cls) or "")
+        page.bases = base.bases
+        for method in base.members:
+            if (
+                isinstance(method, docspec.Function)
+                and not method.name.startswith("_")
+                and not docspec.get_member(page, method.name)
+            ):
+                page.members.append(deepcopy(method))
+    module.sync_hierarchy()
+
+
+def generate_docs() -> None:
+    """Run pydoc-markdown in the SDK environment. The copy step needs only Python."""
+    from pydoc_markdown import PydocMarkdown
+
+    config = PydocMarkdown()
+    config.load_config("pyproject.toml")
+    modules = config.load_modules()
+    document_pages(next(m for m in modules if m.name == "fishaudio.core.pagination"))
+    config.process(modules)
+    config.render(modules)
 
 
 def add_frontmatter(content: str, title: str, description: str, icon: str) -> str:
