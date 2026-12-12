@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.15.0...fish-audio-sdk-v1.15.1) (2026-12-12)
+
+
+### Documentation
+
+* hide private names from the Python API reference ([#273](https://github.com/fishaudio/fish-audio-python/issues/273)) ([8b904f4](https://github.com/fishaudio/fish-audio-python/commit/8b904f464ba4faf6a86fe08613925252784cb854))
+
 ## [1.15.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.14.1...fish-audio-sdk-v1.15.0) (2026-12-11)
 
 
