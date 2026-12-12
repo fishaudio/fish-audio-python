@@ -1600,12 +1600,13 @@ class ClientWrapper(BaseClientWrapper):
                 ``retry`` resends it as without ``stream``. Once a 2xx has
                 arrived, ``send`` has returned: a break while the body is
                 read raises from ``iter_body`` and is never sent again
-            lost: Overrides the advice in a connection error when a write
-                may have reached the API. The default depends on the HTTP
-                method and path template. For outbound calls with your own
-                idempotency key, the message says to reuse it within 24 hours.
-                If the SDK generated the key or does not recognize the
-                operation, the message says to check before retrying.
+            lost: Internal SDK override for connection error advice when a
+                write may have reached the API. ``None`` selects the tag by
+                HTTP method and path template. For ``agents.calls.create()``,
+                the message says to reuse your own idempotency key within
+                24 hours. If the SDK generated the key for that call, or the
+                write is unknown, it says to check before retrying.
+                Other writes keep their tag's advice regardless of the key.
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1834,12 +1835,13 @@ class AsyncClientWrapper(BaseClientWrapper):
                 ``retry`` resends it as without ``stream``. Once a 2xx has
                 arrived, ``send`` has returned: a break while the body is
                 read raises from ``aiter_body`` and is never sent again
-            lost: Overrides the advice in a connection error when a write
-                may have reached the API. The default depends on the HTTP
-                method and path template. For outbound calls with your own
-                idempotency key, the message says to reuse it within 24 hours.
-                If the SDK generated the key or does not recognize the
-                operation, the message says to check before retrying.
+            lost: Internal SDK override for connection error advice when a
+                write may have reached the API. ``None`` selects the tag by
+                HTTP method and path template. For ``agents.calls.create()``,
+                the message says to reuse your own idempotency key within
+                24 hours. If the SDK generated the key for that call, or the
+                write is unknown, it says to check before retrying.
+                Other writes keep their tag's advice regardless of the key.
 
         Raises:
             APIError: As ``request``, for the last attempt
