@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.15.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.14.1...fish-audio-sdk-v1.15.0) (2026-12-11)
+
+
+### Features
+
+* `voices.create`, `voices.update`, `voices.delete` and `asr.transcribe` now run on the same request code as the other calls. The request sent and the result returned are the same as in 1.14.1, and the SDK still sends each of them only once, whatever `max_retries` says ([#268](https://github.com/fishaudio/fish-audio-python/issues/268)) ([112f6bd](https://github.com/fishaudio/fish-audio-python/commit/112f6bdb49b498a55e497fcc0f6a83281001f627))
+* text to speech (`tts.convert`, `tts.stream`, `tts.convert_with_timestamps`, `tts.stream_with_timestamps`) now runs on the same request code as the other calls. The request sent and the audio returned are the same as in 1.14.1, audio still arrives chunk by chunk, and the SDK still sends it only once, whatever `max_retries` says ([#270](https://github.com/fishaudio/fish-audio-python/issues/270)) ([70d6a78](https://github.com/fishaudio/fish-audio-python/commit/70d6a78ecc846583d791b8538875c4fcb42b243e))
+* the message of a lost connection on a write now says what to do for that kind of call (created / updated / deleted / billed / keyed). This changes the message of every write, `client.agents` and `client.request()` included: their old ending "The API may have processed the request: check before you send it again." is replaced by the sentence for the kind, or by one that names the method and path. Text to speech, `asr.transcribe` and the voice writes get a note for the first time; for text to speech also when the connection breaks between audio chunks. Message text only: the error classes, `__cause__` and `trace_id` are unchanged. If you match error messages exactly, update those matches ([#270](https://github.com/fishaudio/fish-audio-python/issues/270)) ([70d6a78](https://github.com/fishaudio/fish-audio-python/commit/70d6a78ecc846583d791b8538875c4fcb42b243e))
+
+
+### Documentation
+
+* say the lost-connection sentence each call really gives ([#272](https://github.com/fishaudio/fish-audio-python/issues/272)) ([ea3014a](https://github.com/fishaudio/fish-audio-python/commit/ea3014ae34cd0128a17c2833fd505e3b7be47c34))
+
 ## [1.14.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.14.0...fish-audio-sdk-v1.14.1) (2026-12-11)
 
 
