@@ -1600,9 +1600,12 @@ class ClientWrapper(BaseClientWrapper):
                 ``retry`` resends it as without ``stream``. Once a 2xx has
                 arrived, ``send`` has returned: a break while the body is
                 read raises from ``iter_body`` and is never sent again
-            lost: What the message of a lost connection on a write says
-                to do (``_lost``). By default the tag of the operation in
-                ``_lost.LOST``, else ``OTHER``
+            lost: Overrides the advice in a connection error when a write
+                may have reached the API. The default depends on the HTTP
+                method and path template. For outbound calls with your own
+                idempotency key, the message says to reuse it within 24 hours.
+                If the SDK generated the key or does not recognize the
+                operation, the message says to check before retrying.
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1831,9 +1834,12 @@ class AsyncClientWrapper(BaseClientWrapper):
                 ``retry`` resends it as without ``stream``. Once a 2xx has
                 arrived, ``send`` has returned: a break while the body is
                 read raises from ``aiter_body`` and is never sent again
-            lost: What the message of a lost connection on a write says
-                to do (``_lost``). By default the tag of the operation in
-                ``_lost.LOST``, else ``OTHER``
+            lost: Overrides the advice in a connection error when a write
+                may have reached the API. The default depends on the HTTP
+                method and path template. For outbound calls with your own
+                idempotency key, the message says to reuse it within 24 hours.
+                If the SDK generated the key or does not recognize the
+                operation, the message says to check before retrying.
 
         Raises:
             APIError: As ``request``, for the last attempt
