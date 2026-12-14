@@ -1,6 +1,8 @@
 """Duplex API Converse sessions over WebSocket (``/v1/duplex/converse``).
 
-The rules every SDK follows are in ``docs/dev/realtime/duplex-converse.md``.
+The protocol is described at https://docs.fish.audio/features/duplex-api; the
+rules every SDK follows are in
+https://github.com/fishaudio/fish-audio-python/blob/main/docs/dev/realtime/duplex-converse.md.
 The connection, the bounded close and the stream classes are the realtime
 speech-to-text client's.
 """
