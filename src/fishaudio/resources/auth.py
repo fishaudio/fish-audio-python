@@ -32,9 +32,14 @@ def _minted(response: httpx.Response) -> Union[EphemeralToken, APIError]:
     elif not isinstance(data.get("token"), str) or not data["token"]:
         problem = 'no "token"'
     else:
-        token = EphemeralToken.model_validate(data)
-        _set_response_headers(token, response.headers)
-        return token
+        try:
+            token: Optional[EphemeralToken] = EphemeralToken.model_validate(data)
+        except RecursionError:  # copying a body nested too deeply
+            token = None
+        if token is not None:
+            _set_response_headers(token, response.headers)
+            return token
+        problem = "a body nested too deeply"
     return APIError(
         response.status_code,
         f"{_endpoint(response)} answered {response.status_code} with {problem}.",
