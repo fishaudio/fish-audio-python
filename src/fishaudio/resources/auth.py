@@ -26,8 +26,8 @@ class AuthTokensClient:
         scopes: Sequence[str],
         ttl_seconds: int = OMIT,
         max_session_duration_seconds: int = OMIT,
-        allowed_origins: Sequence[str] = OMIT,
-        end_user_id: str = OMIT,
+        allowed_origins: Optional[Sequence[str]] = OMIT,
+        end_user_id: Optional[str] = OMIT,
         request_options: Optional[RequestOptionsLike] = None,
     ) -> EphemeralToken:
         """
@@ -75,7 +75,9 @@ class AuthTokensClient:
                 "ttl_seconds": ttl_seconds,
                 "max_session_duration_seconds": max_session_duration_seconds,
                 "allowed_origins": (
-                    OMIT if allowed_origins is OMIT else list(allowed_origins)
+                    allowed_origins
+                    if allowed_origins is OMIT or allowed_origins is None
+                    else list(allowed_origins)
                 ),
                 "end_user_id": end_user_id,
             },
@@ -99,8 +101,8 @@ class AsyncAuthTokensClient:
         scopes: Sequence[str],
         ttl_seconds: int = OMIT,
         max_session_duration_seconds: int = OMIT,
-        allowed_origins: Sequence[str] = OMIT,
-        end_user_id: str = OMIT,
+        allowed_origins: Optional[Sequence[str]] = OMIT,
+        end_user_id: Optional[str] = OMIT,
         request_options: Optional[RequestOptionsLike] = None,
     ) -> EphemeralToken:
         """
@@ -148,7 +150,9 @@ class AsyncAuthTokensClient:
                 "ttl_seconds": ttl_seconds,
                 "max_session_duration_seconds": max_session_duration_seconds,
                 "allowed_origins": (
-                    OMIT if allowed_origins is OMIT else list(allowed_origins)
+                    allowed_origins
+                    if allowed_origins is OMIT or allowed_origins is None
+                    else list(allowed_origins)
                 ),
                 "end_user_id": end_user_id,
             },

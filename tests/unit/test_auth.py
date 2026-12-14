@@ -114,6 +114,22 @@ def test_a_field_left_out_is_not_sent(is_async):
 
 
 @pytest.mark.parametrize("is_async", [False, True])
+def test_none_is_sent_as_null(is_async):
+    _, sent = _mint(
+        httpx.Response(201, json=MINTED),
+        is_async,
+        scopes=["tts:write"],
+        allowed_origins=None,
+        end_user_id=None,
+    )
+    assert json.loads(sent[0].content) == {
+        "scopes": ["tts:write"],
+        "allowed_origins": None,
+        "end_user_id": None,
+    }
+
+
+@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize(
     ("status", "body", "error_class"),
     [

@@ -747,7 +747,7 @@ class fishaudio.resources.AsyncAuthClient
 
 class fishaudio.resources.AsyncAuthTokensClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
-  async def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Sequence[str] = OMIT, end_user_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
+  async def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Optional[Sequence[str]] = OMIT, end_user_id: Optional[str] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
 
 class fishaudio.resources.AsyncTTSClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
@@ -770,7 +770,7 @@ class fishaudio.resources.AuthClient
 
 class fishaudio.resources.AuthTokensClient
   def __init__(self, client_wrapper: ClientWrapper)
-  def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Sequence[str] = OMIT, end_user_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
+  def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Optional[Sequence[str]] = OMIT, end_user_id: Optional[str] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
 
 class fishaudio.resources.TTSClient
   def __init__(self, client_wrapper: ClientWrapper)
