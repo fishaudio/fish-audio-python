@@ -629,10 +629,12 @@ def _run_session_sync(
                         continue  # a text frame
                     event = wire.on_message(bytes(message.data))
                     if event is None:
-                        if wire.fatal is not None and close_by is None:
-                            # Stop sending, and wait for the server's close.
+                        if wire.fatal is not None:
+                            # Stop sending, and wait for the server's close
+                            # (already waited for when the source has ended).
                             link.ending = True
-                            close_by = time.monotonic() + _FATAL_WAIT_SECONDS
+                            if close_by is None:
+                                close_by = time.monotonic() + _FATAL_WAIT_SECONDS
                         continue
                     if link.stop_requested:
                         return
@@ -967,9 +969,10 @@ async def _run_session(
                         continue  # a text frame
                     event = wire.on_message(bytes(message.data))
                     if event is None:
-                        if wire.fatal is not None and close_by is None:
+                        if wire.fatal is not None:
                             link.ending = True
-                            close_by = time.monotonic() + _FATAL_WAIT_SECONDS
+                            if close_by is None:
+                                close_by = time.monotonic() + _FATAL_WAIT_SECONDS
                         continue
                     if isinstance(event, DuplexSessionStartedEvent) and not started:
                         started = True

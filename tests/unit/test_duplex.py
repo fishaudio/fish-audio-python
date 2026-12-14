@@ -431,12 +431,22 @@ class SyncDriver:
             return None
 
         sending = [self._pool.submit(send) for _ in range(senders)]
-        time.sleep(0.05)
-        closers = [self._pool.submit(stream.close) for _ in range(3)]
-        for closer in closers:
-            closer.result(5)  # returns, and raises what close() raised
-        stream.close()
-        stop_sending.set()
+        # The closers get threads of their own and start together.
+        together = threading.Barrier(3)
+
+        def close() -> None:
+            together.wait(5)
+            stream.close()
+
+        try:
+            time.sleep(0.05)
+            with concurrent.futures.ThreadPoolExecutor(3) as pool:
+                closers = [pool.submit(close) for _ in range(3)]
+                for closer in closers:
+                    closer.result(5)  # returns, and raises what close() raised
+            stream.close()
+        finally:
+            stop_sending.set()
         return [f.result(5) for f in sending]
 
     def tasks_left(self) -> int:
@@ -1843,6 +1853,7 @@ class _DuplexTests:
 
         def script(conn):
             begin(conn)
+            recv_type(conn, "audio")  # the sender has taken the first chunk
             conn.send(error_event("internal", recoverable=False))
             go.wait(10)
             conn.close(4500)
@@ -2257,6 +2268,9 @@ class TestAsyncDuplex(_DuplexTests):
         def script(conn):
             begin(conn)
             waiting.wait(10)
+            # Read after the source has ended: the session is already waiting
+            # for the server's close when the fatal error comes.
+            conn.send(REPLY_STARTED)
             conn.send(error_event("internal", recoverable=False))
             go.wait(10)
             conn.close(4500)
