@@ -9,6 +9,7 @@ The model goes in the `model` header of the HTTP request or the WebSocket handsh
 | Text to speech, HTTP and realtime | the SDK sends `s3-pro` |
 | Speech to text, file | the SDK sends no `model` header, and the API chooses |
 | Speech to text, realtime | the SDK sends `transcribe-stream-2` |
+| Duplex API Converse | the caller cannot name one: the SDK sends no `model` header, and the path selects `live-3` ([Duplex API Converse](../realtime/duplex-converse.md)) |
 
 - The SDK does not refuse or change a model name it does not know, so a new model works without an SDK update.
 - On a WebSocket handshake, a `model` among the caller's extra headers is ignored, in any casing. The call's own model is sent, once.
