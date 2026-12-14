@@ -429,12 +429,9 @@ class SyncDriver:
 
         sending = [self._pool.submit(send) for _ in range(senders)]
         time.sleep(0.05)
-        closers = [threading.Thread(target=stream.close) for _ in range(3)]
+        closers = [self._pool.submit(stream.close) for _ in range(3)]
         for closer in closers:
-            closer.start()
-        for closer in closers:
-            closer.join(5)
-            assert not closer.is_alive()
+            closer.result(5)  # returns, and raises what close() raised
         stream.close()
         stop_sending.set()
         return [f.result(5) for f in sending]
@@ -873,6 +870,19 @@ class _DuplexTests:
         assert conn.close_code == 1000
         assert [m["data"] for m in conn.received[1:]] == [CHUNK[:900]]
         assert wait_until(lambda: source.stops == 1)
+
+        # No limit from the server: 131,072 bytes per message.
+        def no_limit(conn):
+            begin(conn, started(limits={}))
+            conn.wait_gone()
+
+        fits, too_big = b"\x01" * 131_000, b"\x01" * 131_072
+        with self.serving(no_limit) as (server, client):
+            stream = self.converse(client, Source(fits, too_big), silence_fill=False)
+            _, error = self.read_all(stream)
+            conn = server.stop()
+        assert isinstance(error, DuplexError) and "131072" in error.message
+        assert [m["data"] for m in conn.received[1:]] == [fits]
 
     def test_senders_raise_when_the_session_is_not_open(self):
         senders = [

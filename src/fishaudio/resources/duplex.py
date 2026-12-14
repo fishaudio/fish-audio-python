@@ -363,9 +363,9 @@ def _lost(wire: _Wire, error: BaseException) -> BaseException:
 
 class _ClosingConnection:
     """httpx-ws's wsproto connection, once the SDK's close frame is out and it
-    still reads the server's last events. wsproto refuses to send a pong in
-    that state, and httpx-ws's reader would end on the error: a ping that
-    arrives before the server's close gets no pong instead."""
+    still reads the server's last events. wsproto refuses to send a ping or
+    a pong in that state, and httpx-ws's reader or keepalive would end the
+    connection on the error: neither is sent instead."""
 
     def __init__(self, connection: Any) -> None:
         self._connection = connection
@@ -375,7 +375,7 @@ class _ClosingConnection:
 
     def send(self, event: Any) -> bytes:
         if (
-            isinstance(event, wsproto.events.Pong)
+            isinstance(event, (wsproto.events.Ping, wsproto.events.Pong))
             and self._connection.state is not ConnectionState.OPEN
         ):
             return b""
@@ -398,6 +398,14 @@ def _ended_without_close(wire: _Wire, link: Any) -> Optional[BaseException]:
     if link.write_error is not None:
         return _lost(wire, link.write_error)
     return None  # the source ended and the server did not answer the close
+
+
+def _start_close_wait(link: Any) -> None:
+    """The source has ended. The reader's wait for the server's close starts
+    before the send lock is taken, so a write blocked by a server that
+    stopped reading, or a close frame it never takes, still ends in time."""
+    if link._ws is not None and not link.ending and link.close_sent_at is None:
+        link.close_sent_at = time.monotonic()
 
 
 def _close_frame(ws: Any) -> Any:
@@ -486,14 +494,12 @@ class _DuplexLink(_Link):
     def end_source(self) -> None:
         """The source has ended: close with 1000; the reader waits for the
         server's close."""
+        _start_close_wait(self)
         with self._lock:
             self.wire.filling = False
             if self._ws is None or self.ending:
                 return
             self.ending = True
-            # The reader's wait for the server's close starts now, so a close
-            # frame that a server not reading never takes still ends in time.
-            self.close_sent_at = time.monotonic()
             try:
                 _close_frame(self._ws)
             except Exception:  # the reader sees how the connection ended
@@ -836,6 +842,7 @@ class _AsyncDuplexLink(_AsyncLink):
 
     async def end_source(self) -> None:
         self.wire.filling = False
+        _start_close_wait(self)
         try:
             lock = self._locked()
         except DuplexError:
@@ -844,7 +851,6 @@ class _AsyncDuplexLink(_AsyncLink):
             if self._ws is None or self.ending:
                 return
             self.ending = True
-            self.close_sent_at = time.monotonic()  # as in the sync link
             try:
                 await _close_frame(self._ws)
             except Exception:  # the session task sees how the connection ended
