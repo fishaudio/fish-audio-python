@@ -1,6 +1,6 @@
 """``client.auth``: tokens for clients that must not hold an API key."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Optional
 
 from fishaudio.core import (
@@ -14,10 +14,18 @@ from fishaudio.types.auth import EphemeralToken
 from fishaudio.types.shared import _set_response_headers
 
 
-def _strings(name: str, value: Sequence[str]) -> list[str]:
-    """A list of strings; a bare str would otherwise be sent letter by letter."""
-    if isinstance(value, (str, bytes)):
-        raise TypeError(f"{name} must be a list of strings, such as [{value!r}]")
+def _strings(name: str, value: Sequence[str], example: str) -> list[str]:
+    """A list of strings, refused as asr.transcribe refuses its keyterms.
+
+    list() would turn a string into one entry per character and a dict into
+    its keys, so {"stt:write": True, "tts:write": False} would grant both. The
+    message leaves the value out: an origin can carry a secret in its query.
+    """
+    if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, Sequence):
+        raise TypeError(
+            f"{name} takes a list of strings, for example [{example!r}], "
+            f"not {type(value).__name__}"
+        )
     return list(value)
 
 
@@ -44,8 +52,8 @@ class AuthTokensClient:
         Call it on your server, with a Scoped API key that has ``tokens:mint``
         and every scope in ``scopes``; a Classic key gets
         ``PermissionError`` (403, ``classic_key_cannot_mint``). Each token
-        works for one request or one WebSocket connection. Sent once: never
-        sent again.
+        works for one request or one WebSocket connection. The SDK never
+        sends it again.
 
         Args:
             scopes: What the token may do: ``tts:write``, ``stt:write``,
@@ -78,13 +86,15 @@ class AuthTokensClient:
             "POST",
             "/v1/auth/tokens",
             body={
-                "scopes": _strings("scopes", scopes),
+                "scopes": _strings("scopes", scopes, "stt:write"),
                 "ttl_seconds": ttl_seconds,
                 "max_session_duration_seconds": max_session_duration_seconds,
                 "allowed_origins": (
                     allowed_origins
                     if allowed_origins is OMIT or allowed_origins is None
-                    else _strings("allowed_origins", allowed_origins)
+                    else _strings(
+                        "allowed_origins", allowed_origins, "https://app.example.com"
+                    )
                 ),
                 "end_user_id": end_user_id,
             },
@@ -119,8 +129,8 @@ class AsyncAuthTokensClient:
         Call it on your server, with a Scoped API key that has ``tokens:mint``
         and every scope in ``scopes``; a Classic key gets
         ``PermissionError`` (403, ``classic_key_cannot_mint``). Each token
-        works for one request or one WebSocket connection. Sent once: never
-        sent again.
+        works for one request or one WebSocket connection. The SDK never
+        sends it again.
 
         Args:
             scopes: What the token may do: ``tts:write``, ``stt:write``,
@@ -153,13 +163,15 @@ class AsyncAuthTokensClient:
             "POST",
             "/v1/auth/tokens",
             body={
-                "scopes": _strings("scopes", scopes),
+                "scopes": _strings("scopes", scopes, "stt:write"),
                 "ttl_seconds": ttl_seconds,
                 "max_session_duration_seconds": max_session_duration_seconds,
                 "allowed_origins": (
                     allowed_origins
                     if allowed_origins is OMIT or allowed_origins is None
-                    else _strings("allowed_origins", allowed_origins)
+                    else _strings(
+                        "allowed_origins", allowed_origins, "https://app.example.com"
+                    )
                 ),
                 "end_user_id": end_user_id,
             },

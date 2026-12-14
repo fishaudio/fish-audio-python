@@ -183,10 +183,16 @@ def test_the_token_is_masked_when_printed_or_logged(caplog):
     [
         {"scopes": "stt:write"},
         {"scopes": ["stt:write"], "allowed_origins": "https://app.example.com"},
+        {"scopes": {"stt:write": True, "tts:write": False}},
+        {"scopes": ["stt:write"], "allowed_origins": {"https://a.example": False}},
+        {"scopes": {"stt:write"}},
+        {"scopes": (s for s in ["stt:write"])},
     ],
 )
-def test_a_bare_string_for_a_list_is_refused_before_sending(is_async, params):
+def test_a_value_that_is_not_a_list_is_refused_before_sending(is_async, params):
     sent: list[httpx.Request] = []
-    with pytest.raises(TypeError, match="must be a list of strings"):
+    with pytest.raises(TypeError, match="takes a list of strings") as caught:
         _mint(httpx.Response(201, json=MINTED), is_async, sent, **params)
     assert sent == []
+    assert "tts:write" not in str(caught.value)
+    assert "a.example" not in str(caught.value)
