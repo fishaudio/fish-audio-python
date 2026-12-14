@@ -111,9 +111,11 @@ async def handle_call(phone, llm):  # your telephony connection and your LLM
                 history.append({"role": "assistant", "content": event.heard_text})
 ```
 
+- **Keep reading.** The agent's audio never stops arriving, so never await slow work (your LLM, a tool) inside the loop: start it in a task, as `answer` is here, or a thread with `FishAudio`. A loop that waits falls behind, and an interruption reaches you late.
 - **History holds what the caller heard.** Put `reply.done`'s `heard_text` in your LLM's history, not the text you sent: when the caller cuts in, the rest was never spoken.
-- **Gaps are filled with silence.** The caller's audio is the session's clock, and the server ends a session that gets none for 30 seconds. When your source falls more than 200 ms behind real time (a phone on hold, lost packets), the SDK sends silence. If your source already sends audio without gaps, pass `silence_fill=False`.
-- **How it ends.** When the caller's audio ends, the SDK closes the session and the loop ends after the last events. Leaving the loop or `await call.aclose()` hangs up from your side. A session the server ends raises `DuplexError` with its `code` and `close_code`. `FishAudio` gives the same in plain Python: iterate with `for`, and the senders are ordinary calls.
+- **Gaps are filled with silence.** The caller's audio is the session's clock, and the server ends a session that gets none for 30 seconds. When your source falls more than 200 ms behind real time (a phone on hold, lost packets), the SDK sends silence. It only fills gaps: send audio at real-time pace, and pass `silence_fill=False` for a source that comes in bursts or faster than real time, or that already sends audio without gaps.
+- **Saying goodbye.** To hang up after a farewell, wait for that reply's `reply.done`, let your playback drain, then end the caller's audio or leave the `async with` block. Leaving earlier drops audio the SDK has not handed you yet.
+- **How it ends.** When the caller's audio ends, the SDK closes the session and the loop ends after the last events. Leaving the `async with` block hangs up from your side (a bare `break` without it does not). A session the server ends raises `DuplexError` with its `code` and `close_code`. Events of a type this SDK version does not know arrive as `DuplexUnknownEvent`, so let your handling skip what it does not use. `FishAudio` gives the same in plain Python: iterate with `for` inside `with`, and the senders are ordinary calls.
 
 ## Coming from ElevenLabs or an older version?
 

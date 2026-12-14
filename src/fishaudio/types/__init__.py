@@ -66,6 +66,7 @@ from .duplex import (
     DuplexTurns,
     DuplexTurnSpeechEndedEvent,
     DuplexTurnSpeechStartedEvent,
+    DuplexUnknownEvent,
     DuplexVoice,
 )
 from .shared import (
@@ -142,6 +143,7 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "DuplexBackchannel",
     "DuplexEncoding",
     "DuplexErrorEvent",
+    "DuplexUnknownEvent",
     "DuplexEvent",
     "DuplexLanguage",
     "DuplexLimits",

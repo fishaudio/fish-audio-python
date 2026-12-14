@@ -4,7 +4,7 @@ The settings are sent in ``session.start``; the events are what the server
 sends. Field names are the wire names.
 """
 
-from typing import Literal, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict
 
@@ -28,7 +28,7 @@ class DuplexAudioConfig(_Settings):
 
     Attributes:
         encoding: "pcm_s16le" (16-bit signed little-endian mono) or "mulaw"
-            (8-bit G.711)
+            (8-bit G.711, at 8000 Hz only)
         sample_rate: Sample rate of the caller's audio, in Hz
         output_sample_rate: Sample rate of the agent's PCM audio. By
             default the server uses ``sample_rate``
@@ -46,7 +46,7 @@ class DuplexVoice(_Settings):
     """The agent's voice.
 
     Attributes:
-        reference_id: A Fish Voice Library model ID
+        reference_id: A Fish Voice Library model ID, 1 to 128 characters
     """
 
     reference_id: str
@@ -360,6 +360,16 @@ class DuplexErrorEvent(_Event):
     lane: Optional[str] = None
 
 
+class DuplexUnknownEvent(BaseModel):
+    """An event of a type this SDK version does not know: the wire ``type``
+    and the whole decoded message in ``raw``. When a later version types it,
+    it stops arriving as unknown, so give your event handling a default
+    branch."""
+
+    type: str
+    raw: dict[str, Any]
+
+
 DuplexEvent = Union[
     DuplexSessionStartedEvent,
     DuplexAudioEvent,
@@ -378,5 +388,6 @@ DuplexEvent = Union[
     DuplexAgentSpeechEvent,
     DuplexSessionEndingEvent,
     DuplexErrorEvent,
+    DuplexUnknownEvent,
 ]
 """Any event of a Duplex session; tell them apart by ``type``."""

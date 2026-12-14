@@ -12,7 +12,6 @@ import time
 import warnings
 from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
     AsyncIterable,
-    AsyncIterator,
     Coroutine,
     Generator,
     Iterable,
@@ -882,7 +881,7 @@ class _AsyncSessionStream(Generic[_EventT]):
         """
         return self._link.headers
 
-    def __aiter__(self) -> AsyncIterator[_EventT]:
+    def __aiter__(self) -> Self:
         return self
 
     async def __anext__(self) -> _EventT:

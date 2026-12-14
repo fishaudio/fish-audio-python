@@ -105,7 +105,7 @@ class fishaudio.AsyncAudioStream
 class fishaudio.AsyncDuplexStream
   async def __aenter__(self) -> Self
   async def __aexit__(self, *exc_info: object) -> None
-  def __aiter__(self) -> AsyncIterator[DuplexEvent]
+  def __aiter__(self) -> AsyncDuplexStream
   async def __anext__(self) -> DuplexEvent
   def __init__(self, connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]], settings: _SessionStart, audio_stream: AsyncIterable[bytes], *, silence_fill: bool = True)
   async def aclose(self) -> None
@@ -598,7 +598,7 @@ class fishaudio.types.DuplexErrorEvent
   field recoverable: bool
   field lane: Optional[str] = None
 
-fishaudio.types.DuplexEvent = Union[DuplexSessionStartedEvent, DuplexAudioEvent, DuplexTurnEagerEvent, DuplexTurnResumedEvent, DuplexTurnCommittedEvent, DuplexTurnDroppedEvent, DuplexTurnBackchannelEvent, DuplexTurnInterimEvent, DuplexTurnSpeechStartedEvent, DuplexTurnSpeechEndedEvent, DuplexReplyStartedEvent, DuplexReplyProgressEvent, DuplexReplyInterruptedEvent, DuplexReplyDoneEvent, DuplexAgentSpeechEvent, DuplexSessionEndingEvent, DuplexErrorEvent]
+fishaudio.types.DuplexEvent = Union[DuplexSessionStartedEvent, DuplexAudioEvent, DuplexTurnEagerEvent, DuplexTurnResumedEvent, DuplexTurnCommittedEvent, DuplexTurnDroppedEvent, DuplexTurnBackchannelEvent, DuplexTurnInterimEvent, DuplexTurnSpeechStartedEvent, DuplexTurnSpeechEndedEvent, DuplexReplyStartedEvent, DuplexReplyProgressEvent, DuplexReplyInterruptedEvent, DuplexReplyDoneEvent, DuplexAgentSpeechEvent, DuplexSessionEndingEvent, DuplexErrorEvent, DuplexUnknownEvent]
 
 fishaudio.types.DuplexLanguage = Literal['en', 'zh', 'ja', 'es', 'pt', 'fr', 'de', 'ko']
 
@@ -736,6 +736,10 @@ class fishaudio.types.DuplexTurnSpeechStartedEvent
   field at_ms: int
 
 fishaudio.types.DuplexTurns is fishaudio.DuplexTurns
+
+class fishaudio.types.DuplexUnknownEvent
+  field type: str
+  field raw: dict[str, Any]
 
 fishaudio.types.DuplexVoice is fishaudio.DuplexVoice
 

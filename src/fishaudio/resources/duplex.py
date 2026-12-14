@@ -14,9 +14,7 @@ import queue
 import threading
 import time
 from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
-    AsyncGenerator,
     AsyncIterable,
-    AsyncIterator,
     Coroutine,
     Generator,
     Iterable,
@@ -100,6 +98,7 @@ from fishaudio.types.duplex import (
     DuplexTurns,
     DuplexTurnSpeechEndedEvent,
     DuplexTurnSpeechStartedEvent,
+    DuplexUnknownEvent,
     DuplexVoice,
 )
 
@@ -110,9 +109,12 @@ DUPLEX_PATH = "/v1/duplex/converse"
 _NOT_OPEN = "the duplex session is not open"
 # How long the SDK waits for session.started after sending session.start.
 _STARTED_TIMEOUT_SECONDS = 30.0
-# How long the SDK waits for the server's close after its own close frame or a
-# fatal error event: the bound of the realtime speech-to-text client's close.
-_CLOSE_WAIT_SECONDS = _CLOSE_WRITE_SECONDS
+# How long the SDK waits for the server's close once the audio source has
+# ended (the close frame's write included), and after a fatal error event.
+# The same in the three SDKs. After a failed write it waits as long as close().
+_SOURCE_END_WAIT_SECONDS = 5.0
+_FATAL_WAIT_SECONDS = 5.0
+_WRITE_FAILED_WAIT_SECONDS = 1.0
 # Silence fill: how often it looks, and how far behind real time the audio
 # sent may fall before it sends silence.
 _FILL_TICK_SECONDS = 0.02
@@ -184,9 +186,10 @@ class _Wire:
         self.max_message_bytes = _DEFAULT_MAX_MESSAGE_BYTES
         self._encoding: str = settings.audio.encoding
         self._sample_rate: int = settings.audio.sample_rate
-        # reply_ids whose first frame was handed to the connection.
-        self._replies: set[str] = set()
-        self._last_error: Optional[DuplexErrorEvent] = None
+        # reply_ids whose first frame was handed to the connection, with
+        # the ``for`` that frame carried.
+        self._replies: dict[str, Optional[str]] = {}
+        self.started = False
         self.fatal: Optional[DuplexErrorEvent] = None
         # Silence fill: on once session.started arrives, off for good once
         # the source has ended, and off while listening is paused.
@@ -215,24 +218,20 @@ class _Wire:
             return None
         event_type = _EVENT_TYPES.get(message["type"])
         if event_type is None:
-            self._last_error = None  # a later message: the error is not the last
-            return None
+            return DuplexUnknownEvent(type=message["type"], raw=message)
         try:
             event: Any = event_type.model_validate(message)
         except pydantic.ValidationError as e:
             raise self.error(
                 f"the server sent a {message['type']} event that does not decode: {e}"
             ) from e
-        if not isinstance(event, DuplexErrorEvent):
-            self._last_error = None
-            return event
-        self._last_error = event
-        if event.recoverable:
+        if not isinstance(event, DuplexErrorEvent) or event.recoverable:
             return event
         self.fatal = event
         return None
 
     def on_started(self, event: DuplexSessionStartedEvent, now: float) -> None:
+        self.started = True
         self.session_id = event.session_id
         if event.limits.max_text_bytes is not None:
             self.max_text_bytes = event.limits.max_text_bytes
@@ -256,17 +255,15 @@ class _Wire:
         )
 
     def close_error(self, code: int, reason: Optional[str]) -> Optional[DuplexError]:
-        """The outcome of the server's close: None for a normal end."""
+        """The outcome of the server's close: None for a normal end. Only a
+        fatal error event is a cause; a recoverable one never is."""
         if self.fatal is not None:
             return self.fatal_error(code)
-        if code == 1000:
+        if code == 1000 and self.started:
             return None
-        last = self._last_error
-        if last is not None:
+        if code == 1000:
             return self.error(
-                last.message,
-                code=last.code,
-                recoverable=last.recoverable,
+                reason or "the server closed the connection before session.started",
                 close_code=code,
             )
         return self.error(
@@ -295,16 +292,23 @@ class _Wire:
             "reply_id": reply_id,
             "text": text,
         }
-        if for_ is not None and reply_id not in self._replies:
-            message["for"] = for_
+        if reply_id not in self._replies:
+            if for_ is not None:
+                message["for"] = for_
+        elif for_ is not None and for_ != self._replies[reply_id]:
+            first = self._replies[reply_id]
+            raise self.error(
+                f"reply {reply_id!r} began with for={first!r}; a later frame "
+                f"cannot change it to {for_!r}; nothing was sent"
+            )
         if flush:
             message["flush"] = True
         if last:
             message["last"] = True
         return ormsgpack.packb(message)
 
-    def reply_sent(self, reply_id: str) -> None:
-        self._replies.add(reply_id)
+    def reply_sent(self, reply_id: str, for_: Optional[str]) -> None:
+        self._replies.setdefault(reply_id, for_)
 
     def audio_frame(self, chunk: bytes) -> bytes:
         frame = ormsgpack.packb({"type": "audio", "data": chunk})
@@ -330,8 +334,10 @@ class _Wire:
         self._sent_bytes += size
 
     def resumed(self, now: float) -> None:
-        self.paused = False
-        self._rebase(now)
+        """A new baseline only on a change from paused to listening."""
+        if self.paused:
+            self.paused = False
+            self._rebase(now)
 
     def silence(self, now: float) -> Optional[bytes]:
         """The silence to send now, if the audio sent has fallen behind."""
@@ -439,7 +445,7 @@ class _DuplexLink(_Link):
             if self._ws is None or self.ending or self.stop_requested:
                 raise self.wire.not_open()
             self._write(self.wire.reply_frame(reply_id, text, for_, flush, last))
-            self.wire.reply_sent(reply_id)
+            self.wire.reply_sent(reply_id, for_)
 
     def send(self, data: bytes) -> None:
         with self._lock:
@@ -579,9 +585,9 @@ def _run_session_sync(
                             f"{_STARTED_TIMEOUT_SECONDS:g} s of session.start"
                         )
                     if close_by is None and link.close_sent_at is not None:
-                        close_by = link.close_sent_at + _CLOSE_WAIT_SECONDS
+                        close_by = link.close_sent_at + _SOURCE_END_WAIT_SECONDS
                     if close_by is None and link.write_error is not None:
-                        close_by = now + _CLOSE_WAIT_SECONDS
+                        close_by = now + _WRITE_FAILED_WAIT_SECONDS
                     # Past the wait for the server's close, what has already
                     # arrived is still delivered (a slow consumer must not lose
                     # it), up to one buffer's worth, then the session ends.
@@ -620,7 +626,7 @@ def _run_session_sync(
                         if wire.fatal is not None and close_by is None:
                             # Stop sending, and wait for the server's close.
                             link.ending = True
-                            close_by = time.monotonic() + _CLOSE_WAIT_SECONDS
+                            close_by = time.monotonic() + _FATAL_WAIT_SECONDS
                         continue
                     if link.stop_requested:
                         return
@@ -666,8 +672,11 @@ class DuplexStream(_SyncSessionStream[DuplexEvent]):
     with silence unless you turned that off. When the source ends, the session
     closes normally and the loop ends after the server's last events.
 
-    ``close()`` ends the session at once, from any thread; leaving the loop
-    early does the same. Read the events from one thread at a time. The
+    ``close()`` ends the session at once, from any thread, and so does
+    leaving a ``with`` block; a bare ``break`` does not, so use ``with``.
+    Read the events from one thread at a time, and do not wait on slow work
+    (an LLM call, a tool) in the loop: server audio never stops, and a late
+    read delays ``reply.interrupted``. Run that work on another thread. The
     senders can be called from any thread once ``session.started`` has
     arrived; before it and after the end they raise ``DuplexError``.
 
@@ -697,20 +706,7 @@ class DuplexStream(_SyncSessionStream[DuplexEvent]):
         self._duplex = link
 
     def __iter__(self) -> Iterator[DuplexEvent]:
-        # A loop gets its own iterator, so leaving it early closes the
-        # session, as close() does.
-        return self._loop()
-
-    def _loop(self) -> Generator[DuplexEvent, None, None]:
-        try:
-            while True:
-                try:
-                    event = self.__next__()
-                except StopIteration:
-                    return
-                yield event
-        finally:
-            self.close()
+        return self
 
     def __next__(self) -> DuplexEvent:
         return super().__next__()
@@ -727,17 +723,19 @@ class DuplexStream(_SyncSessionStream[DuplexEvent]):
         """Send reply text for the agent to speak.
 
         Args:
-            reply_id: Your ID for the reply. A new one preempts the reply
-                being spoken
+            reply_id: Your ID for the reply, 1 to 64 characters. A new one
+                preempts the reply being spoken
             text: The next piece of the reply; may be "" with ``flush`` or ``last``
             for_: The ``eager_id`` or ``turn_id`` this reply answers. Sent on
-                the reply's first frame only, so passing it every time is safe
+                the reply's first frame only, so passing the same value every
+                time is safe; a different value on a later frame raises
             flush: Speak the text so far without ending the reply
             last: This is the end of the reply
 
         Raises:
             DuplexError: If the text is over the session's ``max_text_bytes``
-                (the session goes on), or the session is not open
+                or ``for_`` differs from the reply's first frame (nothing is
+                sent; the session goes on), or the session is not open
         """
         self._duplex.reply_text(reply_id, text, for_, flush, last)
 
@@ -748,7 +746,9 @@ class DuplexStream(_SyncSessionStream[DuplexEvent]):
         )
 
     def pause_listening(self) -> None:
-        """Stop listening to the caller (hold, keypad entry). The silence fill stops too."""
+        """Stop listening to the caller (hold, keypad entry). The silence fill
+        stops; audio your source yields is still sent, so gate the source if it
+        must not transmit. The server's idle limit is 300 s while paused."""
         self._duplex.pause()
 
     def resume_listening(self) -> None:
@@ -797,7 +797,7 @@ class _AsyncDuplexLink(_AsyncLink):
             if self._ws is None or self.ending:
                 raise self.wire.not_open()
             await self._write(self.wire.reply_frame(reply_id, text, for_, flush, last))
-            self.wire.reply_sent(reply_id)
+            self.wire.reply_sent(reply_id, for_)
 
     async def send(self, data: bytes) -> None:
         async with self._locked():
@@ -924,9 +924,9 @@ async def _run_session(
                             f"{_STARTED_TIMEOUT_SECONDS:g} s of session.start"
                         )
                     if close_by is None and link.close_sent_at is not None:
-                        close_by = link.close_sent_at + _CLOSE_WAIT_SECONDS
+                        close_by = link.close_sent_at + _SOURCE_END_WAIT_SECONDS
                     if close_by is None and link.write_error is not None:
-                        close_by = now + _CLOSE_WAIT_SECONDS
+                        close_by = now + _WRITE_FAILED_WAIT_SECONDS
                     # As in the sync client: what has arrived is delivered.
                     late = close_by is not None and now >= close_by
                     if late and late_reads >= _EVENT_QUEUE_SIZE:
@@ -963,7 +963,7 @@ async def _run_session(
                     if event is None:
                         if wire.fatal is not None and close_by is None:
                             link.ending = True
-                            close_by = time.monotonic() + _CLOSE_WAIT_SECONDS
+                            close_by = time.monotonic() + _FATAL_WAIT_SECONDS
                         continue
                     if isinstance(event, DuplexSessionStartedEvent) and not started:
                         started = True
@@ -1026,10 +1026,13 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
     unless you turned that off. When the source ends, the session closes
     normally and the loop ends after the server's last events.
 
-    ``aclose()`` ends the session at once; leaving the loop early does the
-    same, and so does cancelling the task that reads: the ``CancelledError``
-    is raised there. Read from one task at a time. Up to 256 events wait for
-    a slow reader; beyond that the SDK stops reading from the server.
+    ``aclose()`` ends the session at once, and so does leaving an
+    ``async with`` block (a bare ``break`` does not, so use ``async with``),
+    and cancelling the task that reads: the ``CancelledError`` is raised
+    there. Read from one task at a time. Up to 256 events wait for a slow
+    reader; beyond that the SDK stops reading from the server. Server audio
+    never stops, so do not await slow work (an LLM call, a tool) in the
+    loop: start it with ``asyncio.create_task`` and keep reading.
     """
 
     _UNFINISHED = "the duplex session stopped unexpectedly"
@@ -1060,21 +1063,8 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
             self._silence_fill,
         )
 
-    def __aiter__(self) -> AsyncIterator[DuplexEvent]:
-        # A loop gets its own iterator, so leaving it early closes the
-        # session, as aclose() does.
-        return self._loop()
-
-    async def _loop(self) -> AsyncGenerator[DuplexEvent, None]:
-        try:
-            while True:
-                try:
-                    event = await self.__anext__()
-                except StopAsyncIteration:
-                    return
-                yield event
-        finally:
-            await self.aclose()
+    def __aiter__(self) -> AsyncDuplexStream:
+        return self
 
     async def __anext__(self) -> DuplexEvent:
         if self._reading:
@@ -1102,7 +1092,8 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
 
         Raises:
             DuplexError: If the text is over the session's ``max_text_bytes``
-                (the session goes on), or the session is not open
+                or ``for_`` differs from the reply's first frame (nothing is
+                sent; the session goes on), or the session is not open
         """
         await self._link.reply_text(reply_id, text, for_, flush, last)
 
@@ -1113,7 +1104,9 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
         )
 
     async def pause_listening(self) -> None:
-        """Stop listening to the caller (hold, keypad entry). The silence fill stops too."""
+        """Stop listening to the caller (hold, keypad entry). The silence fill
+        stops; audio your source yields is still sent, so gate the source if it
+        must not transmit. The server's idle limit is 300 s while paused."""
         await self._link.pause()
 
     async def resume_listening(self) -> None:
@@ -1181,7 +1174,10 @@ _CONVERSE_DOC = """
             silence_fill: While your source falls more than 200 ms behind
                 real time, send silence so the server's clock (it closes a
                 session after 30 s without audio) keeps running. Default:
-                True; it stops while listening is paused
+                True; it stops while listening is paused. It only fills gaps:
+                late audio is still sent after the silence, and a source that
+                runs ahead is not slowed. Pace the source in real time, or
+                turn the fill off for a bursty or faster-than-real-time source
             ws_options: WebSocket connection options
 
         Raises:
