@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.16.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.15.0...fish-audio-sdk-v1.16.0) (2026-12-14)
+
+
+### Features
+
+* add the Duplex API Converse (client.duplex.converse) ([#278](https://github.com/fishaudio/fish-audio-python/issues/278)) ([6c181d4](https://github.com/fishaudio/fish-audio-python/commit/6c181d4bcb4bae30a49e997a925d0464b5da6158))
+* **agents:** disclosure clips, the call.llm_fallback webhook and callback fields on sessions ([#277](https://github.com/fishaudio/fish-audio-python/issues/277)) ([6aa249f](https://github.com/fishaudio/fish-audio-python/commit/6aa249f75c40dd0d4c4640932e10bb15d52f3f37))
+* mint ephemeral tokens with client.auth.tokens.create ([#276](https://github.com/fishaudio/fish-audio-python/issues/276)) ([737cc54](https://github.com/fishaudio/fish-audio-python/commit/737cc5478c8be0df47732c5974af95d3f8f5c05c))
+
+
+### Documentation
+
+* hide private names from the Python API reference ([#273](https://github.com/fishaudio/fish-audio-python/issues/273)) ([8b904f4](https://github.com/fishaudio/fish-audio-python/commit/8b904f464ba4faf6a86fe08613925252784cb854))
+
 ## [1.15.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.14.1...fish-audio-sdk-v1.15.0) (2026-12-11)
 
 
