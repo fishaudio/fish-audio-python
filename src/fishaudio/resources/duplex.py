@@ -579,7 +579,7 @@ def _run_session_sync(
                         drain_until = now + _DRAIN_SECONDS
                     if drain_until is not None and now >= drain_until:
                         raise failure[0]
-                    if not started and now >= started_by:
+                    if not started and wire.fatal is None and now >= started_by:
                         raise wire.error(
                             f"session.started did not arrive within "
                             f"{_STARTED_TIMEOUT_SECONDS:g} s of session.start"
@@ -598,7 +598,7 @@ def _run_session_sync(
                             raise error
                         return
                     deadlines = [d for d in (drain_until, close_by) if d is not None]
-                    if not started:
+                    if not started and wire.fatal is None:
                         deadlines.append(started_by)
                     timeout = min([_POLL_SECONDS, *(d - now for d in deadlines)])
                     try:
@@ -918,7 +918,7 @@ async def _run_session(
                         and now >= drain_until
                     ):
                         raise failure
-                    if not started and now >= started_by:
+                    if not started and wire.fatal is None and now >= started_by:
                         raise wire.error(
                             f"session.started did not arrive within "
                             f"{_STARTED_TIMEOUT_SECONDS:g} s of session.start"
@@ -935,7 +935,7 @@ async def _run_session(
                             raise late_error
                         break
                     deadlines = [d for d in (drain_until, close_by) if d is not None]
-                    if not started:
+                    if not started and wire.fatal is None:
                         deadlines.append(started_by)
                     timeout = min([_POLL_SECONDS, *(d - now for d in deadlines)])
                     try:

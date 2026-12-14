@@ -399,6 +399,13 @@ class SyncDriver:
         """Cancel: close() from another thread than the reader's."""
         stream.close()
 
+    def bare_break(self, stream: Any) -> list[Any]:
+        seen = []
+        for event in stream:
+            seen.append(event)
+            break
+        return seen
+
     def break_out(self, stream: Any) -> list[Any]:
         seen = []
         with stream:
@@ -497,6 +504,16 @@ class AsyncDriver:
         """Cancel the task that reads."""
         assert pending is not None
         pending.future.cancel()
+
+    def bare_break(self, stream: Any) -> list[Any]:
+        async def loop() -> list[Any]:
+            seen = []
+            async for event in stream:
+                seen.append(event)
+                break
+            return seen
+
+        return self.run(loop())
 
     def break_out(self, stream: Any) -> list[Any]:
         async def loop() -> list[Any]:
@@ -1172,7 +1189,7 @@ class _DuplexTests:
         assert (error.close_code, error.code, error.recoverable) == (4002, None, None)
         assert error.message == "the connection closed unexpectedly (code 4002)"
 
-    def test_close_before_session_started_is_an_error(self):
+    def test_close_before_session_started_is_an_error(self, monkeypatch):
         for code in (1000, 4400):
 
             def script(conn, code=code):
@@ -1200,6 +1217,22 @@ class _DuplexTests:
             "invalid_session_start happened",
             1000,
         )
+
+        # A fatal event just before the startup deadline, the close after it:
+        # the server's error, not the timeout.
+        monkeypatch.setattr(duplex, "_STARTED_TIMEOUT_SECONDS", 0.3)
+
+        def late_refusal(conn):
+            conn.recv()
+            time.sleep(0.2)
+            conn.send(error_event("invalid_session_start", recoverable=False, seq=0))
+            time.sleep(0.3)
+            conn.close(4400)
+
+        with self.serving(late_refusal) as (server, client):
+            _, error = self.read_all(self.converse(client, Source(Wait())))
+            server.stop()
+        assert (error.code, error.close_code) == ("invalid_session_start", 4400)
 
         # The caller's own close or cancel before it: no error.
         got_start = threading.Event()
@@ -1407,6 +1440,9 @@ class _DuplexTests:
 
         def unanswered(conn):
             begin(conn)
+            conn.read_close_frame()
+            time.sleep(0.2)
+            conn.send_after_close(REPLY_STARTED)  # within the wait: delivered
             release.wait(10)
 
         try:
@@ -1414,10 +1450,11 @@ class _DuplexTests:
                 stream = self.converse(client, Source(CHUNK), silence_fill=False)
                 started_at = time.monotonic()
                 events, error = self.read_all(stream)
-                assert time.monotonic() - started_at < 3
+                assert 0.45 <= time.monotonic() - started_at < 3
         finally:
             release.set()
         assert error is None
+        assert [e.type for e in events] == ["session.started", "reply.started"]
 
     def test_close_drops_unread_events(self):
         def script(conn):
@@ -1470,6 +1507,20 @@ class _DuplexTests:
         assert not [m for m in conn.received if m["type"] == "reply.text"]
 
     def test_leaving_the_loop_closes(self):
+        # A bare break, without with: the stream stays open.
+        def two_events(conn):
+            begin(conn)
+            conn.send(EVENTS[13][1])
+            conn.wait_gone()
+
+        with self.serving(two_events) as (server, client):
+            stream = self.converse(client, Source(Wait()))
+            assert [e.type for e in self.d.bare_break(stream)] == ["session.started"]
+            assert self.d.next(stream).type == "agent.speech"
+            self.d.call(stream, "reply_text", "r1", "Hi")
+            self.d.close(stream)
+            server.stop()
+
         def script(conn):
             begin(conn)
             conn.wait_gone()
