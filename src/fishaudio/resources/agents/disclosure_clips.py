@@ -73,8 +73,7 @@ class AgentsDisclosureClipsClient:
     ) -> None:
         """
         Deletes the clip. An agent still naming it in `prompt.disclosure.audio_asset_id`
-        says the disclosure's `text` in its own voice from its next session on, rather
-        than failing the call.
+        says no disclosure from its next session on, rather than failing the call.
 
         Args:
             request_options: Request-level overrides
@@ -146,8 +145,7 @@ class AsyncAgentsDisclosureClipsClient:
     ) -> None:
         """
         Deletes the clip. An agent still naming it in `prompt.disclosure.audio_asset_id`
-        says the disclosure's `text` in its own voice from its next session on, rather
-        than failing the call.
+        says no disclosure from its next session on, rather than failing the call.
 
         Args:
             request_options: Request-level overrides

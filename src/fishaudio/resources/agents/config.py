@@ -178,11 +178,9 @@ class AgentsConfigClient:
                 agent keeps its llm, asr, voice.engine, voice.tts_model and turn-taking
                 settings. They do not act on a realtime call and run the agent's text
                 conversations, its tests and the calls the realtime model does not take.
-                It runs English sessions, so a session in another language, and a call
-                it cannot take, runs as pipeline with the agent's text-to-speech model.
-                Knowledge base documents are not used on realtime calls. realtime is
-                only available to teams it has been enabled for, other teams get a 403
-                when they set it.
+                It runs sessions in every language. A call it cannot take runs as
+                pipeline with the agent's text-to-speech model. Knowledge base documents
+                are not used on realtime calls.
             variables: Default values for the {{placeholders}} in the configured
                 text, used when the session supplies none (the map replaces as a whole),
                 and on_missing for a placeholder with neither: keep leaves it as written
@@ -365,11 +363,9 @@ class AsyncAgentsConfigClient:
                 agent keeps its llm, asr, voice.engine, voice.tts_model and turn-taking
                 settings. They do not act on a realtime call and run the agent's text
                 conversations, its tests and the calls the realtime model does not take.
-                It runs English sessions, so a session in another language, and a call
-                it cannot take, runs as pipeline with the agent's text-to-speech model.
-                Knowledge base documents are not used on realtime calls. realtime is
-                only available to teams it has been enabled for, other teams get a 403
-                when they set it.
+                It runs sessions in every language. A call it cannot take runs as
+                pipeline with the agent's text-to-speech model. Knowledge base documents
+                are not used on realtime calls.
             variables: Default values for the {{placeholders}} in the configured
                 text, used when the session supplies none (the map replaces as a whole),
                 and on_missing for a placeholder with neither: keep leaves it as written
