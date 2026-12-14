@@ -4428,6 +4428,11 @@ class WebhookSession(APIModel):
     dial_sip_status: Optional[int]
     dial_sip_reason: Optional[str]
     answered_by: Optional[Union[Literal["human", "voicemail", "unknown"], str]]
+    do_not_call_requested: Optional[bool] = None
+    callback_requested: Optional[bool] = None
+    callback_at: Optional[str] = None
+    """When to call again, UTC with a `Z` suffix."""
+    callback_time_stated: Optional[bool] = None
     caller_number: str
     """E.164. An empty string on web sessions and when the number is withheld."""
     caller_id_withheld: Optional[bool]
@@ -4552,9 +4557,9 @@ class CallEndedEvent(APIModel):
     """
     llm_fallbacks: Optional[list[AgentSessionLlmFallback]]
     """
-    Every move of a reply to another model, oldest first, each already sent as
-    `call.llm_fallback`. Empty when the session stayed on its own model, null when they
-    could not be read.
+    Every move of a reply to another model, oldest first, including any whose
+    `call.llm_fallback` did not arrive. Empty when the session stayed on its own model,
+    null when they could not be read.
     """
 
 

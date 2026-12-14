@@ -75,7 +75,7 @@ class AgentsPhoneNumbersClient:
     def create(
         self,
         *,
-        provider: Union[Literal["twilio", "sip"], str],
+        provider: Literal["twilio", "sip"],
         phone_number: str,
         label: str = OMIT,
         agent_id: Optional[str] = OMIT,
@@ -356,7 +356,7 @@ class AsyncAgentsPhoneNumbersClient:
     async def create(
         self,
         *,
-        provider: Union[Literal["twilio", "sip"], str],
+        provider: Literal["twilio", "sip"],
         phone_number: str,
         label: str = OMIT,
         agent_id: Optional[str] = OMIT,
