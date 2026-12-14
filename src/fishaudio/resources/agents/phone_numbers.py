@@ -194,8 +194,8 @@ class AgentsPhoneNumbersClient:
         four switches: `calling_enabled`, `messaging_enabled`, `audio_reply_enabled` and
         `typing_indicator_enabled`. A key you send changes, a key you omit or send as
         `null` stays, and the field itself cannot be `null`. Changing `calling_enabled`
-        is also applied at Meta: 409 while the WhatsApp account is not `active`, 502 or
-        503 when Meta refuses or cannot be reached. Other number types return 409 for
+        is also applied at Meta: 409 while the WhatsApp account is not `active`, 502
+        when Meta refuses or cannot be reached. Other number types return 409 for
         `whatsapp_settings`, and an unknown key returns 422. When one request carries
         the switches and `label` or `agent_id`, everything is checked first and the
         switches are applied before the label and binding, so a failure at Meta leaves
@@ -475,8 +475,8 @@ class AsyncAgentsPhoneNumbersClient:
         four switches: `calling_enabled`, `messaging_enabled`, `audio_reply_enabled` and
         `typing_indicator_enabled`. A key you send changes, a key you omit or send as
         `null` stays, and the field itself cannot be `null`. Changing `calling_enabled`
-        is also applied at Meta: 409 while the WhatsApp account is not `active`, 502 or
-        503 when Meta refuses or cannot be reached. Other number types return 409 for
+        is also applied at Meta: 409 while the WhatsApp account is not `active`, 502
+        when Meta refuses or cannot be reached. Other number types return 409 for
         `whatsapp_settings`, and an unknown key returns 422. When one request carries
         the switches and `label` or `agent_id`, everything is checked first and the
         switches are applied before the label and binding, so a failure at Meta leaves

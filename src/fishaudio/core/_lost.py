@@ -108,6 +108,10 @@ LOST: Mapping[tuple[str, str], Lost] = {
         "background sound", "background sounds"
     ),
     ("DELETE", "/v1/agent/background-sounds/{asset_id}"): DELETE,
+    ("POST", "/v1/agent/disclosure-clips"): create(
+        "disclosure clip", "disclosure clips"
+    ),
+    ("DELETE", "/v1/agent/disclosure-clips/{asset_id}"): DELETE,
     ("POST", "/v1/agent/integration-connections"): OTHER,
     ("PATCH", "/v1/agent/integration-connections/{connection_id}"): OTHER,
     ("DELETE", "/v1/agent/integration-connections/{connection_id}"): OTHER,

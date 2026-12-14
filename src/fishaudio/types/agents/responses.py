@@ -101,6 +101,37 @@ class AgentBackgroundSoundPreview(APIModel):
     expires_at: str
 
 
+class AgentDisclosureConfig(APIModel):
+    mode: Optional[Union[Literal["off", "text", "audio"], str]] = None
+    """
+    `off` (default): no notice. `text`: the agent says `text`. `audio`: the clip named
+    by `audio_asset_id` is played.
+    """
+    text: Optional[str] = None
+    """
+    With `mode` `text`, the words the agent says. With `mode` `audio`, what the
+    clip says: it is what the transcript shows, and what the agent says in its own voice
+    when the clip cannot be played. Takes `{{variables}}` like `first_message`. Required
+    when `mode` is `text` or `audio`. Up to 2,000 characters.
+    """
+    voice_id: Optional[str] = None
+    """
+    `text` mode: the Voice Library voice or clone the notice is said
+    in. `null` (default): the agent's voice.
+    """
+    speed: Optional[float] = None
+    """
+    `text` mode: speaking rate of the notice, 0.5 to 2.0. It takes the place of
+    `voice.speed` for the notice, it does not multiply it. `null` (default):
+    `voice.speed`.
+    """
+    audio_asset_id: Optional[str] = None
+    """
+    `audio` mode: the id of a clip uploaded through `POST /v1/agent/disclosure-clips`.
+    Required when `mode` is `audio`.
+    """
+
+
 class AgentPromptConfigView(APIModel):
     """
     The prompt section as a read returns it: the opener's interruption choice is always
@@ -137,6 +168,16 @@ class AgentPromptConfigView(APIModel):
     dropped, not answered afterwards. `null` or omitted (default): interruptible, the
     same as `true`. It does not follow `conversation.interruptible`. Reads always return
     `true` or `false`.
+    """
+    disclosure: Optional[AgentDisclosureConfig] = None
+    """
+    A notice the agent says before its opening line on voice conversations, for example
+    that the call is recorded or that the caller is talking to an AI. It is said word
+    for word and cannot be interrupted: what the caller says over it is dropped and not
+    answered afterwards. With `first_message_start` `wait_for_caller` it is said right
+    before the opening line, once the wait is over. Text conversations do not send it.
+    Patched field by field: a field left out keeps its value, and every field stays
+    stored when `mode` changes.
     """
 
 
@@ -973,6 +1014,7 @@ class AgentLLMFallbackModelRedacted(APIModel):
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
                 "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
                 "anthropic/claude-sonnet-5.5",
@@ -1035,6 +1077,7 @@ class AgentLLMConfigRedacted(APIModel):
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
                 "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
                 "anthropic/claude-sonnet-5.5",
@@ -1083,6 +1126,21 @@ class AgentConfig(APIModel):
     config_hash the next publish gives the version, so it equals the live version's
     config_hash when nothing is unpublished. Pass it to Publish Agent as
     expected_config_hash.
+    """
+    mode: Optional[Union[Literal["pipeline", "realtime"], str]] = None
+    """
+    What runs the agent's voice calls. pipeline, the default, chains the agent's speech
+    recognition (asr), language model (llm) and speech model (voice.engine). realtime
+    (preview) puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One
+    model listens, takes turns, writes the replies and speaks them in the agent's voice
+    (voice.voice_id), with the agent's prompt and tools. Under realtime the agent keeps
+    its llm, asr, voice.engine, voice.tts_model and turn-taking settings. They do not
+    act on a realtime call and run the agent's text conversations, its tests and the
+    calls the realtime model does not take. It runs English sessions, so a session in
+    another language, and a call it cannot take, runs as pipeline with the agent's
+    text-to-speech model. Knowledge base documents are not used on realtime calls.
+    realtime is only available to teams it has been enabled for, other teams get a 403
+    when they set it.
     """
     prompt: AgentPromptConfigView
     voice: AgentVoiceConfig
@@ -1186,6 +1244,14 @@ class AgentDeployment(APIModel):
     """
     reason: Optional[str] = None
     """The `reason` given on a rollback; null otherwise."""
+    created_at: str
+
+
+class AgentDisclosureClip(APIModel):
+    id: str = Field(alias="_id")
+    name: str
+    duration_seconds: float
+    size_bytes: int
     created_at: str
 
 
@@ -1625,6 +1691,12 @@ class AgentSessionAnalysisResult(APIModel):
     the summary, data and criteria may rest on an incomplete conversation. Can be true
     for completed and skipped.
     """
+    output_limit_reached: Optional[bool] = None
+    """
+    True when the analysis output reached its length limit before writing every
+    configured item. Completed entries are kept, and unreached data fields or criteria
+    return null or unknown.
+    """
     finished_at: Optional[str] = None
     """
     When the analysis finished, as an RFC 3339 timestamp in UTC, for example
@@ -1718,9 +1790,12 @@ class AgentSessionLlmFallback(APIModel):
 
 
 class AgentSessionEngineRef(APIModel):
-    """What a session speaks with, in the terms of the agent's `voice` settings."""
+    """
+    What a session speaks with, in the terms of the agent's `voice` settings. The engine
+    of an agent in `mode` realtime reads realtime.
+    """
 
-    engine: Union[Literal["fish_tts", "live3"], str]
+    engine: Union[Literal["fish_tts", "live3", "realtime"], str]
     tts_model: Optional[str] = None
     voice_id: Optional[str] = None
 
@@ -1735,7 +1810,8 @@ class AgentSessionEngineFallback(APIModel):
       agent's text-to-speech model. live3 speaks English, and in a Voice
       Library voice or a clone also Japanese, Chinese, Korean, Spanish,
       French, German and Portuguese. Its own voices speak English only.
-      `detail` is the session's language.
+      realtime, the engine of an agent in `mode` realtime, runs English
+      sessions. `detail` is the session's language.
     - invalid_config: the speech engine refused the agent's voice settings,
       so the whole session was spoken by the agent's text-to-speech model.
       `message` is what the engine said. A voice the engine cannot use is one
@@ -1744,7 +1820,9 @@ class AgentSessionEngineFallback(APIModel):
     - engine_unavailable: the speech engine was not available, when the
       session started or from `occurred_at` during it. Replies from
       `occurred_at` on were spoken by the agent's text-to-speech model, which
-      is the whole session when the engine could not take it.
+      is the whole session when the engine could not take it. A realtime
+      session the engine could not take ran from its start on the agent's own
+      llm, asr and text-to-speech model.
     - voice_unusable: on older sessions only. The speech engine could not
       use the agent's voice, so the session stayed on the engine and spoke in
       the voice `to` names. When the cause is the voice itself, `detail`
@@ -1873,6 +1951,38 @@ class AgentSession(APIModel):
     for example `Busy here`. Null when it sent none.
     """
     answered_by: Optional[Union[Literal["human", "voicemail", "unknown"], str]] = None
+    """
+    Who picked up an answered outbound call. `voicemail` when a voicemail was recognized
+    during the call or read from the transcript after it. `human` when a person reacted
+    to the agent in words. `unknown` until the call was read after it ended, and when
+    nothing reacted to the agent: silence, a phone menu, call screening, a pickup
+    followed by a hangup. The final value is the one in `call.analyzed`, or in a later
+    read when `do_not_call_requested` is null there.
+    """
+    do_not_call_requested: Optional[bool] = None
+    """
+    Answered outbound calls: whether the person asked not to be called again, read from
+    the transcript after the call ended. Null until then, when the call could not be
+    read, and on other sessions.
+    """
+    callback_requested: Optional[bool] = None
+    """
+    Answered outbound calls: whether the other side asked for the call to be made again
+    at another time, read from the transcript after the call ended. Null until then,
+    when the call could not be read, and on other sessions.
+    """
+    callback_at: Optional[str] = None
+    """
+    When to call again, UTC, worked out from what was said and the callee's local time
+    when the call ended. Null when no time was said and when `callback_requested` is not
+    true.
+    """
+    callback_time_stated: Optional[bool] = None
+    """
+    Whether `callback_at` is a clock time or a delay that the person the call was for
+    said themselves. False for a part of the day, a day with no time, a time someone
+    else gave and a time the agent proposed.
+    """
     caller_number: Optional[str] = None
     caller_id_withheld: Optional[bool] = None
     dialed_number: Optional[str] = None
@@ -2071,6 +2181,38 @@ class AgentSessionSummary(APIModel):
     for example `Busy here`. Null when it sent none.
     """
     answered_by: Optional[Union[Literal["human", "voicemail", "unknown"], str]] = None
+    """
+    Who picked up an answered outbound call. `voicemail` when a voicemail was recognized
+    during the call or read from the transcript after it. `human` when a person reacted
+    to the agent in words. `unknown` until the call was read after it ended, and when
+    nothing reacted to the agent: silence, a phone menu, call screening, a pickup
+    followed by a hangup. The final value is the one in `call.analyzed`, or in a later
+    read when `do_not_call_requested` is null there.
+    """
+    do_not_call_requested: Optional[bool] = None
+    """
+    Answered outbound calls: whether the person asked not to be called again, read from
+    the transcript after the call ended. Null until then, when the call could not be
+    read, and on other sessions.
+    """
+    callback_requested: Optional[bool] = None
+    """
+    Answered outbound calls: whether the other side asked for the call to be made again
+    at another time, read from the transcript after the call ended. Null until then,
+    when the call could not be read, and on other sessions.
+    """
+    callback_at: Optional[str] = None
+    """
+    When to call again, UTC, worked out from what was said and the callee's local time
+    when the call ended. Null when no time was said and when `callback_requested` is not
+    true.
+    """
+    callback_time_stated: Optional[bool] = None
+    """
+    Whether `callback_at` is a clock time or a delay that the person the call was for
+    said themselves. False for a part of the day, a day with no time, a time someone
+    else gave and a time the agent proposed.
+    """
     caller_number: Optional[str] = None
     caller_id_withheld: Optional[bool] = None
     dialed_number: Optional[str] = None
@@ -2140,6 +2282,37 @@ class AgentTemplateField(APIModel):
     required: bool
 
 
+class AgentDisclosurePatch(APIModel):
+    mode: Optional[Union[Literal["off", "text", "audio"], str]] = None
+    """
+    `off` (default): no notice. `text`: the agent says `text`. `audio`: the clip named
+    by `audio_asset_id` is played.
+    """
+    text: Optional[str] = None
+    """
+    With `mode` `text`, the words the agent says. With `mode` `audio`, what the
+    clip says: it is what the transcript shows, and what the agent says in its own voice
+    when the clip cannot be played. Takes `{{variables}}` like `first_message`. Required
+    when `mode` is `text` or `audio`. Up to 2,000 characters.
+    """
+    voice_id: Optional[str] = None
+    """
+    `text` mode: the Voice Library voice or clone the notice is said
+    in. `null` (default): the agent's voice.
+    """
+    speed: Optional[float] = None
+    """
+    `text` mode: speaking rate of the notice, 0.5 to 2.0. It takes the place of
+    `voice.speed` for the notice, it does not multiply it. `null` (default):
+    `voice.speed`.
+    """
+    audio_asset_id: Optional[str] = None
+    """
+    `audio` mode: the id of a clip uploaded through `POST /v1/agent/disclosure-clips`.
+    Required when `mode` is `audio`.
+    """
+
+
 class AgentPromptPatch(APIModel):
     system_prompt: Optional[str] = None
     """
@@ -2175,6 +2348,16 @@ class AgentPromptPatch(APIModel):
     dropped, not answered afterwards. `null` or omitted (default): interruptible, the
     same as `true`. It does not follow `conversation.interruptible`. Reads always return
     `true` or `false`.
+    """
+    disclosure: Optional[AgentDisclosurePatch] = None
+    """
+    A notice the agent says before its opening line on voice conversations, for example
+    that the call is recorded or that the caller is talking to an AI. It is said word
+    for word and cannot be interrupted: what the caller says over it is dropped and not
+    answered afterwards. With `first_message_start` `wait_for_caller` it is said right
+    before the opening line, once the wait is over. Text conversations do not send it.
+    Patched field by field: a field left out keeps its value, and every field stays
+    stored when `mode` changes.
     """
 
 
@@ -2979,6 +3162,7 @@ class AgentLLMFallbackModel(APIModel):
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
                 "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
                 "anthropic/claude-sonnet-5.5",
@@ -3075,6 +3259,7 @@ class AgentLLMPatch(APIModel):
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
                 "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
                 "anthropic/claude-sonnet-5.5",
@@ -3105,7 +3290,9 @@ class AgentLLMPatch(APIModel):
     custom: Optional[AgentLLMCustomConfig] = None
     """
     Your own OpenAI-compatible endpoint; mutually exclusive with `model`, explicit null
-    reverts to the platform model.
+    reverts to the platform model. It has no fallback by default: if it keeps failing,
+    the call ends. To have other models answer, set `fallback` to mode `manual` with
+    `models`.
     """
     fallback: Optional[AgentLLMFallback] = None
     """
@@ -3127,6 +3314,21 @@ class TemplateConfig(APIModel):
     present.
     """
 
+    mode: Optional[Union[Literal["pipeline", "realtime"], str]] = None
+    """
+    What runs the agent's voice calls. pipeline, the default, chains the agent's speech
+    recognition (asr), language model (llm) and speech model (voice.engine). realtime
+    (preview) puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One
+    model listens, takes turns, writes the replies and speaks them in the agent's voice
+    (voice.voice_id), with the agent's prompt and tools. Under realtime the agent keeps
+    its llm, asr, voice.engine, voice.tts_model and turn-taking settings. They do not
+    act on a realtime call and run the agent's text conversations, its tests and the
+    calls the realtime model does not take. It runs English sessions, so a session in
+    another language, and a call it cannot take, runs as pipeline with the agent's
+    text-to-speech model. Knowledge base documents are not used on realtime calls.
+    realtime is only available to teams it has been enabled for, other teams get a 403
+    when they set it.
+    """
     prompt: Optional[AgentPromptPatch] = None
     voice: Optional[AgentVoicePatch] = None
     asr: Optional[AgentAsrPatch] = None
@@ -4226,6 +4428,11 @@ class WebhookSession(APIModel):
     dial_sip_status: Optional[int]
     dial_sip_reason: Optional[str]
     answered_by: Optional[Union[Literal["human", "voicemail", "unknown"], str]]
+    do_not_call_requested: Optional[bool] = None
+    callback_requested: Optional[bool] = None
+    callback_at: Optional[str] = None
+    """When to call again, UTC with a `Z` suffix."""
+    callback_time_stated: Optional[bool] = None
     caller_number: str
     """E.164. An empty string on web sessions and when the number is withheld."""
     caller_id_withheld: Optional[bool]
@@ -4342,6 +4549,18 @@ class CallEndedEvent(APIModel):
     Failures of your custom LLM endpoint during the session. Empty on platform models,
     null when they could not be read.
     """
+    engine_fallbacks: Optional[list[AgentSessionEngineFallback]]
+    """
+    Each time the session did not speak with the speech engine or voice the agent is set
+    up with, oldest first. Empty when it spoke as the agent is set up, null when they
+    could not be read.
+    """
+    llm_fallbacks: Optional[list[AgentSessionLlmFallback]]
+    """
+    Every move of a reply to another model, oldest first, including any whose
+    `call.llm_fallback` did not arrive. Empty when the session stayed on its own model,
+    null when they could not be read.
+    """
 
 
 class InboundCall(APIModel):
@@ -4364,6 +4583,16 @@ class InboundCall(APIModel):
 class CallInboundEvent(APIModel):
     event: Literal["call.inbound"]
     call: InboundCall
+
+
+class CallLlmFallbackEvent(APIModel):
+    event: Literal["call.llm_fallback"]
+    event_id: str
+    """
+    The same on every endpoint and every retry of this event. Use it to drop duplicates.
+    """
+    session: WebhookSession
+    fallback: AgentSessionLlmFallback
 
 
 class DependentAgent(APIModel):
@@ -4551,6 +4780,7 @@ class LLMModel(APIModel):
             "google/gemini-4-neon-priority",
             "google/gemini-2.5-flash",
             "google/gemma-4-26b-a4b-it",
+            "anthropic/claude-haiku-5.5",
             "anthropic/claude-haiku-4.5",
             "anthropic/claude-sonnet-4.6",
             "anthropic/claude-sonnet-5.5",
@@ -4695,12 +4925,20 @@ class PhoneNumber(APIModel):
     Why the number is in `error`, `null` in every other status. `out_of_credit` means
     the API credit balance could not pay the number's daily fee, so the number is
     suspended and refuses calls. Top up API credit and it resumes by itself. A number
-    left unpaid for 30 days is released. `provisioning_failed` means buying or importing
-    the number did not finish and it cannot take calls. Release it, then buy or import
-    the number again. `released_by_carrier` means the carrier took the number back, so
-    it can no longer place or take calls, and its daily fee has stopped. Release it and
-    buy another number. More values may be added, so treat an unknown one as a generic
+    left unpaid for 30 days is released, see `unpaid_release_at`. The team's owner and
+    admins get an email when the number is suspended, a week before its release, and
+    once it was released. `provisioning_failed` means buying or importing the number did
+    not finish and it cannot take calls. Release it, then buy or import the number
+    again. `released_by_carrier` means the carrier took the number back, so it can no
+    longer place or take calls, and its daily fee has stopped. Release it and buy
+    another number. More values may be added, so treat an unknown one as a generic
     error.
+    """
+    unpaid_release_at: Optional[str] = None
+    """
+    When the number is released if its fee is still unpaid, set while `status_reason` is
+    `out_of_credit`. The first daily check after this time releases it. `null` for every
+    other number.
     """
     status_detail: Optional[str] = None
     """What failed when status is `error`; empty otherwise."""
@@ -4792,12 +5030,20 @@ class PhoneNumberSummary(APIModel):
     Why the number is in `error`, `null` in every other status. `out_of_credit` means
     the API credit balance could not pay the number's daily fee, so the number is
     suspended and refuses calls. Top up API credit and it resumes by itself. A number
-    left unpaid for 30 days is released. `provisioning_failed` means buying or importing
-    the number did not finish and it cannot take calls. Release it, then buy or import
-    the number again. `released_by_carrier` means the carrier took the number back, so
-    it can no longer place or take calls, and its daily fee has stopped. Release it and
-    buy another number. More values may be added, so treat an unknown one as a generic
+    left unpaid for 30 days is released, see `unpaid_release_at`. The team's owner and
+    admins get an email when the number is suspended, a week before its release, and
+    once it was released. `provisioning_failed` means buying or importing the number did
+    not finish and it cannot take calls. Release it, then buy or import the number
+    again. `released_by_carrier` means the carrier took the number back, so it can no
+    longer place or take calls, and its daily fee has stopped. Release it and buy
+    another number. More values may be added, so treat an unknown one as a generic
     error.
+    """
+    unpaid_release_at: Optional[str] = None
+    """
+    When the number is released if its fee is still unpaid, set while `status_reason` is
+    `out_of_credit`. The first daily check after this time releases it. `null` for every
+    other number.
     """
     status_detail: Optional[str] = None
     """What failed when status is `error`; empty otherwise."""
@@ -4899,7 +5145,11 @@ class WhatsAppAccount(APIModel):
 
 WebhookPayload = Annotated[
     Union[
-        CallEndedEvent, CallAnalyzedEvent, PhoneCallDialFinishedEvent, CallInboundEvent
+        CallEndedEvent,
+        CallAnalyzedEvent,
+        PhoneCallDialFinishedEvent,
+        CallLlmFallbackEvent,
+        CallInboundEvent,
     ],
     one_of(
         "event",
@@ -4907,6 +5157,7 @@ WebhookPayload = Annotated[
             "call.ended": CallEndedEvent,
             "call.analyzed": CallAnalyzedEvent,
             "phone_call.dial_finished": PhoneCallDialFinishedEvent,
+            "call.llm_fallback": CallLlmFallbackEvent,
             "call.inbound": CallInboundEvent,
         },
     ),
