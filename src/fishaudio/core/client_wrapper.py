@@ -1444,7 +1444,7 @@ def _first_cursor(query: Mapping[str, Any]) -> Optional[str]:
 
 def _handshake_headers(
     client_wrapper: BaseClientWrapper,
-    model: str,
+    model: Optional[str],
     ws_options: Optional[WebSocketOptions],
 ) -> httpx.Headers:
     """Build the headers of a WebSocket handshake, as for an HTTP call.
@@ -1452,7 +1452,7 @@ def _handshake_headers(
     ``ws_options.additional_headers`` go through ``get_headers()``: an
     ``Authorization`` there replaces the API key and a ``User-Agent`` is
     appended to the SDK's own, in any casing. ``model`` is the method's
-    argument, whatever the additional headers say.
+    argument, whatever the additional headers say; None sends no ``model``.
     """
     additional = {
         name: value
@@ -1461,7 +1461,8 @@ def _handshake_headers(
         ).items()
         if name.lower() != "model"
     }
-    additional["model"] = model
+    if model is not None:
+        additional["model"] = model
     return httpx.Headers(client_wrapper.get_headers(additional))
 
 

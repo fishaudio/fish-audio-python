@@ -12,15 +12,19 @@ import time
 import warnings
 from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
     AsyncIterable,
+    Coroutine,
     Generator,
     Iterable,
     Iterator,
 )
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import (
+    Any,
     Callable,
+    Generic,
     NoReturn,
     Optional,
+    TypeVar,
     Union,
 )
 
@@ -117,6 +121,10 @@ _EVENT_TYPES: dict[str, type[ASRRealtimeEvent]] = {
 }
 
 _AUDIO_DONE = ormsgpack.packb({"type": "audio_done"})
+
+# The event type of a realtime session, for the stream classes shared with
+# the Duplex client.
+_EventT = TypeVar("_EventT")
 
 
 def encode_config(config: ASRRealtimeConfig) -> bytes:
@@ -336,15 +344,18 @@ def _send_audio(
     finally:
         # Closed here, by the thread that runs it: a generator cannot be closed
         # from another thread while it is executing.
-        # A native generator, or a TTS audio stream (the SDK's own); another
-        # iterable stays the caller's.
-        if inspect.isgenerator(audio_stream) or isinstance(
-            audio_stream, TTSAudioStream
-        ):
-            try:
-                audio_stream.close()
-            except Exception:
-                logger.debug("Closing the audio stream failed", exc_info=True)
+        _stop_audio_stream(audio_stream)
+
+
+def _stop_audio_stream(audio_stream: Iterable[object]) -> None:
+    """Tell an audio stream the session no longer reads it: a native
+    generator, or a TTS audio stream (the SDK's own); another iterable stays
+    the caller's."""
+    if inspect.isgenerator(audio_stream) or isinstance(audio_stream, TTSAudioStream):
+        try:
+            audio_stream.close()
+        except Exception:
+            logger.debug("Closing the audio stream failed", exc_info=True)
 
 
 # An earlier name of transcribe-stream-1 that the API still takes.
@@ -471,54 +482,18 @@ def _run_session_sync(
         yield done
 
 
-class ASRRealtimeStream:
-    """A realtime speech-to-text session (sync).
+class _SyncSessionStream(Generic[_EventT]):
+    """The caller's side of a sync realtime session: iteration, and a close()
+    that works from any thread. ``events`` runs the session; it must not
+    reference this object, so that the session ends when the stream is
+    garbage collected."""
 
-    Iterate it for the server's events. The connection opens on the first
-    iteration and closes when the session ends, when an error is raised, or when
-    you leave the loop early. Use it as a context manager (or call ``close()``)
-    if you keep a reference to it after leaving the loop.
-
-    The audio stream is read on a background thread. When the session ends
-    before the audio does, that thread stops as soon as the audio stream yields
-    its next chunk, and closes the stream if it is a generator. The SDK cannot
-    interrupt an audio stream that is blocked waiting for audio (for example a
-    microphone read with no timeout): make your audio source end, or yield
-    regularly, so the thread can exit.
-
-    Closing does not wait for a server that has stopped reading: a write that
-    is still pending after half a second is interrupted by cutting the
-    connection, without a close frame.
-
-    Read the events from one thread at a time. ``close()`` can be called from
-    any thread, for example a timer that enforces a deadline: a loop running
-    in another thread then ends without an error, within a quarter second
-    (or once a handshake or write in progress finishes), and the events that
-    arrived after the call are not delivered. Once ``close()`` has been
-    called, the loop ends without an error, whatever ends the session.
-
-    The control methods send a message at the current position in the audio
-    stream; they can be called from any thread once ``session_started`` has
-    been received.
-    """
-
-    def __init__(
-        self,
-        connect: Callable[[], AbstractContextManager[WebSocketSession]],
-        config: ASRRealtimeConfig,
-        audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
-        *,
-        model: Optional[str] = None,
-    ):
-        # The generator must not reference this object: it is closed, and the
-        # connection with it, as soon as the stream is garbage collected.
-        self._link = _Link()
+    def __init__(self, link: _Link, events: Generator[_EventT, None, None]) -> None:
+        self._link = link
         # Held while the session runs on a reader's thread, so close() from
         # another thread never runs the generator at the same time.
         self._lock = threading.RLock()
-        self._events = _iter_session(
-            self._link, connect, encode_config(config), audio_stream, model
-        )
+        self._events = events
 
     @property
     def headers(self) -> httpx.Headers:
@@ -529,10 +504,10 @@ class ASRRealtimeStream:
         """
         return self._link.headers
 
-    def __iter__(self) -> Iterator[ASRRealtimeEvent]:
+    def __iter__(self) -> Iterator[_EventT]:
         return self
 
-    def __next__(self) -> ASRRealtimeEvent:
+    def __next__(self) -> _EventT:
         if not self._lock.acquire(blocking=False):
             if not self._link.stop_requested:
                 # Another thread is reading: refuse, as for any generator.
@@ -575,6 +550,58 @@ class ASRRealtimeStream:
             pass
         finally:
             self._lock.release()
+
+
+class ASRRealtimeStream(_SyncSessionStream[ASRRealtimeEvent]):
+    """A realtime speech-to-text session (sync).
+
+    Iterate it for the server's events. The connection opens on the first
+    iteration and closes when the session ends, when an error is raised, or when
+    you leave the loop early. Use it as a context manager (or call ``close()``)
+    if you keep a reference to it after leaving the loop.
+
+    The audio stream is read on a background thread. When the session ends
+    before the audio does, that thread stops as soon as the audio stream yields
+    its next chunk, and closes the stream if it is a generator. The SDK cannot
+    interrupt an audio stream that is blocked waiting for audio (for example a
+    microphone read with no timeout): make your audio source end, or yield
+    regularly, so the thread can exit.
+
+    Closing does not wait for a server that has stopped reading: a write that
+    is still pending after half a second is interrupted by cutting the
+    connection, without a close frame.
+
+    Read the events from one thread at a time. ``close()`` can be called from
+    any thread, for example a timer that enforces a deadline: a loop running
+    in another thread then ends without an error, within a quarter second
+    (or once a handshake or write in progress finishes), and the events that
+    arrived after the call are not delivered. Once ``close()`` has been
+    called, the loop ends without an error, whatever ends the session.
+
+    The control methods send a message at the current position in the audio
+    stream; they can be called from any thread once ``session_started`` has
+    been received.
+    """
+
+    def __init__(
+        self,
+        connect: Callable[[], AbstractContextManager[WebSocketSession]],
+        config: ASRRealtimeConfig,
+        audio_stream: Iterable[Union[bytes, ASRRealtimeControl]],
+        *,
+        model: Optional[str] = None,
+    ):
+        link = _Link()
+        super().__init__(
+            link,
+            _iter_session(link, connect, encode_config(config), audio_stream, model),
+        )
+
+    def __iter__(self) -> Iterator[ASRRealtimeEvent]:
+        return self
+
+    def __next__(self) -> ASRRealtimeEvent:
+        return super().__next__()
 
     def send(self, message: ASRRealtimeControl) -> None:
         """Send a control message.
@@ -660,13 +687,18 @@ async def _asend_audio(
     finally:
         # A cancelled task leaves an async generator suspended at its yield;
         # close it now rather than whenever the event loop finalizes it.
-        if inspect.isasyncgen(audio_stream) or isinstance(
-            audio_stream, AsyncTTSAudioStream
-        ):  # a native async generator, or a TTS audio stream (the SDK's own)
-            try:
-                await audio_stream.aclose()
-            except Exception:
-                logger.debug("Closing the audio stream failed", exc_info=True)
+        await _astop_audio_stream(audio_stream)
+
+
+async def _astop_audio_stream(audio_stream: AsyncIterable[object]) -> None:
+    """``_stop_audio_stream`` for an async audio stream."""
+    if inspect.isasyncgen(audio_stream) or isinstance(
+        audio_stream, AsyncTTSAudioStream
+    ):  # a native async generator, or a TTS audio stream (the SDK's own)
+        try:
+            await audio_stream.aclose()
+        except Exception:
+            logger.debug("Closing the audio stream failed", exc_info=True)
 
 
 def _retrieve_exception(task: asyncio.Task[None]) -> None:
@@ -811,54 +843,34 @@ async def _run_session(
     await events.put(_End(error))
 
 
-class AsyncASRRealtimeStream:
-    """A realtime speech-to-text session (async).
+class _AsyncSessionStream(Generic[_EventT]):
+    """The caller's side of an async realtime session: iteration from one task,
+    and aclose(). ``_session`` runs the session in a task of its own and puts
+    the events and then one ``_End`` in the queue; it must not reference this
+    object, so that the task is cancelled, and the connection closed, when the
+    stream is garbage collected."""
 
-    Iterate it with ``async for`` for the server's events. The connection opens
-    on the first iteration and closes when the session ends, when an error is
-    raised, or when you leave the loop early. Use it as an async context manager
-    (or call ``aclose()``) if you keep a reference to it after leaving the loop.
+    # The error when the session task ended without saying how.
+    _UNFINISHED = "Realtime session stopped before session_done"
 
-    Closing cancels the task that reads the audio stream and closes the stream
-    if it is an async generator. Up to 256 events are buffered for a consumer
-    that reads slowly; beyond that the session stops reading from the server
-    until the consumer catches up.
-
-    Read the events from one task at a time: a read started while another is
-    waiting raises ``RuntimeError``. A read that was cancelled (for example by
-    ``asyncio.wait_for``) loses nothing; just read again.
-
-    The control methods send a message at the current position in the audio
-    stream; they can be awaited once ``session_started`` has been received.
-
-    Keep reading: when you stop, the SDK buffers a few hundred events and then
-    stops reading from the connection, which also stops it answering keepalive
-    pings. A consumer that stays stalled past the keepalive timeout (20 s by
-    default, see ``ws_options``) while events keep arriving loses the connection.
-    """
-
-    def __init__(
-        self,
-        connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
-        config: ASRRealtimeConfig,
-        audio_stream: AsyncIterable[Union[bytes, ASRRealtimeControl]],
-        *,
-        model: Optional[str] = None,
-    ):
-        self._link = _AsyncLink()
-        self._model = model
-        self._model_checked = False
-        self._connect = connect
-        self._config = encode_config(config)
-        self._audio_stream = audio_stream
-        self._events: Optional[asyncio.Queue[Union[ASRRealtimeEvent, _End]]] = None
+    def __init__(self, link: Any) -> None:
+        self._link = link
+        self._events: Optional[asyncio.Queue[Union[_EventT, _End]]] = None
         self._task: Optional[asyncio.Task[None]] = None
         # The pending read of the queue. It outlives a cancelled __anext__, so an
         # event it has already taken is handed to the next read instead of lost.
-        self._getter: Optional[asyncio.Future[Union[ASRRealtimeEvent, _End]]] = None
+        self._getter: Optional[asyncio.Future[Union[_EventT, _End]]] = None
         self._reading = False
         self._finished = False
         self._closed_by_caller = False
+
+    def _session(
+        self, events: asyncio.Queue[Union[_EventT, _End]]
+    ) -> Coroutine[Any, Any, None]:
+        raise NotImplementedError
+
+    async def _on_event(self, event: _EventT) -> None:
+        """Called with each event before it is handed out, in the reader's task."""
 
     @property
     def headers(self) -> httpx.Headers:
@@ -869,27 +881,15 @@ class AsyncASRRealtimeStream:
         """
         return self._link.headers
 
-    def __aiter__(self) -> AsyncASRRealtimeStream:
+    def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self) -> ASRRealtimeEvent:
+    async def __anext__(self) -> _EventT:
         if self._finished:
             raise StopAsyncIteration
         if self._events is None:
-            # The session task must not reference this object: it is cancelled,
-            # and the connection closed, when the stream is garbage collected.
-            self._events = asyncio.Queue[Union[ASRRealtimeEvent, _End]](
-                _EVENT_QUEUE_SIZE
-            )
-            self._task = asyncio.create_task(
-                _run_session(
-                    self._link,
-                    self._events,
-                    self._connect,
-                    self._config,
-                    self._audio_stream,
-                )
-            )
+            self._events = asyncio.Queue[Union[_EventT, _End]](_EVENT_QUEUE_SIZE)
+            self._task = asyncio.create_task(self._session(self._events))
         if self._reading:
             # Events have one order and one reader. Two reads waiting together
             # would be handed the same event, so refuse the second, as Python
@@ -916,10 +916,7 @@ class AsyncASRRealtimeStream:
             error = None if task.cancelled() else task.exception()
             if error is not None:
                 raise error
-            raise _session_error(
-                WebSocketError("Realtime session stopped before session_done"),
-                self._link.handshake,
-            )
+            raise _session_error(WebSocketError(self._UNFINISHED), self._link.handshake)
         if isinstance(item, _End):
             self._finished = True
             if isinstance(item.error, StopAsyncIteration):
@@ -931,20 +928,10 @@ class AsyncASRRealtimeStream:
             if item.error is not None:
                 raise item.error
             raise StopAsyncIteration
-        if isinstance(item, ASRSessionStartedEvent) and not self._model_checked:
-            # Here, not in the session task, so the warning points at the
-            # caller's loop.
-            self._model_checked = True
-            try:
-                _warn_if_other_model(self._model, item)
-            except BaseException:
-                # Warnings turned into errors: the read fails, so the session
-                # must not go on sending audio behind it.
-                await self.aclose()
-                raise
+        await self._on_event(item)
         return item
 
-    async def _next_item(self) -> Union[ASRRealtimeEvent, _End, None]:
+    async def _next_item(self) -> Union[_EventT, _End, None]:
         """The next queue item, or None once the session task is gone and the queue is empty.
 
         A session that ends by itself always queues an ``_End`` first. One that is
@@ -1013,6 +1000,74 @@ class AsyncASRRealtimeStream:
             # RuntimeError: the event loop is already closed
             with contextlib.suppress(RuntimeError):
                 task.cancel()
+
+
+class AsyncASRRealtimeStream(_AsyncSessionStream[ASRRealtimeEvent]):
+    """A realtime speech-to-text session (async).
+
+    Iterate it with ``async for`` for the server's events. The connection opens
+    on the first iteration and closes when the session ends, when an error is
+    raised, or when you leave the loop early. Use it as an async context manager
+    (or call ``aclose()``) if you keep a reference to it after leaving the loop.
+
+    Closing cancels the task that reads the audio stream and closes the stream
+    if it is an async generator. Up to 256 events are buffered for a consumer
+    that reads slowly; beyond that the session stops reading from the server
+    until the consumer catches up.
+
+    Read the events from one task at a time: a read started while another is
+    waiting raises ``RuntimeError``. A read that was cancelled (for example by
+    ``asyncio.wait_for``) loses nothing; just read again.
+
+    The control methods send a message at the current position in the audio
+    stream; they can be awaited once ``session_started`` has been received.
+
+    Keep reading: when you stop, the SDK buffers a few hundred events and then
+    stops reading from the connection, which also stops it answering keepalive
+    pings. A consumer that stays stalled past the keepalive timeout (20 s by
+    default, see ``ws_options``) while events keep arriving loses the connection.
+    """
+
+    def __init__(
+        self,
+        connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
+        config: ASRRealtimeConfig,
+        audio_stream: AsyncIterable[Union[bytes, ASRRealtimeControl]],
+        *,
+        model: Optional[str] = None,
+    ):
+        super().__init__(_AsyncLink())
+        self._model = model
+        self._model_checked = False
+        self._connect = connect
+        self._config = encode_config(config)
+        self._audio_stream = audio_stream
+
+    def _session(
+        self, events: asyncio.Queue[Union[ASRRealtimeEvent, _End]]
+    ) -> Coroutine[Any, Any, None]:
+        return _run_session(
+            self._link, events, self._connect, self._config, self._audio_stream
+        )
+
+    def __aiter__(self) -> AsyncASRRealtimeStream:
+        return self
+
+    async def __anext__(self) -> ASRRealtimeEvent:
+        return await super().__anext__()
+
+    async def _on_event(self, event: ASRRealtimeEvent) -> None:
+        if isinstance(event, ASRSessionStartedEvent) and not self._model_checked:
+            # Here, not in the session task, so the warning points at the
+            # caller's loop.
+            self._model_checked = True
+            try:
+                _warn_if_other_model(self._model, event)
+            except BaseException:
+                # Warnings turned into errors: the read fails, so the session
+                # must not go on sending audio behind it.
+                await self.aclose()
+                raise
 
     async def send(self, message: ASRRealtimeControl) -> None:
         """Send a control message.

@@ -408,6 +408,43 @@ class ASRRealtimeError(WebSocketError):
         )
 
 
+class DuplexError(WebSocketError):
+    """Raised when a Duplex session ends with an error, or a sender cannot send.
+
+    Attributes:
+        message: A short English description, for humans
+        code: The server's error code (e.g., "invalid_session_start"). None if
+            the server sent no error event
+        recoverable: The error event's ``recoverable``. None without one
+        close_code: WebSocket close code (e.g., 4400, 4408). None if the
+            session ended before a close arrived
+        session_id: From ``session.started``. None before it
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: Optional[str] = None,
+        recoverable: Optional[bool] = None,
+        close_code: Optional[int] = None,
+        session_id: Optional[str] = None,
+    ):
+        self.message = message
+        self.code = code
+        self.recoverable = recoverable
+        self.close_code = close_code
+        self.session_id = session_id
+        details = [
+            f"close code {close_code}" if close_code is not None else None,
+            f"session {session_id}" if session_id else None,
+        ]
+        suffix = ", ".join(d for d in details if d)
+        super().__init__(
+            (f"{code}: " if code else "") + message + (f" ({suffix})" if suffix else "")
+        )
+
+
 class ValidationError(FishAudioError):
     """Raised when request validation fails."""
 

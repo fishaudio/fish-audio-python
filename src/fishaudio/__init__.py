@@ -47,6 +47,7 @@ from .exceptions import (
     BatchTimeoutError,
     ConflictError,
     DependencyError,
+    DuplexError,
     FishAudioError,
     NotFoundError,
     PaymentRequiredError,
@@ -59,6 +60,7 @@ from .exceptions import (
     WebSocketError,
 )
 from .resources.asr_realtime import ASRRealtimeStream, AsyncASRRealtimeStream
+from .resources.duplex import AsyncDuplexStream, DuplexStream
 from .types import (
     ASRContext,
     ASRContextItem,
@@ -66,6 +68,11 @@ from .types import (
     ASRRealtimeConfig,
     ASRResults,
     ASRTurnDetection,
+    DuplexAudioConfig,
+    DuplexBackchannel,
+    DuplexPlayback,
+    DuplexTurns,
+    DuplexVoice,
     FlushEvent,
     ReferenceAudio,
     TextEvent,
@@ -94,11 +101,19 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     # Realtime speech-to-text sessions
     "ASRRealtimeStream",
     "AsyncASRRealtimeStream",
+    # Duplex API Converse sessions
+    "DuplexStream",
+    "AsyncDuplexStream",
     # Configuration
     "ASRContext",
     "ASRRealtimeConfig",
     "ASRResults",
     "ASRTurnDetection",
+    "DuplexAudioConfig",
+    "DuplexBackchannel",
+    "DuplexPlayback",
+    "DuplexTurns",
+    "DuplexVoice",
     "RequestOptions",
     "RequestOptionsDict",
     "RequestOptionsLike",
@@ -125,6 +140,7 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     "BatchTimeoutError",
     "ConflictError",
     "DependencyError",
+    "DuplexError",
     "FishAudioError",
     "NotFoundError",
     "PaymentRequiredError",

@@ -22,10 +22,12 @@ from wsproto.events import (
     BytesMessage,
     CloseConnection,
     Ping,
+    Pong,
     RejectConnection,
     Request,
     TextMessage,
 )
+from wsproto.frame_protocol import FrameProtocol
 
 from fishaudio import AsyncFishAudio, FishAudio
 
@@ -72,10 +74,19 @@ ACCEPT_HEADERS = [(b"x-fish-trace-id", b"trace-123")]
 class Connection:
     """One client connection, as seen by a server script."""
 
-    def __init__(self, sock: socket.socket, reject_status: Optional[int]):
+    def __init__(
+        self,
+        sock: socket.socket,
+        reject_status: Optional[int],
+        reject_headers: Optional[list[tuple[bytes, bytes]]] = None,
+        accept_when: Optional[threading.Event] = None,
+    ):
         self._sock = sock
         self._ws = WSConnection(ConnectionType.SERVER)
         self._reject_status = reject_status
+        self._reject_headers = reject_headers or []
+        self._accept_when = accept_when
+        self._hold_close = False
         self._pending: deque[dict[str, Any]] = deque()
         self._partial = b""
         self.headers: dict[str, str] = {}
@@ -86,6 +97,7 @@ class Connection:
         self.path: Optional[str] = None
         self.received: list[dict[str, Any]] = []
         self.close_code: Optional[int] = None
+        self.pongs = 0
         # A script write that failed because the client had already closed
         # (see RealtimeServer._serve). Tests that need every write of the
         # script to land can assert it is None.
@@ -120,10 +132,13 @@ class Connection:
                 if self._reject_status is not None:
                     self._write(
                         RejectConnection(
-                            status_code=self._reject_status, headers=REJECT_HEADERS
+                            status_code=self._reject_status,
+                            headers=REJECT_HEADERS + self._reject_headers,
                         )
                     )
                     raise ClientGone
+                if self._accept_when is not None:
+                    self._accept_when.wait(10)  # a handshake that takes its time
                 self._write(AcceptConnection(extra_headers=ACCEPT_HEADERS))
             elif isinstance(event, BytesMessage):
                 self._partial += bytes(event.data)
@@ -132,8 +147,12 @@ class Connection:
                     self._partial = b""
             elif isinstance(event, Ping):
                 self._write(event.response())
+            elif isinstance(event, Pong):
+                self.pongs += 1
             elif isinstance(event, CloseConnection):
                 self.close_code = event.code
+                if self._hold_close:
+                    return
                 with contextlib.suppress(Exception):
                     self._write(event.response())
                 raise ClientGone
@@ -195,6 +214,38 @@ class Connection:
             time.sleep(0.02)
         raise TimeoutError("the client's writes did not stall")
 
+    def wait_until_read(self) -> None:
+        """Block until the client has read everything sent so far: a ping
+        goes after it, and the client answers it when it reads it."""
+        pongs = self.pongs
+        self._write(Ping(b"read"))
+        while self.pongs == pongs:
+            self._read()
+
+    def hold_close(self) -> None:
+        """From now on, a close frame from the client is not answered: the
+        script can still send frames with ``send_after_close``, then answer
+        with ``close()``. Call it before reading what may arrive with the
+        close frame."""
+        self._hold_close = True
+
+    def read_close_frame(self) -> None:
+        """Read until the client's close frame arrives (see ``hold_close``)."""
+        self._hold_close = True
+        while self.close_code is None:
+            self._read()
+
+    def send_after_close(
+        self, message: Optional[dict[str, Any]] = None, *, ping: bool = False
+    ) -> None:
+        """A message or a ping after the client's close frame, framed by hand:
+        wsproto sends neither once the peer has closed."""
+        frames = FrameProtocol(client=False, extensions=[])
+        if ping:
+            self._write_bytes(frames.ping(b"keepalive"))
+        else:
+            self._write_bytes(frames.send_data(ormsgpack.packb(message), True))
+
     def send(self, message: dict[str, Any]) -> None:
         if message is SESSION_STARTED:
             # As the API does: transcribe-stream-2 when the header names it
@@ -242,9 +293,13 @@ class RealtimeServer:
         script: Callable[[Connection], None],
         *,
         reject_status: Optional[int] = None,
+        reject_headers: Optional[list[tuple[bytes, bytes]]] = None,
+        accept_when: Optional[threading.Event] = None,
     ):
         self._script = script
         self._reject_status = reject_status
+        self._reject_headers = reject_headers
+        self._accept_when = accept_when
         self._listener = socket.create_server(("127.0.0.1", 0))
         self._listener.settimeout(5)
         self.url = f"http://127.0.0.1:{self._listener.getsockname()[1]}"
@@ -261,7 +316,9 @@ class RealtimeServer:
             self.finished.set()
             return
         sock.settimeout(5)
-        self.connection = Connection(sock, self._reject_status)
+        self.connection = Connection(
+            sock, self._reject_status, self._reject_headers, self._accept_when
+        )
         try:
             self.connection.handshake()
             self._script(self.connection)

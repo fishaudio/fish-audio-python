@@ -17,8 +17,10 @@ from .resources import (
     ASRClient,
     AsyncAccountClient,
     AsyncASRClient,
+    AsyncDuplexClient,
     AsyncTTSClient,
     AsyncVoicesClient,
+    DuplexClient,
     TTSClient,
     VoicesClient,
 )
@@ -85,6 +87,7 @@ class FishAudio:
         # Lazy-loaded namespace clients
         self._tts: Optional[TTSClient] = None
         self._asr: Optional[ASRClient] = None
+        self._duplex: Optional[DuplexClient] = None
         self._voices: Optional[VoicesClient] = None
         self._account: Optional[AccountClient] = None
         self._agents: Optional[AgentsClient] = None
@@ -102,6 +105,13 @@ class FishAudio:
         if self._asr is None:
             self._asr = ASRClient(self._client_wrapper)
         return self._asr
+
+    @property
+    def duplex(self) -> DuplexClient:
+        """Access Duplex API Converse sessions."""
+        if self._duplex is None:
+            self._duplex = DuplexClient(self._client_wrapper)
+        return self._duplex
 
     @property
     def voices(self) -> VoicesClient:
@@ -243,6 +253,7 @@ class AsyncFishAudio:
         # Lazy-loaded namespace clients
         self._tts: Optional[AsyncTTSClient] = None
         self._asr: Optional[AsyncASRClient] = None
+        self._duplex: Optional[AsyncDuplexClient] = None
         self._voices: Optional[AsyncVoicesClient] = None
         self._account: Optional[AsyncAccountClient] = None
         self._agents: Optional[AsyncAgentsClient] = None
@@ -260,6 +271,13 @@ class AsyncFishAudio:
         if self._asr is None:
             self._asr = AsyncASRClient(self._client_wrapper)
         return self._asr
+
+    @property
+    def duplex(self) -> AsyncDuplexClient:
+        """Access Duplex API Converse sessions."""
+        if self._duplex is None:
+            self._duplex = AsyncDuplexClient(self._client_wrapper)
+        return self._duplex
 
     @property
     def voices(self) -> AsyncVoicesClient:

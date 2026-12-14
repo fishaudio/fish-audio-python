@@ -64,11 +64,65 @@ Or point it at [docs.fish.audio/llms.txt](https://docs.fish.audio/llms.txt), or 
 | Speech-to-text | `client.asr.transcribe()` | [Guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#speech-to-text) · [Docs](https://docs.fish.audio/features/speech-to-text?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
 | Real-time text-to-speech | `client.tts.stream_websocket()` | [Guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#real-time-streaming) · [Docs](https://docs.fish.audio/features/text-to-speech/realtime?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
 | Real-time speech-to-text | `client.asr.stream_websocket()` | [Guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#speech-to-text) · [Docs](https://docs.fish.audio/features/speech-to-text/realtime?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
+| Voice for your own LLM (Duplex API) | `client.duplex.converse()` | [Below](#voice-for-your-own-llm-duplex-api) · [Docs](https://docs.fish.audio/features/duplex-api?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
 | Voice cloning and your voices | `client.voices.create()`, `client.voices.list()` | [Guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#voice-cloning) · [Docs](https://docs.fish.audio/features/voice-cloning?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
 | Voice agents | `client.agents` | [Guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#agents) · [Docs](https://docs.fish.audio/agents/overview?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
 | Verify agent webhooks and tool requests | `fishaudio.webhooks` | [Guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#webhooks) · [Docs](https://docs.fish.audio/agents/monitor/webhooks?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
 | Account credit | `client.account.get_credits()` | [Guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#resource-clients) |
 | Errors, trace IDs, tracing | `fishaudio.exceptions` | [Errors](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#error-handling) · [Tracing](https://github.com/fishaudio/fish-audio-python/blob/main/docs/guide.md#tracing) · [Docs](https://docs.fish.audio/developer-guide/sdk-guide/python/errors?utm_source=sdk_readme&utm_medium=referral&utm_campaign=python&utm_content=features) |
+
+## Voice for your own LLM (Duplex API)
+
+`client.duplex.converse()` opens one Duplex API session per call. You stream the caller's audio in; Fish Audio tells you when the caller has finished a turn, speaks the text your own LLM writes, and stops when the caller cuts in. Here, a phone line answered by your backend:
+
+```python
+import asyncio
+
+from fishaudio import AsyncFishAudio, DuplexAudioConfig, DuplexVoice
+
+client = AsyncFishAudio()  # reads FISH_API_KEY
+
+
+async def handle_call(phone, llm):  # your telephony connection and your LLM
+    history = []
+    replies = {}  # reply_id -> the task that streams its text
+    farewell_id = None  # set it to the reply_id of your goodbye
+
+    async def answer(reply_id):
+        async for text in llm.stream(history):
+            await call.reply_text(reply_id, text)
+        await call.reply_text(reply_id, "", last=True)
+
+    async with client.duplex.converse(
+        phone.audio(),  # the caller's audio: 8 kHz mu-law chunks, ends at hang-up
+        audio=DuplexAudioConfig(encoding="mulaw", sample_rate=8000),
+        voice=DuplexVoice(reference_id="1c8ce946e6c847e6a3b32a88cce2a1e4"),  # Clara
+    ) as call:
+        async for event in call:
+            if event.type == "audio":
+                await phone.play(event.data)  # the agent's voice: 16-bit PCM, 8 kHz
+            elif event.type == "turn.committed":
+                history.append({"role": "user", "content": event.text})
+                reply_id = f"r-{event.turn_id}"
+                replies[reply_id] = asyncio.create_task(answer(reply_id))
+            elif event.type == "reply.interrupted":
+                if event.reply_id in replies:
+                    replies[event.reply_id].cancel()
+                phone.clear_playback()
+            elif event.type == "reply.done":
+                history.append({"role": "assistant", "content": event.heard_text})
+                if event.reply_id == farewell_id:
+                    await phone.drain()  # let the caller hear the last words
+                    break  # leaving `async with` hangs up
+    for task in replies.values():  # the call is over: stop your LLM
+        task.cancel()
+```
+
+- **Keep reading.** The agent's audio never stops arriving, so never await slow work (your LLM, a tool) inside the loop: start it in a task, as `answer` is here, or a thread with `FishAudio`. A loop that waits falls behind, and an interruption reaches you late.
+- **History holds what the caller heard.** Put `reply.done`'s `heard_text` in your LLM's history, not the text you sent: when the caller cuts in, the rest was never spoken.
+- **Gaps are filled with silence.** The caller's audio is the session's clock, and the server ends a session that gets none for 30 seconds. When your source falls more than 200 ms behind real time (a phone on hold, lost packets), the SDK sends silence. It only fills gaps: send audio at real-time pace, and pass `silence_fill=False` for a source that comes in bursts or faster than real time, or that already sends audio without gaps.
+- **Saying goodbye.** To hang up after a farewell, wait for that reply's `reply.done` and let your playback drain, as above, before you leave the `async with` block or end the caller's audio. Leaving earlier drops audio the SDK has not handed you yet.
+- **How it ends.** When the caller's audio ends, the SDK closes the session and the loop ends after the last events. Leaving the `async with` block hangs up from your side (a bare `break` without it does not). A session the server ends with an error raises `DuplexError` with its `code` and `close_code`. Events of a type this SDK version does not know arrive with `type` "unknown" (a `DuplexUnknownEvent`, the wire type in `wire_type`), so a chain of `event.type` checks like the one above simply passes them by. `FishAudio` gives the same in plain Python: iterate with `for` inside `with`, and the senders are ordinary calls.
 
 ## Coming from ElevenLabs or an older version?
 
