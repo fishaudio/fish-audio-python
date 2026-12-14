@@ -27,7 +27,11 @@ from fishaudio import (
 from fishaudio.core import APIModel
 from fishaudio.core.client_wrapper import _shown_location
 from fishaudio.core.models import json_object
-from fishaudio.types.agents import AgentBackgroundSoundPreview, AgentSessionMessageItem
+from fishaudio.types.agents import (
+    AgentBackgroundSoundPreview,
+    AgentDisclosureClip,
+    AgentSessionMessageItem,
+)
 
 
 class API:
@@ -388,6 +392,21 @@ class TestReceiving:
 
         assert isinstance(preview, AgentBackgroundSoundPreview)
         assert (preview.url, preview.expires_at) == (body["url"], body["expires_at"])
+
+    def test_a_disclosure_clip_list_gives_its_clips(self):
+        clip = {
+            "_id": "clip_1",
+            "name": "disclosure.mp3",
+            "duration_seconds": 4.2,
+            "size_bytes": 67200,
+            "created_at": "2026-12-11T06:00:00Z",
+        }
+        body = {"disclosure_clips": [clip], "total": 1}
+        clips = list(API((200, body)).client().agents.disclosure_clips.list())
+
+        assert [type(c) for c in clips] == [AgentDisclosureClip]
+        assert (clips[0].id, clips[0].duration_seconds) == ("clip_1", 4.2)
+        assert clips[0].to_dict() == clip
 
     def test_an_error_takes_any_body(self):
         body = {"reason": 1, "errors": [None, {"field": 1}], "retry_after": 10**400}

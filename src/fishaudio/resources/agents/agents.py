@@ -32,6 +32,10 @@ from .background_sounds import (
 from .calls import AgentsCallsClient, AsyncAgentsCallsClient
 from .config import AgentsConfigClient, AsyncAgentsConfigClient
 from .deployments import AgentsDeploymentsClient, AsyncAgentsDeploymentsClient
+from .disclosure_clips import (
+    AgentsDisclosureClipsClient,
+    AsyncAgentsDisclosureClipsClient,
+)
 from .integrations import AgentsIntegrationsClient, AsyncAgentsIntegrationsClient
 from .knowledge import AgentsKnowledgeClient, AsyncAgentsKnowledgeClient
 from .llm_models import AgentsLlmModelsClient, AsyncAgentsLlmModelsClient
@@ -64,6 +68,7 @@ class AgentsClient:
         self.sessions = AgentsSessionsClient(client_wrapper)
         self.calls = AgentsCallsClient(client_wrapper)
         self.background_sounds = AgentsBackgroundSoundsClient(client_wrapper)
+        self.disclosure_clips = AgentsDisclosureClipsClient(client_wrapper)
         self.llm_models = AgentsLlmModelsClient(client_wrapper)
         self.templates = AgentsTemplatesClient(client_wrapper)
 
@@ -295,8 +300,9 @@ class AgentsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> None:
         """
-        Delete an agent together with its configuration and version history. Existing
-        session records are retained.
+        Delete an agent together with its configuration and version history. Its private
+        knowledge sources (scope `agent`) are deleted (archived) with it and no longer
+        appear in the knowledge source list. Existing session records are retained.
 
         Args:
             request_options: Request-level overrides
@@ -502,6 +508,7 @@ class AsyncAgentsClient:
         self.sessions = AsyncAgentsSessionsClient(client_wrapper)
         self.calls = AsyncAgentsCallsClient(client_wrapper)
         self.background_sounds = AsyncAgentsBackgroundSoundsClient(client_wrapper)
+        self.disclosure_clips = AsyncAgentsDisclosureClipsClient(client_wrapper)
         self.llm_models = AsyncAgentsLlmModelsClient(client_wrapper)
         self.templates = AsyncAgentsTemplatesClient(client_wrapper)
 
@@ -733,8 +740,9 @@ class AsyncAgentsClient:
         request_options: Optional[RequestOptions] = None,
     ) -> None:
         """
-        Delete an agent together with its configuration and version history. Existing
-        session records are retained.
+        Delete an agent together with its configuration and version history. Its private
+        knowledge sources (scope `agent`) are deleted (archived) with it and no longer
+        appear in the knowledge source list. Existing session records are retained.
 
         Args:
             request_options: Request-level overrides

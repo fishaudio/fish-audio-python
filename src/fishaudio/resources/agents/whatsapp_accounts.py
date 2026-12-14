@@ -81,8 +81,7 @@ class AgentsWhatsappAccountsClient:
         as it may; 404 when `agent_id` is not an agent of your default workspace; 502
         when Meta cannot be reached, times out or fails (also while it checks your
         credentials, so nothing is known about them: retry later), or refuses a later
-        step; 503 when this deployment cannot store credentials. Nothing is stored on
-        any of them.
+        step. Nothing is stored on any of them.
 
         Args:
             app_id: Id of your Meta app (the one whose webhook you will configure).
@@ -236,8 +235,7 @@ class AsyncAgentsWhatsappAccountsClient:
         as it may; 404 when `agent_id` is not an agent of your default workspace; 502
         when Meta cannot be reached, times out or fails (also while it checks your
         credentials, so nothing is known about them: retry later), or refuses a later
-        step; 503 when this deployment cannot store credentials. Nothing is stored on
-        any of them.
+        step. Nothing is stored on any of them.
 
         Args:
             app_id: Id of your Meta app (the one whose webhook you will configure).

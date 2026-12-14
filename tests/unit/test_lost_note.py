@@ -102,18 +102,19 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 59
+    assert len(sync) == 61
 
 
 def test_the_tags_match_the_tested_table() -> None:
-    """The counts of lost-connection-ops.md (2026-12-11)."""
+    """The counts of lost-connection-ops.md (2026-12-11), plus the disclosure-clip
+    create and delete."""
     kinds = Counter(lost.kind for lost in LOST.values())
     assert kinds == {
         "billed": 3,
         "keyed": 1,
-        "create": 6,
+        "create": 7,
         "update": 10,
-        "delete": 8,
+        "delete": 9,
         "other": 31,
     }
 
