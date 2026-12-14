@@ -14,13 +14,16 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import logging
 import threading
 import time
 from typing import Any, Callable, Optional
 
 import pydantic
 import pytest
+import wsproto.events
 from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError, WebSocketSession
+from wsproto.utilities import LocalProtocolError
 
 from fishaudio import (
     AsyncFishAudio,
@@ -558,6 +561,35 @@ def _session_threads() -> set[threading.Thread]:
         if t.name.startswith(("fishaudio-duplex", "fishaudio-ws-close-frame"))
         or "_background_" in t.name
     }
+
+
+@contextlib.contextmanager
+def failing_writes(
+    method: str, error: type[Exception], when: Callable[[Any], bool]
+) -> Any:
+    """Patch ``method`` of both WebSocket session classes to raise ``error``
+    for the first write that ``when`` picks; other writes go through."""
+    failed = threading.Event()
+    with pytest.MonkeyPatch.context() as patch:
+        for session in (WebSocketSession, AsyncWebSocketSession):
+            original = getattr(session, method)
+
+            def write(ws, data, *args, _original=original, **kwargs):
+                if not failed.is_set() and when(data):
+                    failed.set()
+                    raise error("write failed")
+                return _original(ws, data, *args, **kwargs)
+
+            patch.setattr(session, method, write)
+        yield
+
+
+def is_audio(data: Any) -> bool:
+    return isinstance(data, bytes) and data.startswith(b"\x82\xa4type\xa5audio")
+
+
+def sender_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "fishaudio-duplex-sender"]
 
 
 def wait_until(condition: Callable[[], bool], timeout: float = 5) -> bool:
@@ -1728,6 +1760,188 @@ class _DuplexTests:
         assert isinstance(error, AuthenticationError)
         assert wait_until(lambda: source.stops == 1)
 
+    # Writes that fail, and sources that end, while the session ends
+
+    def test_a_failed_session_start_write(self):
+        def closes(conn):
+            conn.close(4401, "invalid key")
+
+        def silent(conn):
+            conn.wait_gone()
+
+        # The connection is already closing: the server's close decides.
+        with (
+            failing_writes(
+                "send_bytes", LocalProtocolError, lambda data: b"session.start" in data
+            ),
+            self.serving(closes) as (server, client),
+        ):
+            _, error = self.read_all(self.converse(client, Source(Wait())))
+            server.stop()
+        assert isinstance(error, DuplexError) and error.close_code == 4401
+
+        # The connection is gone.
+        with (
+            failing_writes(
+                "send_bytes",
+                WebSocketNetworkError,
+                lambda data: b"session.start" in data,
+            ),
+            self.serving(silent) as (server, client),
+        ):
+            _, error = self.read_all(self.converse(client, Source(Wait())))
+            conn = server.stop()
+        assert isinstance(error, WebSocketConnectionError)
+        assert conn.received == []
+
+    def test_a_failed_audio_or_fill_write_ends_the_session(self):
+        def script(conn):
+            begin(conn)
+            conn.wait_gone()
+
+        for source, silence_fill in [
+            (Source(Wait()), True),  # the silence fill's write fails
+            (Source(Forever(CHUNK)), False),  # the audio source's
+        ]:
+            with (
+                failing_writes("send_bytes", WebSocketNetworkError, is_audio),
+                self.serving(script) as (server, client),
+            ):
+                stream = self.converse(client, source, silence_fill=silence_fill)
+                _, error = self.read_all(stream)
+                server.stop()
+            assert isinstance(error, WebSocketConnectionError)
+
+    def test_a_failed_close_frame_write_still_ends_normally(self, caplog):
+        caplog.set_level(logging.DEBUG, logger=duplex.logger.name)
+        logged = threading.Event()
+
+        def script(conn):
+            begin(conn)
+            recv_type(conn, "audio")
+            logged.wait(10)
+            conn.close(1000)
+
+        with (
+            failing_writes(
+                "send",
+                WebSocketNetworkError,
+                lambda event: isinstance(event, wsproto.events.CloseConnection),
+            ),
+            self.serving(script) as (server, client),
+        ):
+            stream = self.converse(client, Source(CHUNK), silence_fill=False)
+            self.d.next(stream)
+            assert wait_until(lambda: "Close frame was not sent" in caplog.text)
+            logged.set()
+            events, error = self.read_all(stream)
+            server.stop()
+        assert (events, error) == ([], None)
+
+    def test_a_source_that_ends_after_a_fatal_error(self):
+        end, finished, go = threading.Event(), threading.Event(), threading.Event()
+
+        def script(conn):
+            begin(conn)
+            conn.send(error_event("internal", recoverable=False))
+            go.wait(10)
+            conn.close(4500)
+
+        # One chunk, then nothing until it ends: no chunk tells the sender
+        # that the session is over, only the end of the source does.
+        def source() -> Any:
+            yield CHUNK
+            end.wait(10)
+            finished.set()
+
+        async def asource() -> Any:
+            yield CHUNK
+            while not end.is_set():
+                await asyncio.sleep(0.01)
+            finished.set()
+
+        audio = source() if self.driver_class is SyncDriver else asource()
+        with self.serving(script) as (server, client):
+            stream = self.d.converse_iterable(
+                client, audio, audio=PCM_24K, silence_fill=False
+            )
+            self.d.next(stream)
+            pending = self.d.start_read(stream)
+            assert wait_until(lambda: stream._link.ending)
+            end.set()  # the session no longer takes the end of the source
+            assert finished.wait(5)
+            go.set()
+            error = pending.outcome()
+            server.stop()
+        assert isinstance(error, DuplexError) and error.code == "internal"
+
+    def test_a_failed_source_wins_over_a_normal_close(self, monkeypatch):
+        # Room to read the server's close before the source's error is raised.
+        monkeypatch.setattr(duplex, "_DRAIN_SECONDS", 5)
+        fail, go = threading.Event(), threading.Event()
+        boom = RuntimeError("microphone unplugged")
+
+        def script(conn):
+            begin(conn)
+            go.wait(10)
+            conn.close(1000)
+
+        with self.serving(script) as (server, client):
+            stream = self.converse(client, Source(Wait(fail), boom))
+            self.d.next(stream)
+            fail.set()
+            assert wait_until(lambda: stream._link.ending and not sender_threads())
+            go.set()
+            _, error = self.read_all(stream)
+            server.stop()
+        assert error is boom
+
+    def test_events_waiting_past_the_close_wait_are_delivered(self, monkeypatch):
+        # No wait for the server's close: what it sent before is still read.
+        monkeypatch.setattr(duplex, "_SOURCE_END_WAIT_SECONDS", 0)
+        sent, end = threading.Event(), threading.Event()
+        # Sync: httpx-ws's queue (256) is the buffer, and a ping after the
+        # events shows they are all in it. Async: more than the SDK's queue
+        # (256) holds, so once it is full the session waits to queue one and
+        # httpx-ws holds the next: both are read after the wait has passed.
+        count = 300 if self.driver_class is AsyncDriver else 200
+
+        def script(conn):
+            begin(conn)
+            conn.send_repeated(REPLY_STARTED, count)
+            if count <= 256:
+                conn.wait_until_read()
+            sent.set()
+            conn.wait_gone()
+
+        with self.serving(script) as (server, client):
+            stream = self.converse(client, Source(Wait(end)), silence_fill=False)
+            self.d.next(stream)
+            assert sent.wait(5)
+            if count > 256:
+                assert wait_until(lambda: stream._events.full())
+            end.set()
+            assert wait_until(lambda: stream._link.close_sent_at is not None)
+            events, error = self.read_all(stream)
+            server.stop()
+        assert error is None
+        assert len(events) == count
+        assert {e.type for e in events} == {"reply.started"}
+
+    def test_cancel_reply_sends_reply_cancel(self):
+        def script(conn):
+            begin(conn)
+            recv_type(conn, "reply.cancel")
+            conn.close(1000)
+
+        with self.serving(script) as (server, client):
+            stream = self.converse(client, Source(Wait()), silence_fill=False)
+            self.d.next(stream)
+            self.d.call(stream, "cancel_reply", "r-1")
+            assert self.read_all(stream) == ([], None)
+            conn = server.stop()
+        assert {"type": "reply.cancel", "reply_id": "r-1"} in conn.received
+
     # Silence fill
 
     def fill_frames(
@@ -1892,6 +2106,192 @@ class _DuplexTests:
 class TestSyncDuplex(_DuplexTests):
     driver_class = SyncDriver
 
+    def test_close_from_another_thread_while_a_read_ends(self):
+        """close() lands while a read is taking a frame: the frame is not
+        delivered, and an error the read meets is none."""
+
+        def script(conn):
+            begin(conn)
+            conn.send(REPLY_STARTED)
+            conn.wait_gone()
+
+        original = WebSocketSession.receive
+        for meets_an_error in (False, True):
+            reading: dict[str, Any] = {}
+
+            def receive(ws, *args, _error=meets_an_error, _reading=reading, **kwargs):
+                message = original(ws, *args, **kwargs)
+                stream = _reading.get("stream")
+                if stream is not None and isinstance(
+                    message, wsproto.events.BytesMessage
+                ):
+                    closer = threading.Thread(target=stream.close)
+                    closer.start()
+                    closer.join(5)
+                    if _error:
+                        raise WebSocketNetworkError()
+                return message
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(WebSocketSession, "receive", receive)
+                with self.serving(script) as (server, client):
+                    stream = self.converse(client, Source(Wait()))
+                    self.d.next(stream)
+                    reading["stream"] = stream
+                    assert self.read_all(stream) == ([], None)
+                    conn = server.stop()
+            assert conn.close_code == 1000
+
 
 class TestAsyncDuplex(_DuplexTests):
     driver_class = AsyncDriver
+
+    def test_a_source_whose_close_fails(self, caplog):
+        caplog.set_level(logging.DEBUG)
+        closing = threading.Event()
+
+        async def source() -> Any:
+            try:
+                while True:
+                    yield CHUNK
+                    await asyncio.sleep(0.01)
+            finally:
+                closing.set()
+                raise RuntimeError("cleanup failed")
+
+        def script(conn):
+            begin(conn)
+            conn.send(error_event("internal", recoverable=False))
+            closing.wait(10)
+            conn.close(4500)
+
+        with self.serving(script) as (server, client):
+            stream = self.d.converse_iterable(
+                client, source(), audio=PCM_24K, silence_fill=False
+            )
+            _, error = self.read_all(stream)
+            server.stop()
+        assert isinstance(error, DuplexError) and error.code == "internal"
+        assert "Closing the audio stream failed" in caplog.text
+
+    def test_aclose_while_a_slow_source_cleans_up(self, monkeypatch):
+        monkeypatch.setattr(duplex, "_SENDER_CLEANUP_SECONDS", 5)
+        cleaning, done = threading.Event(), threading.Event()
+
+        async def source() -> Any:
+            try:
+                yield CHUNK
+                while True:
+                    await asyncio.sleep(0.01)
+            finally:
+                cleaning.set()
+                while not done.is_set():
+                    await asyncio.sleep(0.01)
+
+        def script(conn):
+            begin(conn)
+            recv_type(conn, "audio")
+            conn.close(1000)
+
+        try:
+            with self.serving(script) as (server, client):
+                stream = self.d.converse_iterable(
+                    client, source(), audio=PCM_24K, silence_fill=False
+                )
+                self.d.next(stream)
+                assert cleaning.wait(5)  # the session ended and waits for it
+                started_at = time.monotonic()
+                self.d.close(stream)
+                assert time.monotonic() - started_at < 2
+                assert self.read_all(stream) == ([], None)
+                done.set()
+                server.stop()
+        finally:
+            done.set()
+
+    def test_aclose_while_the_close_frame_is_written(self, monkeypatch):
+        monkeypatch.setattr(duplex, "_CLOSE_WRITE_SECONDS", 5)
+        closing, done = threading.Event(), threading.Event()
+        original = AsyncWebSocketSession.close
+
+        async def close(ws, *args, **kwargs):
+            if not closing.is_set():  # the session's close frame
+                closing.set()
+                while not done.is_set():
+                    await asyncio.sleep(0.01)
+            return await original(ws, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncWebSocketSession, "close", close)
+
+        def script(conn):
+            begin(conn)
+            conn.close(1000)
+
+        try:
+            with self.serving(script) as (server, client):
+                stream = self.converse(client, Source(Wait()), silence_fill=False)
+                self.d.next(stream)
+                assert closing.wait(5)
+                started_at = time.monotonic()
+                self.d.close(stream)
+                assert time.monotonic() - started_at < 2
+                done.set()
+                server.stop()
+        finally:
+            done.set()
+
+    def test_sends_waiting_for_the_lock_when_the_session_ends(self):
+        """A send and the end of the source wait while another send writes;
+        a fatal error ends the session meanwhile: neither writes."""
+        writing, release = threading.Event(), threading.Event()
+        waiting, go, end = threading.Event(), threading.Event(), threading.Event()
+        original = AsyncWebSocketSession.send_bytes
+
+        async def send_bytes(ws, data, *args, **kwargs):
+            if b"reply.text" in data:
+                writing.set()
+                while not release.is_set():
+                    await asyncio.sleep(0.01)
+            return await original(ws, data, *args, **kwargs)
+
+        def script(conn):
+            begin(conn)
+            waiting.wait(10)
+            conn.send(error_event("internal", recoverable=False))
+            go.wait(10)
+            conn.close(4500)
+
+        async def contend(stream: Any) -> Any:
+            first = asyncio.ensure_future(stream.reply_text("r1", "Hi"))
+            while not writing.is_set():
+                await asyncio.sleep(0.01)
+            second = asyncio.ensure_future(stream.cancel_reply("r1"))
+            await asyncio.sleep(0)  # it now waits for the lock
+            return first, second
+
+        async def outcomes(first: Any, second: Any) -> Any:
+            return await asyncio.gather(first, second, return_exceptions=True)
+
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(AsyncWebSocketSession, "send_bytes", send_bytes)
+                with self.serving(script) as (server, client):
+                    source = Source(Wait(end))
+                    stream = self.converse(client, source, silence_fill=False)
+                    self.d.next(stream)
+                    first, second = self.d.run(contend(stream))
+                    end.set()  # the end of the source waits for the lock too
+                    assert wait_until(lambda: stream._link.close_sent_at is not None)
+                    waiting.set()
+                    assert wait_until(lambda: stream._link.ending)
+                    release.set()
+                    sent, refused = self.d.run(outcomes(first, second))
+                    go.set()
+                    _, error = self.read_all(stream)
+                    conn = server.stop()
+        finally:
+            release.set()
+        assert sent is None
+        assert isinstance(refused, DuplexError) and "not open" in refused.message
+        assert isinstance(error, DuplexError) and error.code == "internal"
+        assert "reply.cancel" not in [m["type"] for m in conn.received]

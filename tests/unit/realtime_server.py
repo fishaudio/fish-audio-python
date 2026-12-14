@@ -22,6 +22,7 @@ from wsproto.events import (
     BytesMessage,
     CloseConnection,
     Ping,
+    Pong,
     RejectConnection,
     Request,
     TextMessage,
@@ -96,6 +97,7 @@ class Connection:
         self.path: Optional[str] = None
         self.received: list[dict[str, Any]] = []
         self.close_code: Optional[int] = None
+        self.pongs = 0
         # A script write that failed because the client had already closed
         # (see RealtimeServer._serve). Tests that need every write of the
         # script to land can assert it is None.
@@ -145,6 +147,8 @@ class Connection:
                     self._partial = b""
             elif isinstance(event, Ping):
                 self._write(event.response())
+            elif isinstance(event, Pong):
+                self.pongs += 1
             elif isinstance(event, CloseConnection):
                 self.close_code = event.code
                 if self._hold_close:
@@ -209,6 +213,14 @@ class Connection:
                 return
             time.sleep(0.02)
         raise TimeoutError("the client's writes did not stall")
+
+    def wait_until_read(self) -> None:
+        """Block until the client has read everything sent so far: a ping
+        goes after it, and the client answers it when it reads it."""
+        pongs = self.pongs
+        self._write(Ping(b"read"))
+        while self.pongs == pongs:
+            self._read()
 
     def hold_close(self) -> None:
         """From now on, a close frame from the client is not answered: the
