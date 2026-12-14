@@ -102,6 +102,19 @@ class fishaudio.AsyncAudioStream
   async def aclose(self) -> None
   async def collect(self) -> bytes
 
+class fishaudio.AsyncDuplexStream
+  async def __aenter__(self) -> Self
+  async def __aexit__(self, *exc_info: object) -> None
+  def __aiter__(self) -> AsyncDuplexStream
+  async def __anext__(self) -> DuplexEvent
+  def __init__(self, connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]], settings: _SessionStart, audio_stream: AsyncIterable[bytes], *, silence_fill: bool = True)
+  async def aclose(self) -> None
+  async def cancel_reply(self, reply_id: str) -> None
+  property headers: httpx.Headers
+  async def pause_listening(self) -> None
+  async def reply_text(self, reply_id: str, text: str, *, for_: Optional[str] = None, flush: bool = False, last: bool = False) -> None
+  async def resume_listening(self) -> None
+
 class fishaudio.AsyncFishAudio
   async def __aenter__(self)
   async def __aexit__(self, exc_type, exc_val, exc_tb)
@@ -110,6 +123,7 @@ class fishaudio.AsyncFishAudio
   property asr: AsyncASRClient
   property auth: AsyncAuthClient
   async def close(self) -> None
+  property duplex: AsyncDuplexClient
   async def request(self, method: str, path: str, *, query: Optional[Mapping[str, Any]] = None, body: Any = None, form: Optional[Mapping[str, Any]] = None, files: Optional[Mapping[str, Union[PathLike[str], IO[bytes], tuple[str, Union[bytes, IO[bytes]]], tuple[str, Union[bytes, IO[bytes]], str]]]] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Response
   property tts: AsyncTTSClient
   property voices: AsyncVoicesClient
@@ -162,6 +176,46 @@ class fishaudio.DependencyError
   attribute error_code = None
   attribute trace_id = None
 
+class fishaudio.DuplexAudioConfig
+  field encoding: Literal['pcm_s16le', 'mulaw']
+  field sample_rate: Literal[8000, 16000, 24000, 44100, 48000]
+  field output_sample_rate: Optional[Literal[8000, 16000, 24000, 44100, 48000]] = None
+  field noise_cancellation: Optional[bool] = None
+
+class fishaudio.DuplexBackchannel
+  field strength: Optional[int] = None
+
+class fishaudio.DuplexError
+  mro: fishaudio.exceptions.WebSocketError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
+  def __init__(self, message: str, *, code: Optional[str] = None, recoverable: Optional[bool] = None, close_code: Optional[int] = None, session_id: Optional[str] = None)
+  attribute error_code = None
+  attribute trace_id = None
+
+class fishaudio.DuplexPlayback
+  field delay_ms: Optional[int] = None
+
+class fishaudio.DuplexStream
+  def __enter__(self) -> Self
+  def __exit__(self, *exc_info: object) -> None
+  def __init__(self, connect: Callable[[], AbstractContextManager[WebSocketSession]], settings: _SessionStart, audio_stream: Iterable[bytes], *, silence_fill: bool = True)
+  def __iter__(self) -> Iterator[DuplexEvent]
+  def __next__(self) -> DuplexEvent
+  def cancel_reply(self, reply_id: str) -> None
+  def close(self) -> None
+  property headers: httpx.Headers
+  def pause_listening(self) -> None
+  def reply_text(self, reply_id: str, text: str, *, for_: Optional[str] = None, flush: bool = False, last: bool = False) -> None
+  def resume_listening(self) -> None
+
+class fishaudio.DuplexTurns
+  field eager: Optional[bool] = None
+  field backchannel: Optional[bool] = None
+  field interim: Optional[bool] = None
+  field speech_started: Optional[bool] = None
+
+class fishaudio.DuplexVoice
+  field reference_id: str
+
 class fishaudio.FishAudio
   def __enter__(self)
   def __exit__(self, exc_type, exc_val, exc_tb)
@@ -170,6 +224,7 @@ class fishaudio.FishAudio
   property asr: ASRClient
   property auth: AuthClient
   def close(self) -> None
+  property duplex: DuplexClient
   def request(self, method: str, path: str, *, query: Optional[Mapping[str, Any]] = None, body: Any = None, form: Optional[Mapping[str, Any]] = None, files: Optional[Mapping[str, Union[PathLike[str], IO[bytes], tuple[str, Union[bytes, IO[bytes]]], tuple[str, Union[bytes, IO[bytes]], str]]]] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Response
   property tts: TTSClient
   property voices: VoicesClient
@@ -513,6 +568,184 @@ class fishaudio.types.Credits
   field has_phone_sha256: Optional[bool] = None
   field has_free_credit: Optional[bool] = None
 
+class fishaudio.types.DuplexAgentSnapshot
+  field reply_id: Optional[str] = None
+  field state: str
+  field heard_text: str
+  field basis: str
+
+class fishaudio.types.DuplexAgentSpeechEvent
+  field seq: int
+  field type: Literal['agent.speech'] = 'agent.speech'
+  field kind: str
+  field start_ms: int
+  field end_ms: int
+
+fishaudio.types.DuplexAudioConfig is fishaudio.DuplexAudioConfig
+
+class fishaudio.types.DuplexAudioEvent
+  field seq: int
+  field type: Literal['audio'] = 'audio'
+  field data: bytes
+
+fishaudio.types.DuplexBackchannel is fishaudio.DuplexBackchannel
+
+fishaudio.types.DuplexEncoding = Literal['pcm_s16le', 'mulaw']
+
+class fishaudio.types.DuplexErrorEvent
+  field seq: int
+  field type: Literal['error'] = 'error'
+  field code: str
+  field message: str
+  field recoverable: bool
+  field lane: Optional[str] = None
+
+fishaudio.types.DuplexEvent = Union[DuplexSessionStartedEvent, DuplexAudioEvent, DuplexTurnEagerEvent, DuplexTurnResumedEvent, DuplexTurnCommittedEvent, DuplexTurnDroppedEvent, DuplexTurnBackchannelEvent, DuplexTurnInterimEvent, DuplexTurnSpeechStartedEvent, DuplexTurnSpeechEndedEvent, DuplexReplyStartedEvent, DuplexReplyProgressEvent, DuplexReplyInterruptedEvent, DuplexReplyDoneEvent, DuplexAgentSpeechEvent, DuplexSessionEndingEvent, DuplexErrorEvent, DuplexUnknownEvent]
+
+fishaudio.types.DuplexLanguage = Literal['en', 'zh', 'ja', 'es', 'pt', 'fr', 'de', 'ko']
+
+class fishaudio.types.DuplexLimits
+  field max_session_s: Optional[int] = None
+  field idle_s: Optional[int] = None
+  field max_text_bytes: Optional[int] = None
+  field max_held_bytes: Optional[int] = None
+  field max_held_s: Optional[int] = None
+  field max_message_bytes: Optional[int] = None
+
+class fishaudio.types.DuplexNoiseCancellation
+  field on: Optional[bool] = None
+  field delay_ms: Optional[int] = None
+
+fishaudio.types.DuplexOwnSpeech = Literal['natural', 'quiet']
+
+fishaudio.types.DuplexPlayback is fishaudio.DuplexPlayback
+
+class fishaudio.types.DuplexReplyDoneEvent
+  field seq: int
+  field type: Literal['reply.done'] = 'reply.done'
+  field reply_id: str
+  field status: str
+  field reason: Optional[str] = None
+  field by: Optional[str] = None
+  field heard_text: str
+  field unheard_text: str
+  field heard_chars: int
+  field basis: str
+  field audio_end_ms: Optional[int] = None
+
+class fishaudio.types.DuplexReplyInterruptedEvent
+  field seq: int
+  field type: Literal['reply.interrupted'] = 'reply.interrupted'
+  field reply_id: str
+  field by: str
+  field heard_text: str
+  field basis: str
+  field final: bool
+
+class fishaudio.types.DuplexReplyProgressEvent
+  field seq: int
+  field type: Literal['reply.progress'] = 'reply.progress'
+  field reply_id: str
+  field spoken_chars: int
+  field basis: str
+
+class fishaudio.types.DuplexReplyStartedEvent
+  field seq: int
+  field type: Literal['reply.started'] = 'reply.started'
+  field reply_id: str
+  field at_ms: int
+
+fishaudio.types.DuplexSampleRate = Literal[8000, 16000, 24000, 44100, 48000]
+
+class fishaudio.types.DuplexSessionEndingEvent
+  field seq: int
+  field type: Literal['session.ending'] = 'session.ending'
+  field in_s: int
+
+class fishaudio.types.DuplexSessionStartedEvent
+  field seq: int
+  field type: Literal['session.started'] = 'session.started'
+  field session_id: str
+  field limits: DuplexLimits
+  field text_rules: DuplexTextRules
+  field audio: DuplexStartedAudio
+  field noise_cancellation: DuplexNoiseCancellation
+
+class fishaudio.types.DuplexStartedAudio
+  field encoding: Optional[str] = None
+  field sample_rate: Optional[int] = None
+  field output_sample_rate: Optional[int] = None
+
+class fishaudio.types.DuplexTextRules
+  field numbers: Optional[str] = None
+  field ack_in_t: Optional[bool] = None
+  field avoid: Optional[list[str]] = None
+
+class fishaudio.types.DuplexTurnBackchannelEvent
+  field seq: int
+  field type: Literal['turn.backchannel'] = 'turn.backchannel'
+  field text: str
+  field at_ms: int
+
+class fishaudio.types.DuplexTurnCommittedEvent
+  field seq: int
+  field type: Literal['turn.committed'] = 'turn.committed'
+  field turn_id: str
+  field text: str
+  field language: Optional[str] = None
+  field kind: str
+  field approved_eager_id: Optional[str] = None
+  field lead_ms: Optional[int] = None
+  field agent: DuplexAgentSnapshot
+
+class fishaudio.types.DuplexTurnDroppedEvent
+  field seq: int
+  field type: Literal['turn.dropped'] = 'turn.dropped'
+  field turn_id: str
+  field reason: str
+  field agent: DuplexAgentSnapshot
+
+class fishaudio.types.DuplexTurnEagerEvent
+  field seq: int
+  field type: Literal['turn.eager'] = 'turn.eager'
+  field eager_id: str
+  field turn_id: str
+  field text: str
+  field language: Optional[str] = None
+  field agent: DuplexAgentSnapshot
+
+class fishaudio.types.DuplexTurnInterimEvent
+  field seq: int
+  field type: Literal['turn.interim'] = 'turn.interim'
+  field turn_id: str
+  field text: str
+  field language: Optional[str] = None
+
+class fishaudio.types.DuplexTurnResumedEvent
+  field seq: int
+  field type: Literal['turn.resumed'] = 'turn.resumed'
+  field eager_id: str
+
+class fishaudio.types.DuplexTurnSpeechEndedEvent
+  field seq: int
+  field type: Literal['turn.speech_ended'] = 'turn.speech_ended'
+  field turn_id: str
+
+class fishaudio.types.DuplexTurnSpeechStartedEvent
+  field seq: int
+  field type: Literal['turn.speech_started'] = 'turn.speech_started'
+  field turn_id: str
+  field at_ms: int
+
+fishaudio.types.DuplexTurns is fishaudio.DuplexTurns
+
+class fishaudio.types.DuplexUnknownEvent
+  field type: Literal['unknown'] = 'unknown'
+  field wire_type: str
+  field raw: dict[str, Any]
+
+fishaudio.types.DuplexVoice is fishaudio.DuplexVoice
+
 class fishaudio.types.EphemeralToken
   field token: str
   field token_id: str
@@ -649,6 +882,8 @@ fishaudio.exceptions.ConflictError is fishaudio.ConflictError
 
 fishaudio.exceptions.DependencyError is fishaudio.DependencyError
 
+fishaudio.exceptions.DuplexError is fishaudio.DuplexError
+
 class fishaudio.exceptions.FieldError
   def __init__(self, field: str, message: str, code: Optional[str] = None, in_: Optional[str] = None) -> None
   attribute code = None
@@ -749,6 +984,10 @@ class fishaudio.resources.AsyncAuthTokensClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
   async def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Optional[Sequence[str]] = OMIT, end_user_id: Optional[str] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
 
+class fishaudio.resources.AsyncDuplexClient
+  def __init__(self, client_wrapper: AsyncClientWrapper)
+  def converse(self, audio_stream: AsyncIterable[bytes], *, audio: DuplexAudioConfig, voice: Optional[DuplexVoice] = None, language: Optional[DuplexLanguage] = None, turns: Optional[DuplexTurns] = None, own_speech: Optional[DuplexOwnSpeech] = None, backchannel: Optional[DuplexBackchannel] = None, playback: Optional[DuplexPlayback] = None, session_ending: Optional[bool] = None, silence_fill: bool = True, ws_options: Optional[WebSocketOptions] = None) -> AsyncDuplexStream
+
 class fishaudio.resources.AsyncTTSClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
   async def convert(self, *, text: str, reference_id: Optional[str] = None, references: Optional[list[ReferenceAudio]] = None, format: Optional[Literal['wav', 'pcm', 'mp3', 'opus']] = None, latency: Optional[Literal['low', 'normal', 'balanced']] = None, speed: Optional[float] = None, language: Optional[str] = None, config: TTSConfig = TTSConfig(format='mp3', sample_rate=None, mp3_bitrate=128, opus_bitrate=-1000, normalize=True, language=None, chunk_length=200, latency='balanced', reference_id=None, references=[], prosody=None, top_p=0.7, temperature=0.7, max_new_tokens=1024, repetition_penalty=1.2, min_chunk_length=50, condition_on_previous_chunks=True, early_stop_threshold=1.0), model: Union[Literal['s1', 's2-pro', 's2.1-pro', 's2.1-pro-free', 'drama-3', 's3-pro', 's3-pro-free'], str] = 's3-pro', request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> bytes
@@ -771,6 +1010,10 @@ class fishaudio.resources.AuthClient
 class fishaudio.resources.AuthTokensClient
   def __init__(self, client_wrapper: ClientWrapper)
   def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Optional[Sequence[str]] = OMIT, end_user_id: Optional[str] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
+
+class fishaudio.resources.DuplexClient
+  def __init__(self, client_wrapper: ClientWrapper)
+  def converse(self, audio_stream: Iterable[bytes], *, audio: DuplexAudioConfig, voice: Optional[DuplexVoice] = None, language: Optional[DuplexLanguage] = None, turns: Optional[DuplexTurns] = None, own_speech: Optional[DuplexOwnSpeech] = None, backchannel: Optional[DuplexBackchannel] = None, playback: Optional[DuplexPlayback] = None, session_ending: Optional[bool] = None, silence_fill: bool = True, ws_options: Optional[WebSocketOptions] = None) -> DuplexStream
 
 class fishaudio.resources.TTSClient
   def __init__(self, client_wrapper: ClientWrapper)
@@ -798,6 +1041,8 @@ fishaudio.FishAudio.asr is fishaudio.resources.ASRClient
 
 fishaudio.FishAudio.auth is fishaudio.resources.AuthClient
 
+fishaudio.FishAudio.duplex is fishaudio.resources.DuplexClient
+
 fishaudio.FishAudio.tts is fishaudio.resources.TTSClient
 
 fishaudio.FishAudio.voices is fishaudio.resources.VoicesClient
@@ -807,6 +1052,8 @@ fishaudio.AsyncFishAudio.account is fishaudio.resources.AsyncAccountClient
 fishaudio.AsyncFishAudio.asr is fishaudio.resources.AsyncASRClient
 
 fishaudio.AsyncFishAudio.auth is fishaudio.resources.AsyncAuthClient
+
+fishaudio.AsyncFishAudio.duplex is fishaudio.resources.AsyncDuplexClient
 
 fishaudio.AsyncFishAudio.tts is fishaudio.resources.AsyncTTSClient
 

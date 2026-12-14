@@ -15,6 +15,7 @@ from fishaudio.core.iterators import (
     TTSTimestampStream,
 )
 from fishaudio.resources.asr_realtime import ASRRealtimeStream, AsyncASRRealtimeStream
+from fishaudio.resources.duplex import AsyncDuplexStream, DuplexStream
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 
 STREAM_CLASSES = [
@@ -24,6 +25,8 @@ STREAM_CLASSES = [
     AsyncTTSTimestampStream,
     ASRRealtimeStream,
     AsyncASRRealtimeStream,
+    DuplexStream,
+    AsyncDuplexStream,
 ]
 
 
