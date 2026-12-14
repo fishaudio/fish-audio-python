@@ -29,6 +29,42 @@ from fishaudio import FishAudio
 client = FishAudio(api_key="your_api_key")
 ```
 
+### Tokens for browsers and apps
+
+A browser, mobile or desktop app must not hold your API key. Your server mints a one-time `ek-fish-` token for it instead: the token works for one request or one WebSocket connection, and expires unused after `ttl_seconds`. Minting needs a Scoped API key with `tokens:mint` and the scopes the token gets; a Classic key gets `PermissionError` (403).
+
+Your endpoint, after it has checked the user's session:
+
+<!-- example: skip needs a scoped API key with the tokens:mint scope; the test key is a classic key -->
+```python
+from fishaudio import FishAudio
+
+client = FishAudio()  # FISH_API_KEY: a Scoped key with tokens:mint and stt:write
+
+
+def fish_token(user_id: str) -> dict:
+    minted = client.auth.tokens.create(
+        scopes=["stt:write"],
+        ttl_seconds=60,
+        # A session on the token ends after this; the default, 3600, would end
+        # a realtime speech-to-text session after 1 hour of its 3.
+        max_session_duration_seconds=14400,
+        allowed_origins=["https://app.example.com"],
+        end_user_id=user_id,
+    )
+    return {"token": minted.token}
+```
+
+The page then opens realtime speech-to-text with the token:
+
+<!-- example: skip runs in a browser and fetches a token from your own backend -->
+```javascript
+const { token } = await fetch("/api/fish-token", { method: "POST" }).then((r) => r.json());
+const ws = new WebSocket("wss://api.fish.audio/v1/asr/realtime?model=transcribe-stream-2", ["bearer", token]);
+```
+
+Mint a new token for every connection and every retry: the first request spends the token, also when it then fails with a 429 or 5xx. The browser side, the close codes and the errors are in [One-Time Tokens](https://docs.fish.audio/developer-guide/getting-started/ephemeral-tokens). Printing the result shows the token masked; `minted.token` holds it.
+
 ## Quick Start
 
 **Synchronous:**
@@ -744,6 +780,7 @@ The [Agents guide](https://docs.fish.audio/agents/overview) on docs.fish.audio e
 | `client.asr` | Speech recognition | `transcribe()`, `stream_websocket()` |
 | `client.voices` | Voice management | `list()`, `get()`, `create()`, `update()`, `delete()` |
 | `client.account` | Account info | `get_credits()`, `get_package()` |
+| `client.auth` | Tokens for browsers and apps | `tokens.create()` |
 | `client.agents` | Voice agents | `create()`, `publish()`, `config.update()`, `sessions.create()`, and more under `tools`, `knowledge`, `tests`, `versions`, `calls`, `phone_numbers`, `integrations` |
 
 ## Request options

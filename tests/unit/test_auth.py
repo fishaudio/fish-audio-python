@@ -1,0 +1,161 @@
+"""``client.auth.tokens.create``: the request it sends, the token it returns,
+and the error of each refusal, through the real client and transport."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any
+
+import httpx
+import pytest
+
+from fishaudio import (
+    AsyncFishAudio,
+    AuthenticationError,
+    FishAudio,
+    PermissionError,
+    RateLimitError,
+    UnprocessableEntityError,
+)
+from fishaudio.core.models import HIDDEN
+from fishaudio.types import EphemeralToken
+
+SECRET = "ek-fish-secretTokenValue"
+MINTED = {
+    "token": SECRET,
+    "token_id": "etk_4c9f8b2e",
+    "expires_at": "2026-12-04T04:02:00Z",
+    "expires_in": 120,
+    "scopes": ["stt:write"],
+    "single_use": True,
+    "max_session_duration_seconds": 1800,
+}
+
+
+def _mint(
+    answer: httpx.Response,
+    is_async: bool,
+    sent: list[httpx.Request] | None = None,
+    **params: Any,
+) -> Any:
+    """Mint through a client whose transport answers ``answer``; returns the
+    result and the requests sent, which go into ``sent`` if given."""
+    sent = [] if sent is None else sent
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return answer
+
+    transport = httpx.MockTransport(handler)
+    if is_async:
+
+        async def run() -> Any:
+            async with AsyncFishAudio(
+                api_key="sk-fish-parent",
+                httpx_client=httpx.AsyncClient(
+                    base_url="https://api.example", transport=transport
+                ),
+            ) as client:
+                return await client.auth.tokens.create(**params)
+
+        return asyncio.run(run()), sent
+    with FishAudio(
+        api_key="sk-fish-parent",
+        httpx_client=httpx.Client(base_url="https://api.example", transport=transport),
+    ) as client:
+        return client.auth.tokens.create(**params), sent
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_it_sends_the_fields_given_and_returns_the_token(is_async):
+    answer = httpx.Response(
+        201,
+        json=MINTED,
+        headers={"x-fish-trace-id": "t-1", "cache-control": "no-store"},
+    )
+    token, sent = _mint(
+        answer,
+        is_async,
+        scopes=["stt:write"],
+        ttl_seconds=120,
+        max_session_duration_seconds=1800,
+        allowed_origins=("https://app.example.com",),
+        end_user_id="user_42",
+    )
+    assert len(sent) == 1
+    assert sent[0].method == "POST"
+    assert sent[0].url == "https://api.example/v1/auth/tokens"
+    assert sent[0].headers["authorization"] == "Bearer sk-fish-parent"
+    assert sent[0].headers["content-type"] == "application/json"
+    assert json.loads(sent[0].content) == {
+        "scopes": ["stt:write"],
+        "ttl_seconds": 120,
+        "max_session_duration_seconds": 1800,
+        "allowed_origins": ["https://app.example.com"],
+        "end_user_id": "user_42",
+    }
+    assert isinstance(token, EphemeralToken)
+    assert token.token == SECRET
+    assert token.token_id == "etk_4c9f8b2e"
+    assert token.expires_at == "2026-12-04T04:02:00Z"
+    assert token.expires_in == 120
+    assert token.scopes == ["stt:write"]
+    assert token.single_use is True
+    assert token.max_session_duration_seconds == 1800
+    assert token.headers["x-fish-trace-id"] == "t-1"
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_field_left_out_is_not_sent(is_async):
+    _, sent = _mint(httpx.Response(201, json=MINTED), is_async, scopes=["tts:write"])
+    assert json.loads(sent[0].content) == {"scopes": ["tts:write"]}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    ("status", "body", "error_class"),
+    [
+        (401, {"status": 401, "message": "Invalid token"}, AuthenticationError),
+        # As the API answered a Classic key on 2026-12-14.
+        (
+            403,
+            {
+                "code": "classic_key_cannot_mint",
+                "message": "Classic API keys cannot mint ephemeral tokens. Create a "
+                "scoped API key with the 'tokens:mint' scope instead.",
+            },
+            PermissionError,
+        ),
+        (
+            422,
+            {"status": 422, "message": "ttl_seconds: too large"},
+            UnprocessableEntityError,
+        ),
+        (429, {"code": "rate_limit_exceeded", "message": "slow down"}, RateLimitError),
+    ],
+)
+def test_a_refusal_raises_its_class_and_is_not_sent_again(
+    is_async, status, body, error_class
+):
+    answer = httpx.Response(status, json=body, headers={"retry-after": "1"})
+    sent: list[httpx.Request] = []
+    with pytest.raises(error_class) as caught:
+        _mint(answer, is_async, sent, scopes=["stt:write"])
+    assert len(sent) == 1
+    assert caught.value.status == status
+    assert body["message"] in str(caught.value)
+    assert caught.value.reason == body.get("code")
+
+
+def test_the_token_is_masked_when_printed_or_logged(caplog):
+    token, _ = _mint(httpx.Response(201, json=MINTED), False, scopes=["stt:write"])
+    for text in (repr(token), str(token), f"{token}", f"{token!r}"):
+        assert SECRET not in text
+        assert f"token='{HIDDEN}'" in text
+        assert "etk_4c9f8b2e" in text
+    with caplog.at_level(logging.DEBUG):
+        logging.getLogger("app").info("minted %s %r", token, token)
+    assert SECRET not in caplog.text
+    assert token.to_dict()["token"] == SECRET

@@ -1,0 +1,174 @@
+"""``client.auth``: tokens for clients that must not hold an API key."""
+
+from collections.abc import Sequence
+from typing import Optional
+
+from fishaudio.core import (
+    OMIT,
+    AsyncClientWrapper,
+    ClientWrapper,
+    RequestOptionsLike,
+)
+from fishaudio.core.models import parse
+from fishaudio.types.auth import EphemeralToken
+from fishaudio.types.shared import _set_response_headers
+
+
+class AuthTokensClient:
+    """Synchronous operations of ``client.auth.tokens``."""
+
+    def __init__(self, client_wrapper: ClientWrapper):
+        self._client = client_wrapper
+
+    def create(
+        self,
+        *,
+        scopes: Sequence[str],
+        ttl_seconds: int = OMIT,
+        max_session_duration_seconds: int = OMIT,
+        allowed_origins: Sequence[str] = OMIT,
+        end_user_id: str = OMIT,
+        request_options: Optional[RequestOptionsLike] = None,
+    ) -> EphemeralToken:
+        """
+        Mint a one-time ``ek-fish-`` token for a browser, mobile or desktop
+        client, so it connects to Fish Audio without your API key.
+
+        Call it on your server, with a Scoped API key that has ``tokens:mint``
+        and every scope in ``scopes``; a Classic key gets
+        ``PermissionError`` (403, ``classic_key_cannot_mint``). Each token
+        works for one request or one WebSocket connection. Sent once: never
+        sent again.
+
+        Args:
+            scopes: What the token may do: ``tts:write``, ``stt:write``,
+                ``voice_design:write``, ``realtime:write`` or ``agents:session``
+            ttl_seconds: Seconds the token can wait to be used, 30 to 900.
+                The API's default is 900
+            max_session_duration_seconds: Seconds a WebSocket session on the
+                token can last, 60 to 14400. The API's default is 3600
+            allowed_origins: Browser origins the token works from, such as
+                ``https://app.example.com``. Leave it out for a client that
+                sends no ``Origin`` header, such as a mobile app
+            end_user_id: Your identifier for the end user, for audit
+            request_options: Request-level overrides
+
+        Returns:
+            The token, with ``headers`` of the response
+
+        Example:
+            ```python
+            client = FishAudio(api_key="...")  # a Scoped key with tokens:mint
+            minted = client.auth.tokens.create(
+                scopes=["stt:write"],
+                ttl_seconds=120,
+                allowed_origins=["https://app.example.com"],
+            )
+            # Hand minted.token to the browser.
+            ```
+        """
+        response = self._client.send(
+            "POST",
+            "/v1/auth/tokens",
+            body={
+                "scopes": list(scopes),
+                "ttl_seconds": ttl_seconds,
+                "max_session_duration_seconds": max_session_duration_seconds,
+                "allowed_origins": (
+                    OMIT if allowed_origins is OMIT else list(allowed_origins)
+                ),
+                "end_user_id": end_user_id,
+            },
+            retry="never",
+            request_options=request_options,
+        )
+        token = parse(response, EphemeralToken)
+        _set_response_headers(token, response.headers)
+        return token
+
+
+class AsyncAuthTokensClient:
+    """Asynchronous operations of ``client.auth.tokens``."""
+
+    def __init__(self, client_wrapper: AsyncClientWrapper):
+        self._client = client_wrapper
+
+    async def create(
+        self,
+        *,
+        scopes: Sequence[str],
+        ttl_seconds: int = OMIT,
+        max_session_duration_seconds: int = OMIT,
+        allowed_origins: Sequence[str] = OMIT,
+        end_user_id: str = OMIT,
+        request_options: Optional[RequestOptionsLike] = None,
+    ) -> EphemeralToken:
+        """
+        Mint a one-time ``ek-fish-`` token for a browser, mobile or desktop
+        client, so it connects to Fish Audio without your API key (async).
+
+        Call it on your server, with a Scoped API key that has ``tokens:mint``
+        and every scope in ``scopes``; a Classic key gets
+        ``PermissionError`` (403, ``classic_key_cannot_mint``). Each token
+        works for one request or one WebSocket connection. Sent once: never
+        sent again.
+
+        Args:
+            scopes: What the token may do: ``tts:write``, ``stt:write``,
+                ``voice_design:write``, ``realtime:write`` or ``agents:session``
+            ttl_seconds: Seconds the token can wait to be used, 30 to 900.
+                The API's default is 900
+            max_session_duration_seconds: Seconds a WebSocket session on the
+                token can last, 60 to 14400. The API's default is 3600
+            allowed_origins: Browser origins the token works from, such as
+                ``https://app.example.com``. Leave it out for a client that
+                sends no ``Origin`` header, such as a mobile app
+            end_user_id: Your identifier for the end user, for audit
+            request_options: Request-level overrides
+
+        Returns:
+            The token, with ``headers`` of the response
+
+        Example:
+            ```python
+            client = AsyncFishAudio(api_key="...")  # a Scoped key with tokens:mint
+            minted = await client.auth.tokens.create(
+                scopes=["stt:write"],
+                ttl_seconds=120,
+                allowed_origins=["https://app.example.com"],
+            )
+            # Hand minted.token to the browser.
+            ```
+        """
+        response = await self._client.send(
+            "POST",
+            "/v1/auth/tokens",
+            body={
+                "scopes": list(scopes),
+                "ttl_seconds": ttl_seconds,
+                "max_session_duration_seconds": max_session_duration_seconds,
+                "allowed_origins": (
+                    OMIT if allowed_origins is OMIT else list(allowed_origins)
+                ),
+                "end_user_id": end_user_id,
+            },
+            retry="never",
+            request_options=request_options,
+        )
+        token = parse(response, EphemeralToken)
+        _set_response_headers(token, response.headers)
+        return token
+
+
+class AuthClient:
+    """Synchronous operations of ``client.auth``."""
+
+    def __init__(self, client_wrapper: ClientWrapper):
+        self.tokens = AuthTokensClient(client_wrapper)
+
+
+class AsyncAuthClient:
+    """Asynchronous operations of ``client.auth``."""
+
+    def __init__(self, client_wrapper: AsyncClientWrapper):
+        self.tokens = AsyncAuthTokensClient(client_wrapper)
