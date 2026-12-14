@@ -102,12 +102,13 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 61
+    assert len(sync) == 62
 
 
 def test_the_tags_match_the_tested_table() -> None:
     """The counts of lost-connection-ops.md (2026-12-11), plus the disclosure-clip
-    create and delete."""
+    create and delete, and ``auth.tokens.create`` (other: a token cannot be
+    listed to check)."""
     kinds = Counter(lost.kind for lost in LOST.values())
     assert kinds == {
         "billed": 3,
@@ -115,7 +116,7 @@ def test_the_tags_match_the_tested_table() -> None:
         "create": 7,
         "update": 10,
         "delete": 9,
-        "other": 31,
+        "other": 32,
     }
 
 
@@ -205,6 +206,10 @@ CASES: dict[str, tuple[Callable[[Any], Any], str]] = {
             "The API may have processed POST /v1/agent/agents/{agent_id}/publish: "
             "check before you send it again."
         ),
+    ),
+    "other (auth.tokens.create: a token cannot be listed)": (
+        lambda c: c.auth.tokens.create(scopes=["stt:write"]),
+        "The API may have processed POST /v1/auth/tokens: check before you send it again.",
     ),
     "other (a folder create answers 409 on a resend)": (
         lambda c: c.agents.knowledge.folders.create(name="f"),

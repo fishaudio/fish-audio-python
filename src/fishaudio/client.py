@@ -17,9 +17,11 @@ from .resources import (
     ASRClient,
     AsyncAccountClient,
     AsyncASRClient,
+    AsyncAuthClient,
     AsyncDuplexClient,
     AsyncTTSClient,
     AsyncVoicesClient,
+    AuthClient,
     DuplexClient,
     TTSClient,
     VoicesClient,
@@ -90,6 +92,7 @@ class FishAudio:
         self._duplex: Optional[DuplexClient] = None
         self._voices: Optional[VoicesClient] = None
         self._account: Optional[AccountClient] = None
+        self._auth: Optional[AuthClient] = None
         self._agents: Optional[AgentsClient] = None
 
     @property
@@ -126,6 +129,13 @@ class FishAudio:
         if self._account is None:
             self._account = AccountClient(self._client_wrapper)
         return self._account
+
+    @property
+    def auth(self) -> AuthClient:
+        """Access token operations: one-time tokens for browser and app clients."""
+        if self._auth is None:
+            self._auth = AuthClient(self._client_wrapper)
+        return self._auth
 
     @property
     def agents(self) -> "AgentsClient":
@@ -256,6 +266,7 @@ class AsyncFishAudio:
         self._duplex: Optional[AsyncDuplexClient] = None
         self._voices: Optional[AsyncVoicesClient] = None
         self._account: Optional[AsyncAccountClient] = None
+        self._auth: Optional[AsyncAuthClient] = None
         self._agents: Optional[AsyncAgentsClient] = None
 
     @property
@@ -292,6 +303,13 @@ class AsyncFishAudio:
         if self._account is None:
             self._account = AsyncAccountClient(self._client_wrapper)
         return self._account
+
+    @property
+    def auth(self) -> AsyncAuthClient:
+        """Access token operations: one-time tokens for browser and app clients."""
+        if self._auth is None:
+            self._auth = AsyncAuthClient(self._client_wrapper)
+        return self._auth
 
     @property
     def agents(self) -> "AsyncAgentsClient":

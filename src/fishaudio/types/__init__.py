@@ -34,6 +34,7 @@ from .asr_realtime import (
     ASRWord,
     TurnDetectionMode,
 )
+from .auth import EphemeralToken
 from .duplex import (
     DuplexAgentSnapshot,
     DuplexAgentSpeechEvent,
@@ -98,6 +99,8 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     # Account types
     "Credits",
     "Package",
+    # Auth types
+    "EphemeralToken",
     # ASR types
     "ASRDiarize",
     "ASRResponse",

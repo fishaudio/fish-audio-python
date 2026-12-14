@@ -55,6 +55,9 @@ LOST: Mapping[tuple[str, str], Lost] = {
     ("POST", "/v1/tts"): billed("audio"),
     ("POST", "/v1/tts/stream/with-timestamp"): billed("audio"),
     ("POST", "/v1/asr"): billed("transcript"),
+    # A token minted again is a second token; one whose answer was lost is
+    # never seen and expires unused, but it cannot be listed to check.
+    ("POST", "/v1/auth/tokens"): OTHER,
     # Voices.
     ("POST", "/model"): create("voice", "voices"),
     ("PATCH", "/model/{voice_id}"): UPDATE,

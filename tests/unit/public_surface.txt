@@ -121,6 +121,7 @@ class fishaudio.AsyncFishAudio
   def __init__(self, *, api_key: Optional[str] = None, base_url: str = 'https://api.fish.audio', timeout: float = 240.0, httpx_client: Optional[AsyncClient] = None)
   property account: AsyncAccountClient
   property asr: AsyncASRClient
+  property auth: AsyncAuthClient
   async def close(self) -> None
   property duplex: AsyncDuplexClient
   async def request(self, method: str, path: str, *, query: Optional[Mapping[str, Any]] = None, body: Any = None, form: Optional[Mapping[str, Any]] = None, files: Optional[Mapping[str, Union[PathLike[str], IO[bytes], tuple[str, Union[bytes, IO[bytes]]], tuple[str, Union[bytes, IO[bytes]], str]]]] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Response
@@ -221,6 +222,7 @@ class fishaudio.FishAudio
   def __init__(self, *, api_key: Optional[str] = None, base_url: str = 'https://api.fish.audio', timeout: float = 240.0, httpx_client: Optional[Client] = None)
   property account: AccountClient
   property asr: ASRClient
+  property auth: AuthClient
   def close(self) -> None
   property duplex: DuplexClient
   def request(self, method: str, path: str, *, query: Optional[Mapping[str, Any]] = None, body: Any = None, form: Optional[Mapping[str, Any]] = None, files: Optional[Mapping[str, Union[PathLike[str], IO[bytes], tuple[str, Union[bytes, IO[bytes]]], tuple[str, Union[bytes, IO[bytes]], str]]]] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Response
@@ -744,6 +746,17 @@ class fishaudio.types.DuplexUnknownEvent
 
 fishaudio.types.DuplexVoice is fishaudio.DuplexVoice
 
+class fishaudio.types.EphemeralToken
+  field token: str
+  field token_id: str
+  field expires_at: str
+  field expires_in: int
+  field scopes: list[str]
+  field single_use: bool
+  field max_session_duration_seconds: int
+  property headers: Headers
+  def to_dict(self) -> dict[str, Any]
+
 fishaudio.types.FlushEvent is fishaudio.FlushEvent
 
 fishaudio.types.LatencyMode = Literal['low', 'normal', 'balanced']
@@ -964,6 +977,13 @@ class fishaudio.resources.AsyncAccountClient
   async def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Credits
   async def get_package(self, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Package
 
+class fishaudio.resources.AsyncAuthClient
+  def __init__(self, client_wrapper: AsyncClientWrapper)
+
+class fishaudio.resources.AsyncAuthTokensClient
+  def __init__(self, client_wrapper: AsyncClientWrapper)
+  async def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Optional[Sequence[str]] = OMIT, end_user_id: Optional[str] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
+
 class fishaudio.resources.AsyncDuplexClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
   def converse(self, audio_stream: AsyncIterable[bytes], *, audio: DuplexAudioConfig, voice: Optional[DuplexVoice] = None, language: Optional[DuplexLanguage] = None, turns: Optional[DuplexTurns] = None, own_speech: Optional[DuplexOwnSpeech] = None, backchannel: Optional[DuplexBackchannel] = None, playback: Optional[DuplexPlayback] = None, session_ending: Optional[bool] = None, silence_fill: bool = True, ws_options: Optional[WebSocketOptions] = None) -> AsyncDuplexStream
@@ -983,6 +1003,13 @@ class fishaudio.resources.AsyncVoicesClient
   async def get(self, voice_id: str, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Voice
   async def list(self, *, page_size: int = 10, page_number: int = 1, title: Optional[str] = OMIT, tags: Optional[Union[list[str], str]] = OMIT, self_only: bool = False, author_id: Optional[str] = OMIT, language: Optional[Union[list[str], str]] = OMIT, title_language: Optional[Union[list[str], str]] = OMIT, sort_by: Optional[str] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> PaginatedResponse[Voice]
   async def update(self, voice_id: str, *, title: Optional[str] = OMIT, description: Optional[str] = OMIT, cover_image: Optional[bytes] = OMIT, visibility: Optional[Literal['public', 'unlist', 'private']] = OMIT, tags: Optional[list[str]] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> None
+
+class fishaudio.resources.AuthClient
+  def __init__(self, client_wrapper: ClientWrapper)
+
+class fishaudio.resources.AuthTokensClient
+  def __init__(self, client_wrapper: ClientWrapper)
+  def create(self, *, scopes: Sequence[str], ttl_seconds: int = OMIT, max_session_duration_seconds: int = OMIT, allowed_origins: Optional[Sequence[str]] = OMIT, end_user_id: Optional[str] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> EphemeralToken
 
 class fishaudio.resources.DuplexClient
   def __init__(self, client_wrapper: ClientWrapper)
@@ -1012,6 +1039,8 @@ fishaudio.FishAudio.account is fishaudio.resources.AccountClient
 
 fishaudio.FishAudio.asr is fishaudio.resources.ASRClient
 
+fishaudio.FishAudio.auth is fishaudio.resources.AuthClient
+
 fishaudio.FishAudio.duplex is fishaudio.resources.DuplexClient
 
 fishaudio.FishAudio.tts is fishaudio.resources.TTSClient
@@ -1021,6 +1050,8 @@ fishaudio.FishAudio.voices is fishaudio.resources.VoicesClient
 fishaudio.AsyncFishAudio.account is fishaudio.resources.AsyncAccountClient
 
 fishaudio.AsyncFishAudio.asr is fishaudio.resources.AsyncASRClient
+
+fishaudio.AsyncFishAudio.auth is fishaudio.resources.AsyncAuthClient
 
 fishaudio.AsyncFishAudio.duplex is fishaudio.resources.AsyncDuplexClient
 
