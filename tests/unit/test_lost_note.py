@@ -207,6 +207,10 @@ CASES: dict[str, tuple[Callable[[Any], Any], str]] = {
             "check before you send it again."
         ),
     ),
+    "other (auth.tokens.create: a token cannot be listed)": (
+        lambda c: c.auth.tokens.create(scopes=["stt:write"]),
+        "The API may have processed POST /v1/auth/tokens: check before you send it again.",
+    ),
     "other (a folder create answers 409 on a resend)": (
         lambda c: c.agents.knowledge.folders.create(name="f"),
         (
