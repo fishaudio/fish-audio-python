@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import traceback
 from typing import Any
 
 import httpx
@@ -230,3 +231,9 @@ def test_a_success_without_a_usable_token_raises_without_the_body(
     assert error.body is None and error.data is None
     for shown in (str(error), repr(error), repr(error.__dict__)):
         assert SECRET not in shown
+    # Error reporters such as Sentry record each frame's local variables;
+    # those of the SDK's own frames hold nothing of the body.
+    frames = traceback.TracebackException.from_exception(error, capture_locals=True)
+    sdk = [f for f in frames.stack if "/src/fishaudio/" in f.filename]
+    assert sdk
+    assert all(SECRET not in repr(f.locals) for f in sdk)

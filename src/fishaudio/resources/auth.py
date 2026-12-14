@@ -1,7 +1,7 @@
 """``client.auth``: tokens for clients that must not hold an API key."""
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import httpx
 
@@ -17,10 +17,12 @@ from fishaudio.types.auth import EphemeralToken
 from fishaudio.types.shared import _set_response_headers
 
 
-def _minted(response: httpx.Response) -> EphemeralToken:
-    """The token the API minted. A success without a usable token raises
-    ``APIError``, as a body that is not a JSON object does elsewhere, but
-    without the body: it may hold the token."""
+def _minted(response: httpx.Response) -> Union[EphemeralToken, APIError]:
+    """The token the API minted, or for a success without a usable token the
+    ``APIError`` a body that is not a JSON object gets elsewhere, but without
+    the body: it may hold the token. The caller raises it after dropping the
+    response, so that no frame of the traceback holds the body (error
+    reporters such as Sentry record the local variables of each frame)."""
     try:
         data: Optional[Any] = response.json()
     except (ValueError, RecursionError):
@@ -33,7 +35,7 @@ def _minted(response: httpx.Response) -> EphemeralToken:
         token = EphemeralToken.model_validate(data)
         _set_response_headers(token, response.headers)
         return token
-    raise APIError(
+    return APIError(
         response.status_code,
         f"{_endpoint(response)} answered {response.status_code} with {problem}.",
         None,
@@ -128,7 +130,11 @@ class AuthTokensClient:
             retry="never",
             request_options=request_options,
         )
-        return _minted(response)
+        minted = _minted(response)
+        del response
+        if isinstance(minted, APIError):
+            raise minted
+        return minted
 
 
 class AsyncAuthTokensClient:
@@ -203,7 +209,11 @@ class AsyncAuthTokensClient:
             retry="never",
             request_options=request_options,
         )
-        return _minted(response)
+        minted = _minted(response)
+        del response
+        if isinstance(minted, APIError):
+            raise minted
+        return minted
 
 
 class AuthClient:
