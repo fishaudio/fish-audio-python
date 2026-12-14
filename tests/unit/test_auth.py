@@ -175,3 +175,18 @@ def test_the_token_is_masked_when_printed_or_logged(caplog):
         logging.getLogger("app").info("minted %s %r", token, token)
     assert SECRET not in caplog.text
     assert token.to_dict()["token"] == SECRET
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"scopes": "stt:write"},
+        {"scopes": ["stt:write"], "allowed_origins": "https://app.example.com"},
+    ],
+)
+def test_a_bare_string_for_a_list_is_refused_before_sending(is_async, params):
+    sent: list[httpx.Request] = []
+    with pytest.raises(TypeError, match="must be a list of strings"):
+        _mint(httpx.Response(201, json=MINTED), is_async, sent, **params)
+    assert sent == []

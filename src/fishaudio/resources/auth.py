@@ -14,6 +14,13 @@ from fishaudio.types.auth import EphemeralToken
 from fishaudio.types.shared import _set_response_headers
 
 
+def _strings(name: str, value: Sequence[str]) -> list[str]:
+    """A list of strings; a bare str would otherwise be sent letter by letter."""
+    if isinstance(value, (str, bytes)):
+        raise TypeError(f"{name} must be a list of strings, such as [{value!r}]")
+    return list(value)
+
+
 class AuthTokensClient:
     """Synchronous operations of ``client.auth.tokens``."""
 
@@ -71,13 +78,13 @@ class AuthTokensClient:
             "POST",
             "/v1/auth/tokens",
             body={
-                "scopes": list(scopes),
+                "scopes": _strings("scopes", scopes),
                 "ttl_seconds": ttl_seconds,
                 "max_session_duration_seconds": max_session_duration_seconds,
                 "allowed_origins": (
                     allowed_origins
                     if allowed_origins is OMIT or allowed_origins is None
-                    else list(allowed_origins)
+                    else _strings("allowed_origins", allowed_origins)
                 ),
                 "end_user_id": end_user_id,
             },
@@ -146,13 +153,13 @@ class AsyncAuthTokensClient:
             "POST",
             "/v1/auth/tokens",
             body={
-                "scopes": list(scopes),
+                "scopes": _strings("scopes", scopes),
                 "ttl_seconds": ttl_seconds,
                 "max_session_duration_seconds": max_session_duration_seconds,
                 "allowed_origins": (
                     allowed_origins
                     if allowed_origins is OMIT or allowed_origins is None
-                    else list(allowed_origins)
+                    else _strings("allowed_origins", allowed_origins)
                 ),
                 "end_user_id": end_user_id,
             },
