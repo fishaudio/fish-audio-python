@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from fishaudio import (
+    APIError,
     AsyncFishAudio,
     AuthenticationError,
     FishAudio,
@@ -196,3 +197,36 @@ def test_a_value_that_is_not_a_list_is_refused_before_sending(is_async, params):
     assert sent == []
     assert "tts:write" not in str(caught.value)
     assert "a.example" not in str(caught.value)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    ("status", "body", "problem"),
+    [
+        (201, {**MINTED, "token": None}, 'no "token"'),
+        (201, {k: v for k, v in MINTED.items() if k != "token"}, 'no "token"'),
+        (201, {**MINTED, "token": ""}, 'no "token"'),
+        (201, {**MINTED, "token": 7}, 'no "token"'),
+        (201, {"token": {"value": SECRET}}, 'no "token"'),
+        (201, [SECRET], "a body that is not a JSON object"),
+        (201, SECRET, "a body that is not a JSON object"),
+        (200, f"token={SECRET}", "a body that is not a JSON object"),
+    ],
+)
+def test_a_success_without_a_usable_token_raises_without_the_body(
+    is_async, status, body, problem
+):
+    """A 304 never gets here: the client raises it as a status error."""
+    if isinstance(body, str) and body.startswith("token="):
+        answer = httpx.Response(status, text=body)
+    else:
+        answer = httpx.Response(status, json=body)
+    with pytest.raises(APIError) as caught:
+        _mint(answer, is_async, scopes=["stt:write"])
+    error = caught.value
+    assert type(error) is APIError
+    assert error.status == status
+    assert error.message == f"POST /v1/auth/tokens answered {status} with {problem}."
+    assert error.body is None and error.data is None
+    for shown in (str(error), repr(error), repr(error.__dict__)):
+        assert SECRET not in shown

@@ -1,7 +1,9 @@
 """``client.auth``: tokens for clients that must not hold an API key."""
 
 from collections.abc import Mapping, Sequence
-from typing import Optional
+from typing import Any, Optional
+
+import httpx
 
 from fishaudio.core import (
     OMIT,
@@ -9,9 +11,34 @@ from fishaudio.core import (
     ClientWrapper,
     RequestOptionsLike,
 )
-from fishaudio.core.models import parse
+from fishaudio.core.models import _endpoint
+from fishaudio.exceptions import APIError
 from fishaudio.types.auth import EphemeralToken
 from fishaudio.types.shared import _set_response_headers
+
+
+def _minted(response: httpx.Response) -> EphemeralToken:
+    """The token the API minted. A success without a usable token raises
+    ``APIError``, as a body that is not a JSON object does elsewhere, but
+    without the body: it may hold the token."""
+    try:
+        data: Optional[Any] = response.json()
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        problem = "a body that is not a JSON object"
+    elif not isinstance(data.get("token"), str) or not data["token"]:
+        problem = 'no "token"'
+    else:
+        token = EphemeralToken.model_validate(data)
+        _set_response_headers(token, response.headers)
+        return token
+    raise APIError(
+        response.status_code,
+        f"{_endpoint(response)} answered {response.status_code} with {problem}.",
+        None,
+        response.headers,
+    )
 
 
 def _strings(name: str, value: Sequence[str], example: str) -> list[str]:
@@ -101,9 +128,7 @@ class AuthTokensClient:
             retry="never",
             request_options=request_options,
         )
-        token = parse(response, EphemeralToken)
-        _set_response_headers(token, response.headers)
-        return token
+        return _minted(response)
 
 
 class AsyncAuthTokensClient:
@@ -178,9 +203,7 @@ class AsyncAuthTokensClient:
             retry="never",
             request_options=request_options,
         )
-        token = parse(response, EphemeralToken)
-        _set_response_headers(token, response.headers)
-        return token
+        return _minted(response)
 
 
 class AuthClient:
