@@ -122,15 +122,17 @@ class AgentDisclosurePatchParam(TypedDict, total=False):
     """
     text: Optional[str]
     """
-    With `mode` `text`, the words the agent says. With `mode` `audio`, what the
-    clip says: it is what the transcript shows, and what the agent says in its own voice
-    when the clip cannot be played. Takes `{{variables}}` like `first_message`. Required
-    when `mode` is `text` or `audio`. Up to 2,000 characters.
+    With `mode` `text`, the words the agent says. With `mode` `audio`, what the clip
+    says, which is what the transcript shows. Takes `{{variables}}` like
+    `first_message`. Required when `mode` is `text` or `audio`. Up to 2,000 characters.
     """
     voice_id: Optional[str]
     """
-    `text` mode: the Voice Library voice or clone the notice is said
-    in. `null` (default): the agent's voice.
+    `text` mode: the voice the notice is said in. A Voice Library voice or one of your
+    clones by id, or one of the live3 speech model's own voices by its lowercase name
+    (clara, nora, owen, marco, milo, jonah, harper, patricia, maddie, ethan, tyler,
+    brianna), whatever `voice.engine` is: the notice is then said in that voice's Voice
+    Library counterpart. `null` (default): the agent's voice.
     """
     speed: Optional[float]
     """
@@ -141,7 +143,8 @@ class AgentDisclosurePatchParam(TypedDict, total=False):
     audio_asset_id: Optional[str]
     """
     `audio` mode: the id of a clip uploaded through `POST /v1/agent/disclosure-clips`.
-    Required when `mode` is `audio`.
+    Required when `mode` is `audio`. If the clip is deleted, the agent says no notice
+    until another clip is set.
     """
 
 
@@ -1032,11 +1035,9 @@ class AgentConfigPatchParam(TypedDict, total=False):
     (voice.voice_id), with the agent's prompt and tools. Under realtime the agent keeps
     its llm, asr, voice.engine, voice.tts_model and turn-taking settings. They do not
     act on a realtime call and run the agent's text conversations, its tests and the
-    calls the realtime model does not take. It runs English sessions, so a session in
-    another language, and a call it cannot take, runs as pipeline with the agent's
-    text-to-speech model. Knowledge base documents are not used on realtime calls.
-    realtime is only available to teams it has been enabled for, other teams get a 403
-    when they set it.
+    calls the realtime model does not take. It runs sessions in every language. A call
+    it cannot take runs as pipeline with the agent's text-to-speech model. Knowledge
+    base documents are not used on realtime calls.
     """
     prompt: Optional[AgentPromptPatchParam]
     voice: Optional[AgentVoicePatchParam]
