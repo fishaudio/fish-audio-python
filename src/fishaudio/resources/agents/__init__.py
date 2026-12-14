@@ -9,6 +9,10 @@ from .background_sounds import (
 from .calls import AgentsCallsClient, AsyncAgentsCallsClient
 from .config import AgentsConfigClient, AsyncAgentsConfigClient
 from .deployments import AgentsDeploymentsClient, AsyncAgentsDeploymentsClient
+from .disclosure_clips import (
+    AgentsDisclosureClipsClient,
+    AsyncAgentsDisclosureClipsClient,
+)
 from .integrations import AgentsIntegrationsClient, AsyncAgentsIntegrationsClient
 from .integrations_connections import (
     AgentsIntegrationsConnectionsClient,
@@ -54,6 +58,7 @@ __all__ = [
     "AgentsClient",
     "AgentsConfigClient",
     "AgentsDeploymentsClient",
+    "AgentsDisclosureClipsClient",
     "AgentsIntegrationsClient",
     "AgentsIntegrationsConnectionsClient",
     "AgentsIntegrationsProvidersClient",
@@ -79,6 +84,7 @@ __all__ = [
     "AsyncAgentsClient",
     "AsyncAgentsConfigClient",
     "AsyncAgentsDeploymentsClient",
+    "AsyncAgentsDisclosureClipsClient",
     "AsyncAgentsIntegrationsClient",
     "AsyncAgentsIntegrationsConnectionsClient",
     "AsyncAgentsIntegrationsProvidersClient",

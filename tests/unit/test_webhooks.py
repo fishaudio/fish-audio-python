@@ -11,9 +11,11 @@ import pytest
 from fishaudio import webhooks
 from fishaudio.core.models import APIModel
 from fishaudio.types.agents import (
+    AgentSessionLlmFallback,
     CallAnalyzedEvent,
     CallEndedEvent,
     CallInboundEvent,
+    CallLlmFallbackEvent,
     InboundCall,
     PhoneCallDialFinishedEvent,
     WebhookAnalysis,
@@ -63,6 +65,7 @@ MODELS = {
     "call.ended": CallEndedEvent,
     "call.analyzed": CallAnalyzedEvent,
     "phone_call.dial_finished": PhoneCallDialFinishedEvent,
+    "call.llm_fallback": CallLlmFallbackEvent,
     "call.inbound": CallInboundEvent,
 }
 
@@ -84,6 +87,17 @@ def test_nested_fields_are_models_too():
             "session": session,
             "analysis": {"summary": "Asked about opening hours."},
         },
+        "call.llm_fallback": {
+            "event": "call.llm_fallback",
+            "session": session,
+            "fallback": {
+                "occurred_at": "2026-07-23T12:02:05.310000+00:00",
+                "turn_id": 2,
+                "from": {"model": None, "custom": {"model": "my-model"}},
+                "to": {"model": "google/gemini-3.5-flash-lite", "custom": None},
+                "reason": "error",
+            },
+        },
         "call.inbound": {"event": "call.inbound", "call": {"caller_number": "+1555"}},
     }
     for kind, body in bodies.items():
@@ -96,6 +110,10 @@ def test_nested_fields_are_models_too():
         if kind == "call.analyzed":
             assert isinstance(payload.analysis, WebhookAnalysis)
             assert payload.analysis.summary == "Asked about opening hours."
+        if kind == "call.llm_fallback":
+            assert isinstance(payload.fallback, AgentSessionLlmFallback)
+            assert payload.fallback.from_.custom.model == "my-model"  # ty: ignore[possibly-missing-attribute]
+            assert payload.fallback.reason == "error"
         if kind == "call.inbound":
             assert isinstance(payload.call, InboundCall)
             assert payload.call.caller_number == "+1555"

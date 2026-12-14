@@ -413,6 +413,7 @@
       "body": {
         "agent_id": "agent_id /?&é",
         "config_hash": "config_hash /?&é",
+        "mode": "pipeline",
         "prompt": {},
         "voice": {
           "voice_id": "voice_id /?&é"
@@ -437,6 +438,7 @@
       "agent_id /?&é"
     ],
     "arguments": {
+      "mode": "pipeline",
       "prompt": {},
       "voice": {},
       "asr": {},
@@ -455,6 +457,7 @@
       "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/config",
       "query": {},
       "json": {
+        "mode": "pipeline",
         "prompt": {},
         "voice": {},
         "asr": {},
@@ -474,6 +477,7 @@
       "body": {
         "agent_id": "agent_id /?&é",
         "config_hash": "config_hash /?&é",
+        "mode": "pipeline",
         "prompt": {},
         "voice": {
           "voice_id": "voice_id /?&é"
@@ -2615,6 +2619,7 @@
         "caller_id_sync_error": "caller_id_sync_error /?&é",
         "status": "provisioning",
         "status_reason": "out_of_credit",
+        "unpaid_release_at": "unpaid_release_at /?&é",
         "status_detail": "status_detail /?&é",
         "supports_outbound": true,
         "termination_uri": "termination_uri /?&é",
@@ -2668,6 +2673,7 @@
         "caller_id_sync_error": "caller_id_sync_error /?&é",
         "status": "provisioning",
         "status_reason": "out_of_credit",
+        "unpaid_release_at": "unpaid_release_at /?&é",
         "status_detail": "status_detail /?&é",
         "supports_outbound": true,
         "termination_uri": "termination_uri /?&é",
@@ -2734,6 +2740,7 @@
         "caller_id_sync_error": "caller_id_sync_error /?&é",
         "status": "provisioning",
         "status_reason": "out_of_credit",
+        "unpaid_release_at": "unpaid_release_at /?&é",
         "status_detail": "status_detail /?&é",
         "supports_outbound": true,
         "termination_uri": "termination_uri /?&é",
@@ -2829,6 +2836,7 @@
         "caller_id_sync_error": "caller_id_sync_error /?&é",
         "status": "provisioning",
         "status_reason": "out_of_credit",
+        "unpaid_release_at": "unpaid_release_at /?&é",
         "status_detail": "status_detail /?&é",
         "supports_outbound": true,
         "termination_uri": "termination_uri /?&é",
@@ -3579,6 +3587,10 @@
         "dial_sip_status": 7,
         "dial_sip_reason": "dial_sip_reason /?&é",
         "answered_by": "human",
+        "do_not_call_requested": true,
+        "callback_requested": true,
+        "callback_at": "callback_at /?&é",
+        "callback_time_stated": true,
         "caller_number": "caller_number /?&é",
         "caller_id_withheld": true,
         "dialed_number": "dialed_number /?&é",
@@ -3764,6 +3776,7 @@
         ],
         "error": "error /?&é",
         "transcript_incomplete": true,
+        "output_limit_reached": true,
         "finished_at": "finished_at /?&é"
       }
     }
@@ -3903,6 +3916,72 @@
         "url": "url /?&é",
         "expires_at": "expires_at /?&é"
       }
+    }
+  },
+  {
+    "name": "agents.disclosure_clips.list",
+    "path_params": [],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/disclosure-clips",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "items": "disclosure_clips",
+      "body": {
+        "disclosure_clips": [
+          {
+            "_id": "_id /?&é",
+            "name": "name /?&é",
+            "duration_seconds": 0.5,
+            "size_bytes": 7,
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "total": 1
+      }
+    }
+  },
+  {
+    "name": "agents.disclosure_clips.create",
+    "path_params": [],
+    "arguments": {
+      "file": "content of file"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/disclosure-clips",
+      "query": {},
+      "form": {
+        "file": "content of file"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "_id": "_id /?&é",
+        "name": "name /?&é",
+        "duration_seconds": 0.5,
+        "size_bytes": 7,
+        "created_at": "created_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.disclosure_clips.delete",
+    "path_params": [
+      "asset_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/disclosure-clips/asset_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
     }
   },
   {
