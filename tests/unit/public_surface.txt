@@ -105,7 +105,7 @@ class fishaudio.AsyncAudioStream
 class fishaudio.AsyncDuplexStream
   async def __aenter__(self) -> Self
   async def __aexit__(self, *exc_info: object) -> None
-  def __aiter__(self) -> AsyncDuplexStream
+  def __aiter__(self) -> AsyncIterator[DuplexEvent]
   async def __anext__(self) -> DuplexEvent
   def __init__(self, connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]], settings: _SessionStart, audio_stream: AsyncIterable[bytes], *, silence_fill: bool = True)
   async def aclose(self) -> None

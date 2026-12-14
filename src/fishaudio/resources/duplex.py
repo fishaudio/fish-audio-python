@@ -14,7 +14,9 @@ import queue
 import threading
 import time
 from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
+    AsyncGenerator,
     AsyncIterable,
+    AsyncIterator,
     Coroutine,
     Generator,
     Iterable,
@@ -213,6 +215,7 @@ class _Wire:
             return None
         event_type = _EVENT_TYPES.get(message["type"])
         if event_type is None:
+            self._last_error = None  # a later message: the error is not the last
             return None
         try:
             event: Any = event_type.model_validate(message)
@@ -373,6 +376,24 @@ class _ClosingConnection:
         return self._connection.send(event)
 
 
+def _write_failed(link: Any, error: BaseException) -> None:
+    """A write failed: stop sending. The reader waits a bounded time for the
+    server's close, which decides how the session ended; without one, the
+    connection is reported lost."""
+    if link.write_error is None:
+        link.write_error = error
+    link.ending = True
+
+
+def _ended_without_close(wire: _Wire, link: Any) -> Optional[BaseException]:
+    """How a session ends when the server's close did not come in time."""
+    if wire.fatal is not None:
+        return wire.fatal_error(None)
+    if link.write_error is not None:
+        return _lost(wire, link.write_error)
+    return None  # the source ended and the server did not answer the close
+
+
 def _close_frame(ws: Any) -> Any:
     """Send the close frame and go on reading until the server's close."""
     ws.connection = _ClosingConnection(ws.connection)
@@ -394,6 +415,7 @@ class _DuplexLink(_Link):
         # fatal error or a failed source is ending the session.
         self.ending = False
         self.close_sent_at: Optional[float] = None
+        self.write_error: Optional[BaseException] = None
         self.stopped = threading.Event()
 
     def close(self) -> None:
@@ -402,18 +424,19 @@ class _DuplexLink(_Link):
 
     def _write(self, frame: bytes) -> None:
         """Write one frame; the lock is held."""
-        if self._ws is None or self.ending:
+        if self._ws is None or self.ending or self.stop_requested:
             raise self.wire.not_open()
         try:
             self._ws.send_bytes(frame)
         except (HTTPXWSException, LocalProtocolError) as e:
+            _write_failed(self, e)
             raise self.wire.not_open() from e
 
     def reply_text(
         self, reply_id: str, text: str, for_: Optional[str], flush: bool, last: bool
     ) -> None:
         with self._lock:
-            if self._ws is None or self.ending:
+            if self._ws is None or self.ending or self.stop_requested:
                 raise self.wire.not_open()
             self._write(self.wire.reply_frame(reply_id, text, for_, flush, last))
             self.wire.reply_sent(reply_id)
@@ -524,97 +547,114 @@ def _run_session_sync(
     failure: list[BaseException] = []
     filler: Optional[threading.Thread] = None
     started = False
-    with connect() as ws:
-        link.handshake = wire.handshake = _handshake_response(ws)
-        try:
-            if link.stop_requested:  # close() during the handshake
-                return
+    try:
+        with connect() as ws:
+            link.handshake = wire.handshake = _handshake_response(ws)
             try:
-                ws.send_bytes(start)
-            except LocalProtocolError:
-                pass  # the server is already closing: its close decides
-            except HTTPXWSException as e:
-                raise _lost(wire, e) from e
-            started_by = time.monotonic() + _STARTED_TIMEOUT_SECONDS
-            drain_until: Optional[float] = None
-            close_by: Optional[float] = None
-            while True:
-                if link.stop_requested:  # close() from another thread
+                if link.stop_requested:  # close() during the handshake
                     return
-                now = time.monotonic()
-                if failure and drain_until is None:
-                    # One deadline for the whole drain: events that keep
-                    # arriving must not postpone the audio stream's error.
-                    drain_until = now + _DRAIN_SECONDS
-                if drain_until is not None and now >= drain_until:
-                    raise failure[0]
-                if not started and now >= started_by:
-                    raise wire.error(
-                        f"session.started did not arrive within "
-                        f"{_STARTED_TIMEOUT_SECONDS:g} s of session.start"
-                    )
-                if close_by is None and link.close_sent_at is not None:
-                    close_by = link.close_sent_at + _CLOSE_WAIT_SECONDS
-                if close_by is not None and now >= close_by:
-                    if wire.fatal is not None:
-                        raise wire.fatal_error(None)
-                    return  # the server did not answer the close in time
-                deadlines = [d for d in (drain_until, close_by) if d is not None]
-                if not started:
-                    deadlines.append(started_by)
-                timeout = min([_POLL_SECONDS, *(d - now for d in deadlines)])
                 try:
-                    message = ws.receive(timeout=max(timeout, 0.001))
-                except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
-                    continue
-                except WebSocketDisconnect as e:
-                    if failure and e.code == 1000:
-                        # A failed audio stream says more than a normal close.
-                        raise failure[0] from None
-                    error = wire.close_error(e.code, e.reason)
-                    if error is None:
-                        return
-                    raise error from e
+                    ws.send_bytes(start)
+                except LocalProtocolError:
+                    pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
                     raise _lost(wire, e) from e
-                if not isinstance(message, wsproto.events.BytesMessage):
-                    continue  # a text frame
-                event = wire.on_message(bytes(message.data))
-                if event is None:
-                    if wire.fatal is not None and close_by is None:
-                        # Stop sending, and wait for the server's close.
-                        link.ending = True
-                        close_by = time.monotonic() + _CLOSE_WAIT_SECONDS
-                    continue
-                if link.stop_requested:
-                    return
-                if isinstance(event, DuplexSessionStartedEvent) and not started:
-                    started = True
-                    with link._lock:
-                        wire.on_started(event, time.monotonic())
-                    link.open(ws)
-                    threading.Thread(
-                        target=_send_audio,
-                        args=(link, audio_stream, failure),
-                        name="fishaudio-duplex-sender",
-                        daemon=True,
-                    ).start()
-                    if silence_fill:
-                        filler = threading.Thread(
-                            target=_fill_silence,
-                            args=(link,),
-                            name="fishaudio-duplex-fill",
-                            daemon=True,
+                started_by = time.monotonic() + _STARTED_TIMEOUT_SECONDS
+                drain_until: Optional[float] = None
+                close_by: Optional[float] = None
+                late_reads = 0
+                while True:
+                    if link.stop_requested:  # close() from another thread
+                        return
+                    now = time.monotonic()
+                    if failure and drain_until is None:
+                        # One deadline for the whole drain: events that keep
+                        # arriving must not postpone the audio stream's error.
+                        drain_until = now + _DRAIN_SECONDS
+                    if drain_until is not None and now >= drain_until:
+                        raise failure[0]
+                    if not started and now >= started_by:
+                        raise wire.error(
+                            f"session.started did not arrive within "
+                            f"{_STARTED_TIMEOUT_SECONDS:g} s of session.start"
                         )
-                        filler.start()
-                yield event
-        finally:
-            link.close()
-            if filler is not None:
-                filler.join(_CLOSE_WRITE_SECONDS)
-            # Stop httpx-ws's reader thread before the socket is closed so it
-            # cannot read from a reused fd belonging to the next connection.
-            drain_reader(ws)
+                    if close_by is None and link.close_sent_at is not None:
+                        close_by = link.close_sent_at + _CLOSE_WAIT_SECONDS
+                    if close_by is None and link.write_error is not None:
+                        close_by = now + _CLOSE_WAIT_SECONDS
+                    # Past the wait for the server's close, what has already
+                    # arrived is still delivered (a slow consumer must not lose
+                    # it), up to one buffer's worth, then the session ends.
+                    late = close_by is not None and now >= close_by
+                    if late and late_reads >= _SYNC_QUEUE_SIZE:
+                        error = _ended_without_close(wire, link)
+                        if error is not None:
+                            raise error
+                        return
+                    deadlines = [d for d in (drain_until, close_by) if d is not None]
+                    if not started:
+                        deadlines.append(started_by)
+                    timeout = min([_POLL_SECONDS, *(d - now for d in deadlines)])
+                    try:
+                        message = ws.receive(timeout=max(timeout, 0.001))
+                    except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                        if late:
+                            late_reads = _SYNC_QUEUE_SIZE  # nothing more has arrived
+                        continue
+                    except WebSocketDisconnect as e:
+                        if failure and e.code == 1000:
+                            # A failed audio stream says more than a normal close.
+                            raise failure[0] from None
+                        error = wire.close_error(e.code, e.reason)
+                        if error is None:
+                            return
+                        raise error from e
+                    except HTTPXWSException as e:
+                        raise _lost(wire, e) from e
+                    if late:
+                        late_reads += 1
+                    if not isinstance(message, wsproto.events.BytesMessage):
+                        continue  # a text frame
+                    event = wire.on_message(bytes(message.data))
+                    if event is None:
+                        if wire.fatal is not None and close_by is None:
+                            # Stop sending, and wait for the server's close.
+                            link.ending = True
+                            close_by = time.monotonic() + _CLOSE_WAIT_SECONDS
+                        continue
+                    if link.stop_requested:
+                        return
+                    if isinstance(event, DuplexSessionStartedEvent) and not started:
+                        started = True
+                        with link._lock:
+                            wire.on_started(event, time.monotonic())
+                        link.open(ws)
+                        threading.Thread(
+                            target=_send_audio,
+                            args=(link, audio_stream, failure),
+                            name="fishaudio-duplex-sender",
+                            daemon=True,
+                        ).start()
+                        if silence_fill:
+                            filler = threading.Thread(
+                                target=_fill_silence,
+                                args=(link,),
+                                name="fishaudio-duplex-fill",
+                                daemon=True,
+                            )
+                            filler.start()
+                    yield event
+            finally:
+                link.close()
+                if filler is not None:
+                    filler.join(_CLOSE_WRITE_SECONDS)
+                # Stop httpx-ws's reader thread before the socket is closed so it
+                # cannot read from a reused fd belonging to the next connection.
+                drain_reader(ws)
+
+    finally:
+        if not started:  # the sender never took the source: stop it here
+            _stop_audio_stream(audio_stream)
 
 
 class DuplexStream(_SyncSessionStream[DuplexEvent]):
@@ -657,7 +697,20 @@ class DuplexStream(_SyncSessionStream[DuplexEvent]):
         self._duplex = link
 
     def __iter__(self) -> Iterator[DuplexEvent]:
-        return self
+        # A loop gets its own iterator, so leaving it early closes the
+        # session, as close() does.
+        return self._loop()
+
+    def _loop(self) -> Generator[DuplexEvent, None, None]:
+        try:
+            while True:
+                try:
+                    event = self.__next__()
+                except StopIteration:
+                    return
+                yield event
+        finally:
+            self.close()
 
     def __next__(self) -> DuplexEvent:
         return super().__next__()
@@ -715,6 +768,7 @@ class _AsyncDuplexLink(_AsyncLink):
         self.wire = wire
         self.ending = False
         self.close_sent_at: Optional[float] = None
+        self.write_error: Optional[BaseException] = None
         self._lock: Optional[asyncio.Lock] = None  # made in the session's loop
 
     def open(self, ws: AsyncWebSocketSession) -> None:
@@ -728,6 +782,7 @@ class _AsyncDuplexLink(_AsyncLink):
         try:
             await self._ws.send_bytes(frame)
         except (HTTPXWSException, LocalProtocolError) as e:
+            _write_failed(self, e)
             raise self.wire.not_open() from e
 
     def _locked(self) -> asyncio.Lock:
@@ -803,7 +858,11 @@ async def _asend_audio(
         async for chunk in audio_stream:
             if link.ending:  # the session is over
                 return
-            if chunk and not await link.send_audio(bytes(chunk)):
+            if not chunk:
+                # A source that yields empty chunks without waiting must not
+                # keep the loop from reading, filling and cancelling.
+                await asyncio.sleep(0)
+            elif not await link.send_audio(bytes(chunk)):
                 return
         await link.end_source()
     except BaseException:
@@ -847,6 +906,7 @@ async def _run_session(
                 started_by = time.monotonic() + _STARTED_TIMEOUT_SECONDS
                 drain_until: Optional[float] = None
                 close_by: Optional[float] = None
+                late_reads = 0
                 while True:
                     now = time.monotonic()
                     failure = _failure(sender, link.handshake)
@@ -865,10 +925,15 @@ async def _run_session(
                         )
                     if close_by is None and link.close_sent_at is not None:
                         close_by = link.close_sent_at + _CLOSE_WAIT_SECONDS
-                    if close_by is not None and now >= close_by:
-                        if wire.fatal is not None:
-                            raise wire.fatal_error(None)
-                        break  # the server did not answer the close in time
+                    if close_by is None and link.write_error is not None:
+                        close_by = now + _CLOSE_WAIT_SECONDS
+                    # As in the sync client: what has arrived is delivered.
+                    late = close_by is not None and now >= close_by
+                    if late and late_reads >= _EVENT_QUEUE_SIZE:
+                        late_error = _ended_without_close(wire, link)
+                        if late_error is not None:
+                            raise late_error
+                        break
                     deadlines = [d for d in (drain_until, close_by) if d is not None]
                     if not started:
                         deadlines.append(started_by)
@@ -876,6 +941,8 @@ async def _run_session(
                     try:
                         message = await ws.receive(timeout=max(timeout, 0.001))
                     except TimeoutError:
+                        if late:
+                            late_reads = _EVENT_QUEUE_SIZE  # nothing more arrived
                         continue
                     except WebSocketDisconnect as e:
                         failure = _failure(sender, link.handshake)
@@ -888,6 +955,8 @@ async def _run_session(
                         raise close_error from e
                     except HTTPXWSException as e:
                         raise _lost(wire, e) from e
+                    if late:
+                        late_reads += 1
                     if not isinstance(message, wsproto.events.BytesMessage):
                         continue  # a text frame
                     event = wire.on_message(bytes(message.data))
@@ -942,6 +1011,9 @@ async def _run_session(
                 else _session_error(_connection_lost(e), link.handshake)
             )
         error = error or e
+    finally:
+        if sender is None:  # the sender never took the source: stop it here
+            await _astop_audio_stream(audio_stream)
     await events.put(_End(error))
 
 
@@ -988,8 +1060,21 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
             self._silence_fill,
         )
 
-    def __aiter__(self) -> AsyncDuplexStream:
-        return self
+    def __aiter__(self) -> AsyncIterator[DuplexEvent]:
+        # A loop gets its own iterator, so leaving it early closes the
+        # session, as aclose() does.
+        return self._loop()
+
+    async def _loop(self) -> AsyncGenerator[DuplexEvent, None]:
+        try:
+            while True:
+                try:
+                    event = await self.__anext__()
+                except StopAsyncIteration:
+                    return
+                yield event
+        finally:
+            await self.aclose()
 
     async def __anext__(self) -> DuplexEvent:
         if self._reading:

@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 
 import pydantic
 import pytest
+from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError, WebSocketSession
 
 from fishaudio import (
     AsyncFishAudio,
@@ -366,6 +367,15 @@ class SyncDriver:
     def converse(self, client: Any, source: Source, **kwargs: Any) -> Any:
         return client.duplex.converse(source.sync(), **kwargs)
 
+    def begun(self, source: Source) -> Any:
+        """The source as a generator that has already yielded its first chunk."""
+        generator = source.sync()
+        next(generator)
+        return generator
+
+    def converse_iterable(self, client: Any, audio_stream: Any, **kwargs: Any) -> Any:
+        return client.duplex.converse(audio_stream, **kwargs)
+
     def next(self, stream: Any) -> Any:
         return next(stream)
 
@@ -452,6 +462,14 @@ class AsyncDriver:
     def converse(self, client: Any, source: Source, **kwargs: Any) -> Any:
         return client.duplex.converse(source.aiter(), **kwargs)
 
+    def begun(self, source: Source) -> Any:
+        generator = source.aiter()
+        self.run(generator.__anext__())
+        return generator
+
+    def converse_iterable(self, client: Any, audio_stream: Any, **kwargs: Any) -> Any:
+        return client.duplex.converse(audio_stream, **kwargs)
+
     async def _read(self, stream: Any) -> Any:
         try:
             return "event", await stream.__anext__()
@@ -520,7 +538,8 @@ def _session_threads() -> set[threading.Thread]:
     return {
         t
         for t in threading.enumerate()
-        if t.name.startswith("fishaudio-duplex") or "_background_" in t.name
+        if t.name.startswith(("fishaudio-duplex", "fishaudio-ws-close-frame"))
+        or "_background_" in t.name
     }
 
 
@@ -670,6 +689,7 @@ class _DuplexTests:
         assert source.first_read_at >= sent_started[0]
 
     def test_session_started_timeout(self, monkeypatch):
+        assert duplex._STARTED_TIMEOUT_SECONDS == 30
         monkeypatch.setattr(duplex, "_STARTED_TIMEOUT_SECONDS", 0.3)
 
         def script(conn):
@@ -680,7 +700,7 @@ class _DuplexTests:
             stream = self.converse(client, source)
             started_at = time.monotonic()
             events, error = self.read_all(stream)
-            assert time.monotonic() - started_at < 3
+            assert 0.25 <= time.monotonic() - started_at < 3
             conn = server.stop()
         assert events == []
         assert isinstance(error, DuplexError)
@@ -812,7 +832,8 @@ class _DuplexTests:
             begin(conn, started(limits=limits))
             conn.wait_gone()
 
-        source = Source(CHUNK[:900], CHUNK * 2, Wait())
+        # 990 bytes of audio fit in 1,000; its encoded frame (about 1,010) does not.
+        source = Source(CHUNK[:900], b"\x01" * 990, Wait())
         with self.serving(script) as (server, client):
             stream = self.converse(client, source, silence_fill=False)
             events, error = self.read_all(stream)
@@ -872,6 +893,10 @@ class _DuplexTests:
         for event, (event_type, message) in zip(events, expected):
             assert type(event) is event_type
             assert event.model_dump(exclude_unset=True) == message
+            assert event.model_extra == {}, event.type  # every field is declared
+            for value in vars(event).values():
+                if isinstance(value, pydantic.BaseModel):
+                    assert value.model_extra == {}, event.type
 
     def test_omitted_and_null_fields_are_none(self):
         committed = {
@@ -977,22 +1002,30 @@ class _DuplexTests:
         assert events[1].agent.model_extra == {"mood": "calm"}
 
     def test_malformed_known_event(self):
-        def script(conn):
-            begin(conn)
-            conn.send(
-                {"seq": 3, "type": "reply.started", "reply_id": 5}
-            )  # wrong type, at_ms missing
-            conn.wait_gone()
+        for message in [
+            {
+                "seq": 3,
+                "type": "reply.started",
+                "reply_id": 5,
+                "at_ms": 10,
+            },  # wrong type
+            {"seq": 3, "type": "reply.started", "reply_id": "r1"},  # at_ms missing
+        ]:
 
-        with self.serving(script) as (server, client):
-            stream = self.converse(client, Source(Wait()), silence_fill=False)
-            events, error = self.read_all(stream)
-            conn = server.stop()
-        assert [e.type for e in events] == ["session.started"]
-        assert isinstance(error, DuplexError)
-        assert error.code is None and error.close_code is None
-        assert "reply.started" in error.message
-        assert conn.close_code == 1000
+            def script(conn, message=message):
+                begin(conn)
+                conn.send(message)
+                conn.wait_gone()
+
+            with self.serving(script) as (server, client):
+                stream = self.converse(client, Source(Wait()), silence_fill=False)
+                events, error = self.read_all(stream)
+                conn = server.stop()
+            assert [e.type for e in events] == ["session.started"]
+            assert isinstance(error, DuplexError), message
+            assert error.code is None and error.close_code is None
+            assert "reply.started" in error.message
+            assert conn.close_code == 1000
 
     # Errors
 
@@ -1102,6 +1135,20 @@ class _DuplexTests:
             server.stop()
         assert error.message == "the connection closed unexpectedly (code 4408)"
 
+        # A later message, even one of an unknown type, makes an earlier
+        # recoverable error no longer the last word.
+        def error_then_unknown(conn):
+            begin(conn)
+            conn.send(error_event("invalid_message", recoverable=True))
+            conn.send({"seq": 8, "type": "turn.future"})
+            conn.close(4408)
+
+        with self.serving(error_then_unknown) as (server, client):
+            _, error = self.read_all(self.converse(client, Source(Wait())))
+            server.stop()
+        assert (error.close_code, error.code) == (4408, None)
+        assert error.message == "the connection closed unexpectedly (code 4408)"
+
         restarting = error_event("server_restarting", recoverable=True)
         with self.serving(closing(1012, "", restarting)) as (server, client):
             events, error = self.read_all(self.converse(client, Source(Wait())))
@@ -1135,6 +1182,33 @@ class _DuplexTests:
             server.stop()
         assert isinstance(error, DuplexError)
         assert (error.code, error.close_code) == ("internal", None)
+
+        # A write fails and the server says nothing more.
+        def silent(conn):
+            begin(conn)
+            conn.wait_gone()
+
+        def failing(original):
+            def send_bytes(ws, data, *args, **kwargs):
+                if b"reply.text" in data:
+                    raise WebSocketNetworkError()
+                return original(ws, data, *args, **kwargs)
+
+            return send_bytes
+
+        with pytest.MonkeyPatch.context() as patch:
+            for session in (WebSocketSession, AsyncWebSocketSession):
+                patch.setattr(session, "send_bytes", failing(session.send_bytes))
+            with self.serving(silent) as (server, client):
+                stream = self.converse(client, Source(Wait()), silence_fill=False)
+                self.d.next(stream)
+                with pytest.raises(DuplexError, match="not open"):
+                    self.d.call(stream, "reply_text", "r1", "Hi")
+                started_at = time.monotonic()
+                _, error = self.read_all(stream)
+                assert time.monotonic() - started_at < 3
+                server.stop()
+        assert isinstance(error, WebSocketConnectionError)
 
     def test_refused_handshake_uses_status_classes(self):
         for status, error_class in [
@@ -1181,6 +1255,25 @@ class _DuplexTests:
         ]
         assert conn.close_code == 1000
 
+        # A consumer slower than the wait for the server's close still gets
+        # what arrived in time, and how the server closed.
+        def answers_with_4500(conn):
+            begin(conn)
+            conn.hold_close()
+            recv_type(conn, "audio")
+            conn.read_close_frame()
+            conn.send_after_close(REPLY_STARTED)
+            conn.close(4500, "why")
+
+        with self.serving(answers_with_4500) as (server, client):
+            stream = self.converse(client, Source(CHUNK), silence_fill=False)
+            self.d.next(stream)
+            time.sleep(1)  # twice the wait for the server's close
+            events, error = self.read_all(stream)
+            server.stop()
+        assert [e.type for e in events] == ["reply.started"]
+        assert isinstance(error, DuplexError) and error.close_code == 4500
+
         # A server that never answers the close: the end is still normal.
         release = threading.Event()
 
@@ -1225,8 +1318,11 @@ class _DuplexTests:
             pending = self.d.start_read(stream)
             time.sleep(0.1)
             self.d.close(stream)
+            with pytest.raises(DuplexError, match="not open"):
+                self.d.call(stream, "reply_text", "r1", "Hi")
             assert pending.outcome() == "end"
-            server.stop()
+            conn = server.stop()
+        assert not [m for m in conn.received if m["type"] == "reply.text"]
 
     def test_leaving_the_loop_closes(self):
         def script(conn):
@@ -1235,11 +1331,14 @@ class _DuplexTests:
 
         source = Source(Forever(CHUNK))
         with self.serving(script) as (server, client):
-            seen = self.d.break_out(self.converse(client, source))
+            stream = self.converse(client, source)  # the caller keeps it
+            seen = self.d.break_out(stream)
             conn = server.stop()  # returns once the client has gone
+            assert wait_until(lambda: source.stops == 1)
+            with pytest.raises(DuplexError, match="not open"):
+                self.d.call(stream, "reply_text", "r1", "Hi")
         assert [e.type for e in seen] == ["session.started"]
         assert conn.close_code == 1000
-        assert wait_until(lambda: source.stops == 1)
 
     def test_close_concurrently_and_twice(self):
         def script(conn):
@@ -1255,6 +1354,7 @@ class _DuplexTests:
         assert all(isinstance(e, DuplexError) for e in endings), endings
         assert conn.close_code == 1000
         replies = [m for m in conn.received if m["type"] == "reply.text"]
+        assert replies  # the senders were running when close() came
         assert all(m["text"] == "Hello. " for m in replies)  # whole frames
 
     def test_close_returns_when_the_server_stops_reading(self):
@@ -1395,13 +1495,40 @@ class _DuplexTests:
         time.sleep(0.1)
         assert source.stops == 1
 
+        # Empty chunks without a pause keep nothing else from running.
+        source = Source(Forever(b"", every=0))
+        with self.serving(script) as (server, client):
+            stream = self.converse(client, source)
+            self.d.next(stream)
+            time.sleep(0.1)
+            started_at = time.monotonic()
+            self.d.close(stream)
+            assert time.monotonic() - started_at < 2
+            server.stop()
+        assert wait_until(lambda: source.stops == 1)
+
+        # A session that never started still stops a source already begun.
+        source = Source(CHUNK, Wait())
+        with self.serving(lambda conn: None, reject_status=401) as (server, client):
+            begun = self.d.begun(source)
+            _, error = self.read_all(
+                self.d.converse_iterable(client, begun, audio=PCM_24K)
+            )
+            server.close()
+        assert isinstance(error, AuthenticationError)
+        assert wait_until(lambda: source.stops == 1)
+
     # Silence fill
 
     def fill_frames(
-        self, audio: DuplexAudioConfig, message: dict[str, Any], seconds: float
+        self,
+        audio: DuplexAudioConfig,
+        message: dict[str, Any],
+        seconds: float,
+        source: Optional[Source] = None,
     ):
-        """The audio the server receives from a source that sends nothing:
-        (seconds since session.started was sent, data) per frame."""
+        """The audio the server receives, by default from a source that sends
+        nothing: (seconds since session.started was sent, data) per frame."""
         frames: list[tuple[float, bytes]] = []
         done = threading.Event()
 
@@ -1417,7 +1544,7 @@ class _DuplexTests:
             conn.close(1000)
 
         with self.serving(script) as (server, client):
-            stream = self.converse(client, Source(Wait()), audio=audio)
+            stream = self.converse(client, source or Source(Wait()), audio=audio)
             assert self.read_all(stream)[1] is None
             server.stop()
         assert done.is_set()
@@ -1436,7 +1563,16 @@ class _DuplexTests:
             assert data == bytes(len(data))
             assert len(data) % 960 == 0 and 960 <= len(data) <= 4800
         total_ms = sum(len(d) for _, d in frames) / 48
+        # Within about 200 ms of real time: not more, and not much less.
         assert total_ms <= frames[-1][0] * 1000 - 180
+        assert total_ms >= frames[-1][0] * 1000 - 450
+
+        # A source that keeps up with real time gets no silence.
+        frames = self.fill_frames(
+            PCM_24K, SESSION_STARTED, 0.5, Source(Forever(CHUNK, every=0.005))
+        )
+        assert frames
+        assert all(data == CHUNK for _, data in frames)
 
         mulaw = started(
             audio={"encoding": "mulaw", "sample_rate": 8000, "output_sample_rate": 8000}
