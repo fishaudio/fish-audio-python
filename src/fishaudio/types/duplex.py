@@ -361,12 +361,14 @@ class DuplexErrorEvent(_Event):
 
 
 class DuplexUnknownEvent(BaseModel):
-    """An event of a type this SDK version does not know: the wire ``type``
-    and the whole decoded message in ``raw``. When a later version types it,
-    it stops arriving as unknown, so give your event handling a default
-    branch."""
+    """An event of a type this SDK version does not know. ``type`` is always
+    "unknown", so checking ``event.type`` still narrows the known events;
+    the wire type is in ``wire_type`` and the whole decoded message in
+    ``raw``. When a later version types the event, it stops arriving as
+    unknown, so give your event handling a default branch."""
 
-    type: str
+    type: Literal["unknown"] = "unknown"
+    wire_type: str
     raw: dict[str, Any]
 
 

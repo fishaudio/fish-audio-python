@@ -218,7 +218,7 @@ class _Wire:
             return None
         event_type = _EVENT_TYPES.get(message["type"])
         if event_type is None:
-            return DuplexUnknownEvent(type=message["type"], raw=message)
+            return DuplexUnknownEvent(wire_type=message["type"], raw=message)
         try:
             event: Any = event_type.model_validate(message)
         except pydantic.ValidationError as e:

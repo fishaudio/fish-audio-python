@@ -1014,10 +1014,11 @@ class _DuplexTests:
         assert [e.type for e in events] == [
             "session.started",
             "reply.started",
-            "turn.future",
+            "unknown",
             "agent.speech",
         ]
         assert type(events[2]) is DuplexUnknownEvent
+        assert events[2].wire_type == "turn.future"
         assert events[2].raw == future
 
     def test_text_and_non_map_frames_are_skipped(self):

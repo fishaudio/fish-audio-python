@@ -54,7 +54,7 @@ Besides the protocol fields, the call takes the audio source, the silence-fill s
    - Every 20 ms it computes lag = time since baseline − audio sent since baseline. When lag exceeds 200 ms, it sends one silence frame of `min(100, max(20, 20 × floor((lag − 200) / 20)))` ms. Silence is zero bytes for `pcm_s16le` and `0xFF` bytes for `mulaw`.
    - The fill only fills gaps. It cannot slow a source that runs ahead of real time, and it cannot repair jitter: a delay of more than 200 ms becomes added silence, and the late audio that follows is still sent, not dropped. The source must therefore be paced in real time. A source that is bursty or faster than real time (for example a file read without pacing) should turn the fill off.
    - Pausing listening stops the fill at once. The caller's audio is still forwarded while listening is paused: the SDK sends what the source yields, and the server does not listen to it. A source that must not transmit during a hold is stopped or gated by the caller. While paused, the server's idle limit is 300 s instead of 30 s (AsyncAPI, `listen.pause`). Resuming after a pause sets a new baseline, so a pause is never filled afterwards; a resume while listening is not paused changes nothing.
-7. **Events.** Server frames are read in order and yielded as typed events, `audio` included. A map whose string `type` the SDK does not know is yielded as a `DuplexUnknownEvent` holding the wire `type` and the whole decoded map. When a later SDK version types that event, it stops arriving as unknown, so code that handles events should have a default branch. A text frame, bytes that are not a MessagePack map, and a map without a string `type` are skipped.
+7. **Events.** Server frames are read in order and yielded as typed events, `audio` included. A map whose string `type` the SDK does not know is yielded as a `DuplexUnknownEvent` holding the wire type and the whole decoded map. In Python and TypeScript its `type` is `"unknown"` and the wire type is in `wire_type`, so a check of `event.type` still narrows the known events; in Go `Type` holds the wire type, and a type switch narrows. When a later SDK version types that event, it stops arriving as unknown, so code that handles events should have a default branch. A text frame, bytes that are not a MessagePack map, and a map without a string `type` are skipped.
 8. **Backpressure.** Events wait for a slow consumer in a buffer of 256. When the buffer is full, the SDK stops reading the socket, so the server sees the backpressure; a server that gives up closes with 4409. Server audio never stops (it includes silence), so the buffer fills whenever the loop is not reading. The loop must not await slow work such as an LLM call or a tool inline: hand that work to a task, thread or goroutine and keep reading. Otherwise a `reply.interrupted` arrives late, behind seconds of queued audio. The README examples show this pattern.
 
 ### Server events
@@ -89,7 +89,7 @@ Every event has `seq` (int). A field marked `?` may be left out by the server, a
 | `DuplexNoiseCancellation` | `on?` bool; `delay_ms?` int |
 | `DuplexAgentSnapshot` | `reply_id?` string \| null; `state` string (`idle`, `pending`, `speaking`, `interrupted`, `completed`, `partial`, `failed`); `heard_text` string; `basis` string |
 
-| any other `type` | `DuplexUnknownEvent` | the wire `type` string; the raw decoded map (see Language differences) |
+| any other `type` | `DuplexUnknownEvent` | Python, TypeScript: `type` `"unknown"`, the wire type in `wire_type`; Go: `Type` holds the wire type; the raw decoded map (see Language differences) |
 
 The union of all event types, `DuplexUnknownEvent` included, is `DuplexEvent`. `session.started` is always the first event.
 
@@ -132,6 +132,12 @@ The union of all event types, `DuplexUnknownEvent` included, is `DuplexEvent`. `
 
 Microphones, speakers, playback buffers, resampling and codec conversion. LLM calls, tools, and conversation history: the README shows the `heard_text` rule. Splitting long text, re-chunking audio into 20 ms frames, holding or dropping early audio. Sending `reply.cancel` on `turn.resumed`, which is the application's choice. Reconnect, resume and retries on 429, 4429 or 1012: a reconnect is a new session. Browser use: keys stay on the backend, so TypeScript is Node only. Model selection.
 
+### Known limits
+
+- Python, sync: the events are read on the caller's thread. A server close that arrives after the 5 s wait, while the caller is not reading, is still reported, because the transport does not stamp arrival times. Events and a close that arrive within the wait are never lost.
+- Python, async: `aclose()` may exceed its 1 s bound by up to 1 s when the async audio source's own cleanup is slow.
+- Go: the 5 s bound after the audio source ends starts when the SDK sees the source end.
+
 ## Language differences
 
 | | Python | TypeScript | Go |
@@ -151,7 +157,7 @@ Microphones, speakers, playback buffers, resampling and codec conversion. LLM ca
 | Reading | `for event in stream`; async `async for` | `for await (const event of stream)` | `for stream.Next() { stream.Event() }`, then `stream.Err()` |
 | Event field names | wire names | wire names (snake_case) | CamelCase with Go initialisms: `eager_id` → `EagerID`, `lead_ms` → `LeadMS`, `in_s` → `InS`, `max_session_s` → `MaxSessionS`, `ack_in_t` → `AckInT`, `data` → `Data []byte` |
 | Event types | pydantic models; `type` a `Literal`; `DuplexEvent` a `Union` | interfaces with a literal `type`; `DuplexEvent` a union; listed string values as `"a" \| "b" \| (string & {})` | structs; `DuplexEvent` an interface with `EventType() string` (the wire type) |
-| Unknown event | `DuplexUnknownEvent`: `type: str` (the wire type), `raw: dict[str, Any]` (the whole map) | `DuplexUnknownEvent`: `type: "unknown"`, `wire_type: string`, `raw: Record<string, unknown>`. Its `type` is the literal `"unknown"`, not `string`: a member with `type: string` would match every `case` of `switch (event.type)` and stop the known types from narrowing | `*DuplexUnknownEvent`: `Type string`, `Raw map[string]any`; `EventType()` returns `Type` |
+| Unknown event | `DuplexUnknownEvent`: `type: Literal["unknown"]`, `wire_type: str`, `raw: dict[str, Any]` (the whole map). The `type` is the literal `"unknown"`, not the wire type: a `type` of any string would match every `event.type` check and stop the known types from narrowing | `DuplexUnknownEvent`: `type: "unknown"`, `wire_type: string`, `raw: Record<string, unknown>`, for the same reason with `switch (event.type)` | `*DuplexUnknownEvent`: `Type string`, `Raw map[string]any`; `EventType()` returns `Type` |
 | A field left out or null | `None` | left out: absent; null: `null` | a pointer only where the zero value is a real value: `AckInT *bool`, `NoiseCancellation.On *bool`, `NoiseCancellation.DelayMS *int`, `LeadMS *int`, `AudioEndMS *int`; elsewhere the zero value means left out or null |
 | Unknown fields | kept on the model (`extra="allow"`, in `model_extra`) | present on the object at runtime, not in the type | dropped |
 | Field checks on known events | pydantic: wrong type or missing required field → `DuplexError` | none at runtime | msgpack: wrong type → `*DuplexError`; a missing field keeps its zero value |
@@ -184,7 +190,7 @@ Tests use a fake server. The fixtures are the AsyncAPI examples and frames from 
 | `test_senders_raise_when_the_session_is_not_open` | before start, after end | |
 | `test_every_server_event_decodes_into_its_type` | all 17 types, every field | |
 | `test_omitted_and_null_fields_are_none` | `lead_ms`, `approved_eager_id`, `language`, `reason`, `by`, `audio_end_ms`, `agent.reply_id`, `lane`, limits | 6 |
-| `test_unknown_event_type_is_yielded_as_unknown` | wire type and whole map kept, in order among known events; TypeScript: `switch (event.type)` still narrows known types (type-level check) | 6 |
+| `test_unknown_event_type_is_yielded_as_unknown` | wire type and whole map kept, in order among known events; Python, TypeScript: `type` is `"unknown"` and the wire type is in `wire_type`; TypeScript: `switch (event.type)` still narrows known types (type-level check) | 6 |
 | `test_text_and_non_map_frames_are_skipped` | text frame, non-map bytes, map without a string `type` | |
 | `test_unknown_fields` | Python kept, TypeScript present, Go dropped | 6 |
 | `test_malformed_known_event` | per language (Language differences) | 7 |

@@ -738,7 +738,8 @@ class fishaudio.types.DuplexTurnSpeechStartedEvent
 fishaudio.types.DuplexTurns is fishaudio.DuplexTurns
 
 class fishaudio.types.DuplexUnknownEvent
-  field type: str
+  field type: Literal['unknown'] = 'unknown'
+  field wire_type: str
   field raw: dict[str, Any]
 
 fishaudio.types.DuplexVoice is fishaudio.DuplexVoice
