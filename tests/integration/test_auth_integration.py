@@ -26,10 +26,13 @@ def test_mint_a_token(mint_client):
     minted = mint_client.auth.tokens.create(scopes=["stt:write"], ttl_seconds=30)
 
     assert isinstance(minted, EphemeralToken)
-    assert minted.token.startswith("ek-fish-")
+    # Booleans first: a failed assert shows its operands, here the token.
+    looks_right = minted.token.startswith("ek-fish-")
+    assert looks_right, "the token does not start with ek-fish-"
     assert minted.token_id
     assert minted.expires_in == 30
     assert minted.scopes == ["stt:write"]
     assert minted.single_use is True
     assert minted.max_session_duration_seconds == 3600
-    assert minted.token not in repr(minted)
+    hidden = minted.token not in repr(minted)
+    assert hidden, "repr shows the token"

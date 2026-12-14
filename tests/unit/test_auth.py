@@ -189,6 +189,8 @@ def test_the_token_is_masked_when_printed_or_logged(caplog):
         {"scopes": ["stt:write"], "allowed_origins": {"https://a.example": False}},
         {"scopes": {"stt:write"}},
         {"scopes": (s for s in ["stt:write"])},
+        {"scopes": [5]},
+        {"scopes": ["stt:write"], "allowed_origins": [b"https://a.example"]},
     ],
 )
 def test_a_value_that_is_not_a_list_is_refused_before_sending(is_async, params):
@@ -213,6 +215,7 @@ def test_a_value_that_is_not_a_list_is_refused_before_sending(is_async, params):
         (201, SECRET, "a body that is not a JSON object"),
         (200, f"token={SECRET}", "a body that is not a JSON object"),
         (201, "deep", "a body nested too deeply"),
+        (201, "surrogate", "a body the token type refuses"),
     ],
 )
 def test_a_success_without_a_usable_token_raises_without_the_body(
@@ -222,6 +225,8 @@ def test_a_success_without_a_usable_token_raises_without_the_body(
     if body == "deep":  # json reads it; copying the model's body does not
         deep = "[" * 900 + "]" * 900
         answer = httpx.Response(status, text=f'{{"token":"{SECRET}","x":{deep}}}')
+    elif body == "surrogate":  # json reads a lone surrogate; pydantic refuses it
+        answer = httpx.Response(status, text=f'{{"token":"{SECRET}","\\ud800":1}}')
     elif isinstance(body, str) and body.startswith("token="):
         answer = httpx.Response(status, text=body)
     else:

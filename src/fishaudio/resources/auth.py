@@ -32,14 +32,18 @@ def _minted(response: httpx.Response) -> Union[EphemeralToken, APIError]:
     elif not isinstance(data.get("token"), str) or not data["token"]:
         problem = 'no "token"'
     else:
+        # Both errors would hold the body, as the frame does: a ValidationError
+        # (a key with a lone surrogate) and nesting too deep.
+        problem = ""
         try:
             token: Optional[EphemeralToken] = EphemeralToken.model_validate(data)
-        except RecursionError:  # copying a body nested too deeply
-            token = None
+        except RecursionError:
+            token, problem = None, "a body nested too deeply"
+        except ValueError:  # pydantic's ValidationError
+            token, problem = None, "a body the token type refuses"
         if token is not None:
             _set_response_headers(token, response.headers)
             return token
-        problem = "a body nested too deeply"
     return APIError(
         response.status_code,
         f"{_endpoint(response)} answered {response.status_code} with {problem}.",
@@ -56,9 +60,19 @@ def _strings(name: str, value: Sequence[str], example: str) -> list[str]:
     message leaves the value out: an origin can carry a secret in its query.
     """
     if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, Sequence):
+        given = type(value).__name__
+    else:
+        given = next(
+            (
+                f"a {type(value).__name__} holding {type(item).__name__}"
+                for item in value
+                if not isinstance(item, str)
+            ),
+            "",
+        )
+    if given:
         raise TypeError(
-            f"{name} takes a list of strings, for example [{example!r}], "
-            f"not {type(value).__name__}"
+            f"{name} takes a list of strings, for example [{example!r}], not {given}"
         )
     return list(value)
 
