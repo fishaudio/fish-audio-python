@@ -28,6 +28,7 @@ from .types.agents import (
     CallAnalyzedEvent,
     CallEndedEvent,
     CallInboundEvent,
+    CallLlmFallbackEvent,
     PhoneCallDialFinishedEvent,
 )
 
@@ -46,7 +47,13 @@ _HEADER = "X-Fish-Webhook-Signature"
 _TOLERANCE_SECONDS = 300
 
 WebhookKind = Union[
-    Literal["call.ended", "call.analyzed", "phone_call.dial_finished", "call.inbound"],
+    Literal[
+        "call.ended",
+        "call.analyzed",
+        "phone_call.dial_finished",
+        "call.llm_fallback",
+        "call.inbound",
+    ],
     str,
 ]
 
@@ -74,8 +81,8 @@ class WebhookEvent:
         kind: The event's name, ``payload.event``. The platform can add
             new events, so ignore the ones you do not handle.
         payload: The body as the model of its event: ``CallEndedEvent``,
-            ``CallAnalyzedEvent``, ``PhoneCallDialFinishedEvent`` or
-            ``CallInboundEvent``. An event this version of the SDK has no model
+            ``CallAnalyzedEvent``, ``PhoneCallDialFinishedEvent``,
+            ``CallLlmFallbackEvent`` or ``CallInboundEvent``. An event this version of the SDK has no model
             for is a plain ``APIModel``. Check the type with ``isinstance()``.
             A field or a value the model does not know is kept:
             ``payload.to_dict()`` is the body exactly as it was sent.
@@ -86,6 +93,7 @@ class WebhookEvent:
         CallEndedEvent,
         CallAnalyzedEvent,
         PhoneCallDialFinishedEvent,
+        CallLlmFallbackEvent,
         CallInboundEvent,
         APIModel,
     ]
@@ -97,6 +105,7 @@ _MODELS: dict[str, type[APIModel]] = {
     "call.ended": CallEndedEvent,
     "call.analyzed": CallAnalyzedEvent,
     "phone_call.dial_finished": PhoneCallDialFinishedEvent,
+    "call.llm_fallback": CallLlmFallbackEvent,
     "call.inbound": CallInboundEvent,
 }
 

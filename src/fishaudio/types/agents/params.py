@@ -114,6 +114,37 @@ class AgentAsrPatchParam(TypedDict, total=False):
     keyterms: Optional[Sequence[str]]
 
 
+class AgentDisclosurePatchParam(TypedDict, total=False):
+    mode: Optional[Union[Literal["off", "text", "audio"], str]]
+    """
+    `off` (default): no notice. `text`: the agent says `text`. `audio`: the clip named
+    by `audio_asset_id` is played.
+    """
+    text: Optional[str]
+    """
+    With `mode` `text`, the words the agent says. With `mode` `audio`, what the
+    clip says: it is what the transcript shows, and what the agent says in its own voice
+    when the clip cannot be played. Takes `{{variables}}` like `first_message`. Required
+    when `mode` is `text` or `audio`. Up to 2,000 characters.
+    """
+    voice_id: Optional[str]
+    """
+    `text` mode: the Voice Library voice or clone the notice is said
+    in. `null` (default): the agent's voice.
+    """
+    speed: Optional[float]
+    """
+    `text` mode: speaking rate of the notice, 0.5 to 2.0. It takes the place of
+    `voice.speed` for the notice, it does not multiply it. `null` (default):
+    `voice.speed`.
+    """
+    audio_asset_id: Optional[str]
+    """
+    `audio` mode: the id of a clip uploaded through `POST /v1/agent/disclosure-clips`.
+    Required when `mode` is `audio`.
+    """
+
+
 class AgentPromptPatchParam(TypedDict, total=False):
     system_prompt: Optional[str]
     """
@@ -147,6 +178,16 @@ class AgentPromptPatchParam(TypedDict, total=False):
     dropped, not answered afterwards. `null` or omitted (default): interruptible, the
     same as `true`. It does not follow `conversation.interruptible`. Reads always return
     `true` or `false`.
+    """
+    disclosure: Optional[AgentDisclosurePatchParam]
+    """
+    A notice the agent says before its opening line on voice conversations, for example
+    that the call is recorded or that the caller is talking to an AI. It is said word
+    for word and cannot be interrupted: what the caller says over it is dropped and not
+    answered afterwards. With `first_message_start` `wait_for_caller` it is said right
+    before the opening line, once the wait is over. Text conversations do not send it.
+    Patched field by field: a field left out keeps its value, and every field stays
+    stored when `mode` changes.
     """
 
 
@@ -836,6 +877,7 @@ class AgentLLMFallbackModelParam(TypedDict, total=False):
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
                 "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
                 "anthropic/claude-sonnet-5.5",
@@ -932,6 +974,7 @@ class AgentLLMPatchParam(TypedDict, total=False):
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
                 "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
                 "anthropic/claude-sonnet-5.5",
@@ -962,7 +1005,9 @@ class AgentLLMPatchParam(TypedDict, total=False):
     custom: Optional[AgentLLMCustomConfigParam]
     """
     Your own OpenAI-compatible endpoint; mutually exclusive with `model`, explicit null
-    reverts to the platform model.
+    reverts to the platform model. It has no fallback by default: if it keeps failing,
+    the call ends. To have other models answer, set `fallback` to mode `manual` with
+    `models`.
     """
     fallback: Optional[AgentLLMFallbackParam]
     """
@@ -978,6 +1023,21 @@ class AgentVariablesPatchParam(TypedDict, total=False):
 
 
 class AgentConfigPatchParam(TypedDict, total=False):
+    mode: Optional[Union[Literal["pipeline", "realtime"], str]]
+    """
+    What runs the agent's voice calls. pipeline, the default, chains the agent's speech
+    recognition (asr), language model (llm) and speech model (voice.engine). realtime
+    (preview) puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One
+    model listens, takes turns, writes the replies and speaks them in the agent's voice
+    (voice.voice_id), with the agent's prompt and tools. Under realtime the agent keeps
+    its llm, asr, voice.engine, voice.tts_model and turn-taking settings. They do not
+    act on a realtime call and run the agent's text conversations, its tests and the
+    calls the realtime model does not take. It runs English sessions, so a session in
+    another language, and a call it cannot take, runs as pipeline with the agent's
+    text-to-speech model. Knowledge base documents are not used on realtime calls.
+    realtime is only available to teams it has been enabled for, other teams get a 403
+    when they set it.
+    """
     prompt: Optional[AgentPromptPatchParam]
     voice: Optional[AgentVoicePatchParam]
     asr: Optional[AgentAsrPatchParam]
@@ -1191,6 +1251,7 @@ class AgentLLMFallbackModelPayloadParam(TypedDict, total=False):
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
                 "google/gemma-4-26b-a4b-it",
+                "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
                 "anthropic/claude-sonnet-5.5",
@@ -1554,8 +1615,8 @@ class WhatsAppSettingsParam(TypedDict, total=False):
 
     calling_enabled: Optional[bool]
     """
-    Turn calling on or off. Also applied at Meta, so it can fail with 502 or 503, and
-    returns 409 while the WhatsApp account is not `active`.
+    Turn calling on or off. Also applied at Meta, so it can fail with 502, and returns
+    409 while the WhatsApp account is not `active`.
     """
     messaging_enabled: Optional[bool]
     """Turn text-message replies on or off."""
