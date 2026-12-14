@@ -1499,6 +1499,9 @@ class _DuplexTests:
             self.d.next(stream)
             pending = self.d.start_read(stream)
             time.sleep(0.1)
+            # A second reader while one waits is refused, as for a generator.
+            with pytest.raises(ValueError):
+                self.d.next(stream)
             self.d.close(stream)
             with pytest.raises(DuplexError, match="not open"):
                 self.d.call(stream, "reply_text", "r1", "Hi")
