@@ -12,7 +12,7 @@ from .core import (
     RequestOptionsLike,
 )
 from .core._lost import OTHER
-from .core._secret import secret
+from .core._secret import secret as _secret
 from .resources import (
     AccountClient,
     ASRClient,
@@ -80,7 +80,7 @@ class FishAudio:
             httpx_client: Optional custom HTTP client. It keeps its own timeout,
                 and its own base URL if it has one
         """
-        api_key = secret(api_key)  # not shown in the locals of a traceback
+        api_key = _secret(api_key)  # not shown in the locals of a traceback
         self._client_wrapper = ClientWrapper(
             api_key=api_key,
             base_url=base_url,
@@ -255,7 +255,7 @@ class AsyncFishAudio:
             httpx_client: Optional custom async HTTP client. It keeps its own
                 timeout, and its own base URL if it has one
         """
-        api_key = secret(api_key)  # not shown in the locals of a traceback
+        api_key = _secret(api_key)  # not shown in the locals of a traceback
         self._client_wrapper = AsyncClientWrapper(
             api_key=api_key,
             base_url=base_url,

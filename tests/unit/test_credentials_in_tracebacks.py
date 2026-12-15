@@ -13,7 +13,13 @@ from typing import Any
 import httpx
 import pytest
 
-from fishaudio import AsyncFishAudio, FishAudio, webhooks
+from fishaudio import (
+    APIConnectionError,
+    AsyncFishAudio,
+    AuthenticationError,
+    FishAudio,
+    webhooks,
+)
 
 from .realtime_server import RealtimeServer
 
@@ -75,7 +81,8 @@ def _http_error(is_async: bool, refused: bool) -> BaseException:
         with httpx.Client(transport=transport, trust_env=False) as http:
             FishAudio(api_key=KEY, base_url=url, httpx_client=http).voices.list()
 
-    with pytest.raises(Exception) as caught:
+    expected = APIConnectionError if refused else AuthenticationError
+    with pytest.raises(expected) as caught:
         asyncio.run(go_async()) if is_async else go()
     return caught.value
 
@@ -105,10 +112,10 @@ def test_the_api_key_is_not_in_the_locals_of_a_refused_handshake(is_async):
                 async for _ in client.tts.stream_websocket(_agen("hi")):
                     pass
 
-            with pytest.raises(Exception) as caught:
+            with pytest.raises(AuthenticationError) as caught:
                 asyncio.run(asyncio.wait_for(go(), 10))
         else:
-            with pytest.raises(Exception) as caught:
+            with pytest.raises(AuthenticationError) as caught:
                 for _ in client.tts.stream_websocket(["hi"]):
                     pass
     finally:
@@ -170,7 +177,7 @@ def test_the_sdks_copy_of_an_operations_authorization_is_hidden():
 
     with httpx.Client(transport=httpx.MockTransport(refusing), trust_env=False) as http:
         client = FishAudio(api_key="k", base_url="https://api.test", httpx_client=http)
-        with pytest.raises(Exception) as caught:
+        with pytest.raises(AuthenticationError) as caught:
             client._client_wrapper.send(
                 "GET", "/v1", headers={"Authorization": f"Bearer {KEY}"}
             )
