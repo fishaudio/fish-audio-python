@@ -70,6 +70,38 @@ class TestPaginatedResponse:
         assert isinstance(paginated.items[0], Voice)
         assert paginated.items[0].id == "voice123"
 
+    def test_paging_fields(self, sample_paginated_voices_response):
+        # The paging fields the public voice library sends on its last reachable page.
+        body = {
+            **sample_paginated_voices_response,
+            "total": 1020,
+            "has_more": False,
+            "total_is_exact": False,
+            "window_limited": True,
+            "max_offset": 1000,
+            "accessible_upper_bound": 1020,
+        }
+        page = PaginatedResponse[Voice].model_validate(body)
+        assert page.has_more is False
+        assert page.total_is_exact is False
+        assert page.window_limited is True
+        assert page.max_offset == 1000
+        assert page.accessible_upper_bound == 1020
+
+        # A response without them (or with nulls) still parses; nothing is filled in.
+        for absent in ({}, dict.fromkeys(body.keys() - {"total", "items"})):
+            page = PaginatedResponse[Voice].model_validate(
+                {**sample_paginated_voices_response, **absent}
+            )
+            assert page.total == 1
+            assert (
+                page.has_more,
+                page.total_is_exact,
+                page.window_limited,
+                page.max_offset,
+                page.accessible_upper_bound,
+            ) == (None, None, None, None, None)
+
 
 class TestASRTypes:
     """Test ASR-related types."""

@@ -778,6 +778,11 @@ class fishaudio.types.Package
 class fishaudio.types.PaginatedResponse
   field total: int
   field items: list[T]
+  field has_more: Optional[bool] = None
+  field total_is_exact: Optional[bool] = None
+  field window_limited: Optional[bool] = None
+  field max_offset: Optional[int] = None
+  field accessible_upper_bound: Optional[int] = None
 
 class fishaudio.types.Prosody
   field speed: float = 1.0

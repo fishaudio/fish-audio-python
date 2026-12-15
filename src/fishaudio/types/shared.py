@@ -14,15 +14,43 @@ T = TypeVar("T")
 
 
 class PaginatedResponse(BaseModel, Generic[T]):
-    """Generic paginated response.
+    """One page of a list, such as ``voices.list()``.
+
+    The paging fields after ``items`` are None when the response does not
+    include them.
 
     Attributes:
-        total: Total number of items across all pages
-        items: List of items on the current page
+        total: The number of items in this result, only when
+            ``total_is_exact`` is True (a title search of the public library
+            keeps at most its 200 best matches, and counts those). Otherwise
+            it is a paging hint, not a count: when you browse the public voice
+            library it stops at about 1,000 (for example 1020 with
+            ``page_size=30``), however many voices match.
+        items: The items of this page
+        has_more: Whether you can request the next page. False on the last
+            page you can reach, even when more items match (see
+            ``window_limited``). Use it, not ``total``, to stop paging: go on
+            only while it is True. None when the response does not say.
+        total_is_exact: True when ``total`` is the exact number of items in
+            this result.
+        window_limited: True when items of this result lie past the window
+            that paging can reach (see ``max_offset``), or when this page
+            starts at or past ``max_offset``. To reach them, narrow the query,
+            for example with ``title``.
+        max_offset: A page must start before this zero-based item offset; a
+            page that starts at or past it has no items. None when the list
+            sets no such limit.
+        accessible_upper_bound: The most items you can reach by paging with
+            this page size. None when the list sets no such limit.
     """
 
     total: int
     items: list[T]
+    has_more: Optional[bool] = None
+    total_is_exact: Optional[bool] = None
+    window_limited: Optional[bool] = None
+    max_offset: Optional[int] = None
+    accessible_upper_bound: Optional[int] = None
 
 
 # Response headers of a result model are kept as a plain instance attribute,

@@ -76,17 +76,29 @@ class VoicesClient:
             request_options: Request-level overrides
 
         Returns:
-            Paginated response with total count and voice items
+            One page of voices, with the paging fields of the response. Read
+            ``total`` as a count only when ``total_is_exact`` is True; request
+            the next page while ``has_more`` is True
 
         Example:
             ```python
             client = FishAudio(api_key="...")
 
-            # List all voices
-            voices = client.voices.list(page_size=20)
-            print(f"Total: {voices.total}")
-            for voice in voices.items:
-                print(f"{voice.title}: {voice.id}")
+            # List your own voices, one page at a time
+            page_number = 1
+            while True:
+                voices = client.voices.list(
+                    self_only=True, page_size=20, page_number=page_number
+                )
+                for voice in voices.items:
+                    print(f"{voice.title}: {voice.id}")
+                if not voices.has_more:
+                    break
+                page_number += 1
+
+            # total is a count only when total_is_exact is True
+            if voices.total_is_exact:
+                print(f"{voices.total} voices")
 
             # Search by title, best match first
             narrators = client.voices.list(title="narrator")
