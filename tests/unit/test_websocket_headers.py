@@ -144,7 +144,7 @@ def test_the_default_handshake_headers(path):
 def test_a_handshake_header_in_additional_headers_is_replaced_by_the_handshakes(
     path,
 ):
-    extra = {"Sec-WebSocket-Version": "13"}
+    extra = {"Sec-WebSocket-Version": "8"}
 
     sent = handshake(path, WebSocketOptions(additional_headers=extra))
 

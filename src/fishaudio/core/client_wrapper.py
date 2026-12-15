@@ -1213,6 +1213,8 @@ class BaseClientWrapper:
             kwargs["msgpack_field"] = msgpack_field
             operation_headers["Content-Type"] = "application/msgpack"
         for name, value in (headers or {}).items():
+            if name.lower() == "authorization":
+                value = secret(value)
             _set_header(operation_headers, name, value)
         if retry == "idempotency":
             key = _idempotency_key(
