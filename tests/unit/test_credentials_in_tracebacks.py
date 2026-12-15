@@ -128,11 +128,25 @@ def test_the_api_key_is_not_in_the_locals_of_a_refused_handshake(is_async):
     assert KEY not in _locals_shown(caught.value)
 
 
-def test_a_malformed_api_key_is_not_in_the_locals_of_its_error():
+@pytest.mark.parametrize("client_class", [FishAudio, AsyncFishAudio])
+@pytest.mark.parametrize("from_env", [False, True])
+def test_a_malformed_api_key_is_not_in_the_locals_of_its_error(
+    client_class, from_env, monkeypatch
+):
+    malformed = KEY + "\u200b"
+    if from_env:
+        monkeypatch.setenv("FISH_API_KEY", malformed)
     with pytest.raises(ValueError) as caught:
-        FishAudio(api_key=KEY + "\u200b")
+        client_class() if from_env else client_class(api_key=malformed)
 
     assert KEY not in _locals_shown(caught.value)
+    # A tracker that lists an object's attributes sees the half-built client's.
+    tb = caught.value.__traceback__
+    while tb is not None:
+        owner = tb.tb_frame.f_locals.get("self")
+        if owner is not None and hasattr(owner, "__dict__"):
+            assert KEY not in _shown(vars(owner))
+        tb = tb.tb_next
 
 
 @pytest.mark.parametrize(

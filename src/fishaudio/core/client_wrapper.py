@@ -980,7 +980,7 @@ class BaseClientWrapper:
         api_key: Optional[str] = None,
         base_url: str = "https://api.fish.audio",
     ):
-        self.api_key = (api_key or os.getenv("FISH_API_KEY") or "").strip()
+        self.api_key = _secret((api_key or os.getenv("FISH_API_KEY") or "").strip())
         if not self.api_key:
             raise ValueError(
                 "API key must be provided either as argument or via FISH_API_KEY environment variable"
