@@ -56,7 +56,7 @@ class FishAudio:
 
         # List voices
         voices = client.voices.list(page_size=20)
-        print(f"Found {voices.total} voices")
+        print(f"{len(voices.items)} voices on this page")
         ```
     """
 
@@ -228,7 +228,7 @@ class AsyncFishAudio:
 
             # List voices
             voices = await client.voices.list(page_size=20)
-            print(f"Found {voices.total} voices")
+            print(f"{len(voices.items)} voices on this page")
 
         asyncio.run(main())
         ```

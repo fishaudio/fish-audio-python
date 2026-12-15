@@ -62,7 +62,7 @@ class TestVoicesIntegration:
         assert isinstance(page2, PaginatedResponse)
 
         # If there are enough voices, items should be different
-        if page1.total > 5:
+        if page1.has_more:
             page1_ids = {v.id for v in page1.items}
             page2_ids = {v.id for v in page2.items}
             # Pages should have different voices
