@@ -118,13 +118,16 @@ class AgentsConfigClient:
         returns under `knowledge_base` is read-only (422 if sent): drop it before
         sending a read `knowledge_base` back. `llm.custom` points the agent at your own
         OpenAI-compatible endpoint; mutually exclusive with `llm.model`, cleared with an
-        explicit null. `llm.fallback` sets what the agent tries after its model fails:
-        `platform` (default), `manual` (`models` in order, 1 to 3) or `off`. In
-        `manual`, each model and `primary` (the agent's own model) take optional
-        `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5 seconds, when not set) and
-        `total_timeout_ms` (1000-120000, at least `ttft_timeout_ms` when both are set,
-        no limit when not set), and the first model can set `parallel.kick_in_ms`
-        (300-10000, default 1500) to run alongside the agent's own model.
+        explicit null. Its `response_timeout_ms` (1000-60000, default 10000 ms, i.e. 10
+        seconds, when not set) is how long each request waits for the endpoint to start
+        its response; omitted, the stored value is kept. `llm.fallback` sets what the
+        agent tries after its model fails: `platform` (default), `manual` (`models` in
+        order, 1 to 3) or `off`. In `manual`, each model and `primary` (the agent's own
+        model) take optional `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5
+        seconds, when not set) and `total_timeout_ms` (1000-120000, at least
+        `ttft_timeout_ms` when both are set, no limit when not set), and the first model
+        can set `parallel.kick_in_ms` (300-10000, default 1500) to run alongside the
+        agent's own model.
 
         The response is the draft as stored, which can differ from the request:
         - Every field comes back. Omitted fields keep their value or default.
@@ -303,13 +306,16 @@ class AsyncAgentsConfigClient:
         returns under `knowledge_base` is read-only (422 if sent): drop it before
         sending a read `knowledge_base` back. `llm.custom` points the agent at your own
         OpenAI-compatible endpoint; mutually exclusive with `llm.model`, cleared with an
-        explicit null. `llm.fallback` sets what the agent tries after its model fails:
-        `platform` (default), `manual` (`models` in order, 1 to 3) or `off`. In
-        `manual`, each model and `primary` (the agent's own model) take optional
-        `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5 seconds, when not set) and
-        `total_timeout_ms` (1000-120000, at least `ttft_timeout_ms` when both are set,
-        no limit when not set), and the first model can set `parallel.kick_in_ms`
-        (300-10000, default 1500) to run alongside the agent's own model.
+        explicit null. Its `response_timeout_ms` (1000-60000, default 10000 ms, i.e. 10
+        seconds, when not set) is how long each request waits for the endpoint to start
+        its response; omitted, the stored value is kept. `llm.fallback` sets what the
+        agent tries after its model fails: `platform` (default), `manual` (`models` in
+        order, 1 to 3) or `off`. In `manual`, each model and `primary` (the agent's own
+        model) take optional `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5
+        seconds, when not set) and `total_timeout_ms` (1000-120000, at least
+        `ttft_timeout_ms` when both are set, no limit when not set), and the first model
+        can set `parallel.kick_in_ms` (300-10000, default 1500) to run alongside the
+        agent's own model.
 
         The response is the draft as stored, which can differ from the request:
         - Every field comes back. Omitted fields keep their value or default.

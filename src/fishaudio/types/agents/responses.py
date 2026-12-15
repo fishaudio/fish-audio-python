@@ -995,6 +995,11 @@ class AgentLLMCustomConfigRedacted(APIModel):
     model: str
     api_key: Any = None
     headers: Optional[dict[str, str]] = Field(default=None, repr=False)
+    response_timeout_ms: Optional[int] = None
+    """
+    Milliseconds each request waits for your endpoint to start its response. Null: the
+    default, 10000 ms (10 seconds).
+    """
 
 
 class AgentLLMParallel(APIModel):
@@ -3137,6 +3142,15 @@ class AgentLLMCustomConfig(APIModel):
     Extra headers sent on every request to your endpoint, such as
     `x-vercel-protection-bypass`. Reads return the stored map. Omit to keep the stored
     headers, `{}` clears them.
+    """
+    response_timeout_ms: Optional[int] = None
+    """
+    Milliseconds each request waits for your endpoint to start its response (the
+    response headers, not the first token), 1000 to 60000. Past it the request fails as
+    a `timeout` and is sent once more; once the response has started nothing limits it.
+    Default 10000 (10 seconds). Omit to keep the stored value; send 10000 to go back to
+    the default. With `llm.fallback.mode` `manual` the endpoint's
+    `llm.fallback.primary.ttft_timeout_ms` applies instead.
     """
 
 
