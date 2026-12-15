@@ -24,5 +24,6 @@ class Secret(str):
 
 def secret(value: T) -> T:
     """``value`` as a ``Secret``, if it is a str; else unchanged, for the
-    caller's own check of its type to report."""
-    return cast("T", Secret(value)) if isinstance(value, str) else value
+    caller's own check of its type to report. A str subclass keeps its
+    characters: ``str.__str__`` is not the ``__str__`` of an ``Enum`` member."""
+    return cast("T", Secret(str.__str__(value))) if isinstance(value, str) else value

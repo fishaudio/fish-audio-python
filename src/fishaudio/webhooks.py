@@ -195,7 +195,7 @@ def _hidden(secret: Any) -> Any:
     through these frames, and an error tracker that records their local
     variables shows a Secret as '[redacted]'. Anything else is left for
     ``_verified`` to refuse."""
-    if isinstance(secret, (list, tuple)):
+    if isinstance(secret, Sequence) and not isinstance(secret, (str, bytes)):
         return [_secret(s) for s in secret]
     return _secret(secret)
 

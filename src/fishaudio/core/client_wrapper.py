@@ -959,7 +959,7 @@ def _sendable_api_key(api_key: str) -> str:
     read from a file or an environment variable often ends with a newline;
     httpx and h11 refuse a value they cannot send with an error that prints
     the whole Authorization header."""
-    api_key = Secret(api_key.strip())
+    api_key = secret(api_key.strip())
     if not _HEADER_VALUE.fullmatch(api_key):
         raise ValueError(
             "The API key has a line break or a character that is not ASCII. "
@@ -1060,7 +1060,10 @@ class BaseClientWrapper:
         explicit_names = {name.lower() for name in explicit}
         kwargs["headers"] = {
             **{k: v for k, v in headers.items() if k.lower() not in explicit_names},
-            **explicit,
+            **{
+                k: secret(v) if k.lower() == "authorization" else v
+                for k, v in explicit.items()
+            },
         }
 
         # Apply timeout override if provided
@@ -1445,6 +1448,19 @@ def _first_cursor(query: Mapping[str, Any]) -> Optional[str]:
     return None if cursor is None or cursor is OMIT else str(cursor)
 
 
+class _HandshakeHeaders(dict):
+    """The headers of a handshake: a dict, so that an error tracker shows the
+    API key as its Secret's repr (``httpx.Headers`` gives it back as a str).
+    ``update``, which httpx-ws calls to add its own handshake headers,
+    replaces a name in any casing, as ``httpx.Headers.update`` does."""
+
+    def update(self, other: Any = (), /, **kwargs: Any) -> None:
+        for name, value in dict(other, **kwargs).items():
+            for given in [k for k in self if k.lower() == name.lower()]:
+                del self[given]
+            self[name] = value
+
+
 def _handshake_headers(
     client_wrapper: BaseClientWrapper,
     model: Optional[str],
@@ -1456,8 +1472,6 @@ def _handshake_headers(
     ``Authorization`` there replaces the API key and a ``User-Agent`` is
     appended to the SDK's own, in any casing. ``model`` is the method's
     argument, whatever the additional headers say; None sends no ``model``.
-    A dict, not ``httpx.Headers``: an error tracker lists the values of a
-    mapping in a frame, and httpx.Headers gives the API key back as a str.
     """
     additional = {
         name: value
@@ -1468,7 +1482,7 @@ def _handshake_headers(
     }
     if model is not None:
         additional["model"] = model
-    return client_wrapper.get_headers(additional)
+    return _HandshakeHeaders(client_wrapper.get_headers(additional))
 
 
 class ClientWrapper(BaseClientWrapper):
@@ -1482,6 +1496,7 @@ class ClientWrapper(BaseClientWrapper):
         timeout: float = 240.0,
         httpx_client: Optional[httpx.Client] = None,
     ):
+        api_key = secret(api_key)  # not shown in the locals of a traceback
         super().__init__(api_key=api_key, base_url=base_url)
 
         if httpx_client is not None:
@@ -1717,6 +1732,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         timeout: float = 240.0,
         httpx_client: Optional[httpx.AsyncClient] = None,
     ):
+        api_key = secret(api_key)  # not shown in the locals of a traceback
         super().__init__(api_key=api_key, base_url=base_url)
 
         if httpx_client is not None:

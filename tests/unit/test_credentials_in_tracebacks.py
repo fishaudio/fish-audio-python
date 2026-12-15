@@ -5,6 +5,7 @@ variable by its repr, and a mapping, list or tuple item by item."""
 from __future__ import annotations
 
 import asyncio
+import collections
 import socket
 from collections.abc import Mapping
 from typing import Any
@@ -65,13 +66,13 @@ def _http_error(is_async: bool, refused: bool) -> BaseException:
 
     async def go_async() -> None:
         transport = None if refused else httpx.MockTransport(_refusing)
-        async with httpx.AsyncClient(transport=transport) as http:
+        async with httpx.AsyncClient(transport=transport, trust_env=False) as http:
             client = AsyncFishAudio(api_key=KEY, base_url=url, httpx_client=http)
             await client.voices.list()
 
     def go() -> None:
         transport = None if refused else httpx.MockTransport(_refusing)
-        with httpx.Client(transport=transport) as http:
+        with httpx.Client(transport=transport, trust_env=False) as http:
             FishAudio(api_key=KEY, base_url=url, httpx_client=http).voices.list()
 
     with pytest.raises(Exception) as caught:
@@ -127,7 +128,14 @@ def test_a_malformed_api_key_is_not_in_the_locals_of_its_error():
     assert KEY not in _locals_shown(caught.value)
 
 
-@pytest.mark.parametrize("secret", [WEBHOOK_SECRET, ["old", WEBHOOK_SECRET]])
+@pytest.mark.parametrize(
+    "secret",
+    [
+        WEBHOOK_SECRET,
+        ["old", WEBHOOK_SECRET],
+        collections.deque(["old", WEBHOOK_SECRET]),
+    ],
+)
 def test_the_signing_secret_is_not_in_the_locals_of_a_failed_check(secret):
     headers = {"X-Fish-Webhook-Signature": "t=1,v1=" + "0" * 64}
 
@@ -136,3 +144,21 @@ def test_the_signing_secret_is_not_in_the_locals_of_a_failed_check(secret):
             check(b"{}", headers, secret=secret)
 
         assert WEBHOOK_SECRET not in _locals_shown(caught.value)
+
+
+def test_a_str_enum_key_and_secret_are_sent_as_their_value():
+    import enum
+    import hashlib
+    import hmac
+    import time
+
+    class Key(str, enum.Enum):
+        A = KEY
+
+    client = FishAudio(api_key=Key.A, base_url="https://api.test")
+    assert client._client_wrapper.get_headers()["Authorization"] == f"Bearer {KEY}"
+
+    t = str(int(time.time()))
+    mac = hmac.new(KEY.encode(), t.encode() + b".{}", hashlib.sha256).hexdigest()
+    headers = {"X-Fish-Webhook-Signature": f"t={t},v1={mac}"}
+    assert webhooks.verify(b"{}", headers, secret=Key.A) == {}
