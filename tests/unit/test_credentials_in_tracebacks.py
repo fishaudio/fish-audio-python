@@ -162,3 +162,22 @@ def test_a_str_enum_key_and_secret_are_sent_as_their_value():
     mac = hmac.new(KEY.encode(), t.encode() + b".{}", hashlib.sha256).hexdigest()
     headers = {"X-Fish-Webhook-Signature": f"t={t},v1={mac}"}
     assert webhooks.verify(b"{}", headers, secret=Key.A) == {}
+
+
+def test_the_sdks_copy_of_an_operations_authorization_is_hidden():
+    def refusing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401)
+
+    with httpx.Client(transport=httpx.MockTransport(refusing), trust_env=False) as http:
+        client = FishAudio(api_key="k", base_url="https://api.test", httpx_client=http)
+        with pytest.raises(Exception) as caught:
+            client._client_wrapper.send(
+                "GET", "/v1", headers={"Authorization": f"Bearer {KEY}"}
+            )
+
+    # The caller's own dict stays in send()'s headers argument; the copy the
+    # SDK sends from is a Secret.
+    tb = caught.value.__traceback__
+    while tb.tb_frame.f_code.co_name != "send":
+        tb = tb.tb_next
+    assert KEY not in _shown(tb.tb_frame.f_locals["kwargs"])
