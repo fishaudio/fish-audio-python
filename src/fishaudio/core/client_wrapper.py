@@ -45,6 +45,7 @@ from fishaudio.exceptions import (
 )
 
 from ._lost import OTHER, Lost, note, operation_of, tag
+from ._secret import Secret, secret
 from .models import (
     _NOTES,
     M,
@@ -958,7 +959,7 @@ def _sendable_api_key(api_key: str) -> str:
     read from a file or an environment variable often ends with a newline;
     httpx and h11 refuse a value they cannot send with an error that prints
     the whole Authorization header."""
-    api_key = api_key.strip()
+    api_key = Secret(api_key.strip())
     if not _HEADER_VALUE.fullmatch(api_key):
         raise ValueError(
             "The API key has a line break or a character that is not ASCII. "
@@ -1009,7 +1010,8 @@ class BaseClientWrapper:
         to the SDK's own. ``Authorization`` and ``User-Agent`` are each sent
         once: given in two spellings, the last one given is used.
         """
-        headers: dict[str, str] = {"Authorization": f"Bearer {self.api_key}"}
+        # A Secret: the dicts of headers stay in the frames of a traceback.
+        headers: dict[str, str] = {"Authorization": Secret(f"Bearer {self.api_key}")}
         # Read from the client on every call, so a User-Agent changed on a
         # supplied httpx client after construction is used. The SDK's own
         # client carries USER_AGENT, which user_agent() does not double.
@@ -1031,6 +1033,7 @@ class BaseClientWrapper:
                 # as for User-Agent.
                 for given in [k for k in extra if k.lower() == lowered]:
                     del extra[given]
+                value = secret(value)
             extra[name] = value
         replaced = {name.lower() for name in extra}
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
@@ -1446,13 +1449,15 @@ def _handshake_headers(
     client_wrapper: BaseClientWrapper,
     model: Optional[str],
     ws_options: Optional[WebSocketOptions],
-) -> httpx.Headers:
+) -> dict[str, str]:
     """Build the headers of a WebSocket handshake, as for an HTTP call.
 
     ``ws_options.additional_headers`` go through ``get_headers()``: an
     ``Authorization`` there replaces the API key and a ``User-Agent`` is
     appended to the SDK's own, in any casing. ``model`` is the method's
     argument, whatever the additional headers say; None sends no ``model``.
+    A dict, not ``httpx.Headers``: an error tracker lists the values of a
+    mapping in a frame, and httpx.Headers gives the API key back as a str.
     """
     additional = {
         name: value
@@ -1463,7 +1468,7 @@ def _handshake_headers(
     }
     if model is not None:
         additional["model"] = model
-    return httpx.Headers(client_wrapper.get_headers(additional))
+    return client_wrapper.get_headers(additional)
 
 
 class ClientWrapper(BaseClientWrapper):
