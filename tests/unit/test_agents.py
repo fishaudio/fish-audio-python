@@ -250,6 +250,16 @@ class TestSending:
             "new": 1,
         }
 
+    def test_a_custom_llm_response_timeout_is_sent_only_when_given(self):
+        api = API((200, {}), (200, {}))
+        custom = {"base_url": "https://llm.test/v1", "model": "m"}
+        config = api.client().agents.config
+        config.update("a", llm={"custom": {**custom, "response_timeout_ms": 5000}})
+        config.update("a", llm={"custom": custom})
+
+        sent = [json.loads(r.content)["llm"]["custom"] for r in api.requests]
+        assert sent == [{**custom, "response_timeout_ms": 5000}, custom]
+
     @pytest.mark.parametrize(
         "source",
         [
@@ -382,6 +392,15 @@ class TestReceiving:
 
         session.metadata["tags"].append("changed here")  # ty: ignore
         assert session.to_dict() == body
+
+    @pytest.mark.parametrize("timeout", [5000, None], ids=["set", "default"])
+    def test_a_custom_llm_response_timeout_is_read(self, timeout):
+        custom = {"base_url": "https://llm.test/v1", "model": "m"}
+        body = {"llm": {"custom": {**custom, "response_timeout_ms": timeout}}}
+        config = API((200, body)).client().agents.config.get("a")
+
+        assert config.llm.custom is not None
+        assert config.llm.custom.response_timeout_ms == timeout
 
     def test_a_background_sound_preview_is_its_own_type(self):
         body = {
