@@ -138,3 +138,14 @@ def test_the_default_handshake_headers(path):
     assert values(sent, "authorization") == ["Bearer test-key"]
     assert values(sent, "model") == [model]
     assert values(sent, "user-agent") == [USER_AGENT]
+
+
+@pytest.mark.parametrize("path", WS_PATHS)
+def test_a_handshake_header_in_additional_headers_is_replaced_by_the_handshakes(
+    path,
+):
+    extra = {"Sec-WebSocket-Version": "13"}
+
+    sent = handshake(path, WebSocketOptions(additional_headers=extra))
+
+    assert values(sent, "sec-websocket-version") == ["13"]
