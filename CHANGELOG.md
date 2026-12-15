@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.17.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.16.0...fish-audio-sdk-v1.17.0) (2026-12-15)
+
+
+### Features
+
+* **agents:** set a custom LLM endpoint's response timeout (llm.custom.response_timeout_ms) ([#284](https://github.com/fishaudio/fish-audio-python/issues/284)) ([ab592fb](https://github.com/fishaudio/fish-audio-python/commit/ab592fbd10253373d94ea4caff9c5aa7485a0eb2))
+* **voices:** return the paging fields of the voice list (has_more, total_is_exact, window_limited, max_offset, accessible_upper_bound) ([#285](https://github.com/fishaudio/fish-audio-python/issues/285)) ([c2c5893](https://github.com/fishaudio/fish-audio-python/commit/c2c58932e5831d0179a2e9658af408573895f406))
+
+
+### Bug Fixes
+
+* keep the API key and webhook signing secrets out of traceback locals ([#286](https://github.com/fishaudio/fish-audio-python/issues/286)) ([594ea3e](https://github.com/fishaudio/fish-audio-python/commit/594ea3e62db6757ef7f3331e5ebfb3eb801ba226))
+
+
+### Documentation
+
+* **agents:** regenerate from the API spec (realtime open to every team, deleted disclosure clip) ([#283](https://github.com/fishaudio/fish-audio-python/issues/283)) ([75191eb](https://github.com/fishaudio/fish-audio-python/commit/75191eb800dedb273c0e2dacec086b6f4a659fd7))
+* link the Duplex module docstring to pages a reader can open ([#281](https://github.com/fishaudio/fish-audio-python/issues/281)) ([0da5720](https://github.com/fishaudio/fish-audio-python/commit/0da5720a8907dcce5ca018a1b33207d9d267d0f7))
+
 ## [1.16.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.15.0...fish-audio-sdk-v1.16.0) (2026-12-14)
 
 
