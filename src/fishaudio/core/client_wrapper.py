@@ -45,6 +45,8 @@ from fishaudio.exceptions import (
 )
 
 from ._lost import OTHER, Lost, note, operation_of, tag
+from ._secret import Secret as _Secret
+from ._secret import secret as _secret
 from .models import (
     _NOTES,
     M,
@@ -958,7 +960,7 @@ def _sendable_api_key(api_key: str) -> str:
     read from a file or an environment variable often ends with a newline;
     httpx and h11 refuse a value they cannot send with an error that prints
     the whole Authorization header."""
-    api_key = api_key.strip()
+    api_key = _secret(api_key.strip())
     if not _HEADER_VALUE.fullmatch(api_key):
         raise ValueError(
             "The API key has a line break or a character that is not ASCII. "
@@ -978,7 +980,7 @@ class BaseClientWrapper:
         api_key: Optional[str] = None,
         base_url: str = "https://api.fish.audio",
     ):
-        self.api_key = (api_key or os.getenv("FISH_API_KEY") or "").strip()
+        self.api_key = _secret((api_key or os.getenv("FISH_API_KEY") or "").strip())
         if not self.api_key:
             raise ValueError(
                 "API key must be provided either as argument or via FISH_API_KEY environment variable"
@@ -1009,7 +1011,8 @@ class BaseClientWrapper:
         to the SDK's own. ``Authorization`` and ``User-Agent`` are each sent
         once: given in two spellings, the last one given is used.
         """
-        headers: dict[str, str] = {"Authorization": f"Bearer {self.api_key}"}
+        # A Secret: the dicts of headers stay in the frames of a traceback.
+        headers: dict[str, str] = {"Authorization": _Secret(f"Bearer {self.api_key}")}
         # Read from the client on every call, so a User-Agent changed on a
         # supplied httpx client after construction is used. The SDK's own
         # client carries USER_AGENT, which user_agent() does not double.
@@ -1031,6 +1034,7 @@ class BaseClientWrapper:
                 # as for User-Agent.
                 for given in [k for k in extra if k.lower() == lowered]:
                     del extra[given]
+                value = _secret(value)
             extra[name] = value
         replaced = {name.lower() for name in extra}
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
@@ -1057,7 +1061,10 @@ class BaseClientWrapper:
         explicit_names = {name.lower() for name in explicit}
         kwargs["headers"] = {
             **{k: v for k, v in headers.items() if k.lower() not in explicit_names},
-            **explicit,
+            **{
+                k: _secret(v) if k.lower() == "authorization" else v
+                for k, v in explicit.items()
+            },
         }
 
         # Apply timeout override if provided
@@ -1207,6 +1214,8 @@ class BaseClientWrapper:
             kwargs["msgpack_field"] = msgpack_field
             operation_headers["Content-Type"] = "application/msgpack"
         for name, value in (headers or {}).items():
+            if name.lower() == "authorization":
+                value = _secret(value)
             _set_header(operation_headers, name, value)
         if retry == "idempotency":
             key = _idempotency_key(
@@ -1442,11 +1451,24 @@ def _first_cursor(query: Mapping[str, Any]) -> Optional[str]:
     return None if cursor is None or cursor is OMIT else str(cursor)
 
 
+class _HandshakeHeaders(dict):
+    """The headers of a handshake: a dict, so that an error tracker shows the
+    API key as its Secret's repr (``httpx.Headers`` gives it back as a str).
+    ``update``, which httpx-ws calls to add its own handshake headers,
+    replaces a name in any casing, as ``httpx.Headers.update`` does."""
+
+    def update(self, other: Any = (), /, **kwargs: Any) -> None:
+        for name, value in dict(other, **kwargs).items():
+            for given in [k for k in self if k.lower() == name.lower()]:
+                del self[given]
+            self[name] = value
+
+
 def _handshake_headers(
     client_wrapper: BaseClientWrapper,
     model: Optional[str],
     ws_options: Optional[WebSocketOptions],
-) -> httpx.Headers:
+) -> dict[str, str]:
     """Build the headers of a WebSocket handshake, as for an HTTP call.
 
     ``ws_options.additional_headers`` go through ``get_headers()``: an
@@ -1463,7 +1485,7 @@ def _handshake_headers(
     }
     if model is not None:
         additional["model"] = model
-    return httpx.Headers(client_wrapper.get_headers(additional))
+    return _HandshakeHeaders(client_wrapper.get_headers(additional))
 
 
 class ClientWrapper(BaseClientWrapper):
@@ -1477,6 +1499,7 @@ class ClientWrapper(BaseClientWrapper):
         timeout: float = 240.0,
         httpx_client: Optional[httpx.Client] = None,
     ):
+        api_key = _secret(api_key)  # not shown in the locals of a traceback
         super().__init__(api_key=api_key, base_url=base_url)
 
         if httpx_client is not None:
@@ -1712,6 +1735,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         timeout: float = 240.0,
         httpx_client: Optional[httpx.AsyncClient] = None,
     ):
+        api_key = _secret(api_key)  # not shown in the locals of a traceback
         super().__init__(api_key=api_key, base_url=base_url)
 
         if httpx_client is not None:

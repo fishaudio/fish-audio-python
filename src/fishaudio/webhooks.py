@@ -22,6 +22,7 @@ from typing import Any, Literal, Protocol, Union
 
 from typing_extensions import TypedDict
 
+from .core._secret import secret as _secret
 from .core.models import APIModel
 from .exceptions import FishAudioError
 from .types.agents import (
@@ -140,6 +141,7 @@ def unwrap(
         TypeError: ``body`` is not the raw body, or ``headers`` not the headers.
         ValueError: ``secret`` is empty, or one in the list is.
     """
+    secret = _hidden(secret)
     raw = _verified(body, headers, secret)
     payload = _parse(raw)
     event = payload.get("event") if isinstance(payload, dict) else None
@@ -178,6 +180,7 @@ def verify(
         TypeError: ``body`` is not the raw body, or ``headers`` not the headers.
         ValueError: ``secret`` is empty, or one in the list is.
     """
+    secret = _hidden(secret)
     raw = _verified(body, headers, secret)
     if not raw:
         return None
@@ -185,6 +188,16 @@ def verify(
     if media_type in ("", "application/json") or media_type.endswith("+json"):
         return _parse(raw)
     return _text(raw)
+
+
+def _hidden(secret: Any) -> Any:
+    """``secret``, or each one in a list, as a Secret: a failed check raises
+    through these frames, and an error tracker that records their local
+    variables shows a Secret as '[redacted]'. Anything else is left for
+    ``_verified`` to refuse."""
+    if isinstance(secret, Sequence) and not isinstance(secret, (str, bytes)):
+        return [_secret(s) for s in secret]
+    return _secret(secret)
 
 
 def _verified(
