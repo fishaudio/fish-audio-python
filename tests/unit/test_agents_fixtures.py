@@ -35,12 +35,14 @@ def form(request: httpx.Request) -> dict:
 @pytest.mark.parametrize("call", CALLS, ids=lambda call: call["name"])
 async def test_call(call, sdk, http):
     requests = []
+    body = call["response"].get("body")
 
     def answer(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(
-            call["response"]["status"], json=call["response"].get("body")
-        )
+        status = call["response"]["status"]
+        if isinstance(body, str):
+            return httpx.Response(status, text=body)
+        return httpx.Response(status, json=body)
 
     method = sdk(
         api_key="key",
@@ -72,7 +74,9 @@ async def test_call(call, sdk, http):
     else:
         assert request.content == b""
 
-    body = call["response"].get("body")
+    if isinstance(body, str):
+        assert result == body
+        return
     assert (result.to_dict() if result else None) == body
     if items := call["response"].get("items"):
         assert [item.to_dict() for item in result.items] == body[items]

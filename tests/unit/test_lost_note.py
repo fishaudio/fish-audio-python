@@ -102,22 +102,43 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 62
+    assert len(sync) == 76
 
 
 def test_the_tags_match_the_tested_table() -> None:
-    """The counts of lost-connection-ops.md (2026-12-11), plus the disclosure-clip
-    create and delete, and ``auth.tokens.create`` (other: a token cannot be
-    listed to check)."""
+    """Count each write once across the sync and async clients."""
     kinds = Counter(lost.kind for lost in LOST.values())
     assert kinds == {
         "billed": 3,
-        "keyed": 1,
+        "keyed": 2,
         "create": 7,
-        "update": 10,
-        "delete": 9,
-        "other": 32,
+        "update": 15,
+        "delete": 11,
+        "other": 38,
     }
+
+
+def test_the_campaign_and_do_not_call_tags() -> None:
+    """Each new write by name, so that two swapped tags fail too."""
+    c = "/v1/agent/campaigns/{campaign_id}"
+    assert {k: v.kind for k, v in LOST.items() if "campaigns" in k[1]} == {
+        ("POST", "/v1/agent/campaigns"): "keyed",
+        ("PATCH", c): "update",
+        ("DELETE", c): "delete",
+        ("POST", f"{c}/start"): "update",
+        ("POST", f"{c}/pause"): "other",
+        ("POST", f"{c}/resume"): "other",
+        ("POST", f"{c}/stop"): "other",
+        ("POST", f"{c}/contacts"): "update",
+        ("DELETE", f"{c}/contacts"): "other",
+        ("DELETE", f"{c}/contacts/{{contact_id}}"): "other",
+    }
+    assert {k: v.kind for k, v in LOST.items() if "do-not-call" in k[1]} == {
+        ("POST", "/v1/agent/do-not-call"): "update",
+        ("POST", "/v1/agent/do-not-call/remove"): "other",
+        ("DELETE", "/v1/agent/do-not-call/{entry_id}"): "delete",
+    }
+    assert LOST[("POST", "/v1/agent/sessions/delete")].kind == "update"
 
 
 def test_an_operation_without_a_tag_gets_other() -> None:
@@ -183,6 +204,20 @@ CASES: dict[str, tuple[Callable[[Any], Any], str]] = {
             **CALL, idempotency_key="k1", request_options=ONCE
         ),
         KEYED,
+    ),
+    "keyed campaign": (
+        lambda c: c.agents.campaigns.create(
+            name="Reminder",
+            agent_id="a",
+            phone_number_ids=["p"],
+            calling_hours={"timezone": "UTC"},
+            idempotency_key="k1",
+            request_options=ONCE,
+        ),
+        (
+            "Send it again with the same idempotency key and body within 24 hours: "
+            "the API returns the campaign already created."
+        ),
     ),
     "keyed by a header": (
         lambda c: c.agents.calls.create(

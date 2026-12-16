@@ -1,7 +1,7 @@
 # Generated from the Fish Audio API reference. Do not edit: the next run overwrites it.
 """``client.agents.sessions``."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional, Union
 
 from fishaudio.core import (
@@ -18,6 +18,7 @@ from fishaudio.types.agents import (
     AgentSession,
     AgentSessionAnalysisResult,
     AgentSessionContextParam,
+    AgentSessionDeleteResult,
     AgentSessionListenToken,
     AgentSessionOverridesParam,
     AgentSessionRecording,
@@ -45,6 +46,7 @@ class AgentsSessionsClient:
         sip_call_id: str = OMIT,
         end_user_id: str = OMIT,
         call_sid: str = OMIT,
+        campaign_id: str = OMIT,
         created_after: str = OMIT,
         created_before: str = OMIT,
         cursor: str = OMIT,
@@ -81,6 +83,7 @@ class AgentsSessionsClient:
             call_sid: Exact-match carrier call id (Twilio's CallSid on inbound calls
                 through a Twilio number), the call_sid the conversation_init request
                 carries, for finding the session behind that request.
+            campaign_id: The calls one outbound campaign placed.
             page: 1-based page number (offset pagination). Returns total; mutually
                 exclusive with cursor, which deep scans must use.
             include_total: Also count the filtered set on the cursor path.
@@ -101,6 +104,7 @@ class AgentsSessionsClient:
                 "sip_call_id": sip_call_id,
                 "end_user_id": end_user_id,
                 "call_sid": call_sid,
+                "campaign_id": campaign_id,
                 "created_after": created_after,
                 "created_before": created_before,
                 "cursor": cursor,
@@ -337,6 +341,48 @@ class AgentsSessionsClient:
         )
         return parse(response, AgentSessionAnalysisResult)
 
+    def delete(
+        self,
+        *,
+        session_ids: Sequence[str],
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionDeleteResult:
+        """
+        Delete sessions of your team together with their transcript, recording and
+        post-call analysis. Send between 1 and 100 session IDs: one ID deletes one
+        session, several delete a batch. Deletion cannot be undone.
+
+        The call returns 200 with one result per ID, in `results`. Each result carries
+        an `outcome`: `deleted` (also for a session deleted earlier), `not_found` (your
+        team has no session with this ID), `in_progress` (the call, or the work that
+        follows it, is still running: end the session first or try again shortly) or
+        `failed` (the session was left unchanged, try again). One session that cannot be
+        deleted does not stop the others.
+
+        A deleted session stays in `GET /v1/agent/sessions` and in its `total`. The list
+        and `GET /v1/agent/sessions/{session_id}` return it with `conversation_status`
+        `deleted` and `deleted_at` set. It keeps `session_id`, `agent_id`, `agent_name`,
+        `status`, `source`, `direction`, `created_at` and `campaign`, and every other
+        field is null or empty. Its recording and an analysis rerun answer 410. A list
+        filter on a field the deleted session no longer shows (`conversation_status`,
+        `end_reason`, `rejection_reason`, `caller_number`, `end_user_id`, `sip_call_id`,
+        `call_sid`) does not match it. Billing and usage records are kept: deleting a
+        session does not change what the call cost.
+
+        Args:
+            session_ids: IDs of the sessions to delete, between 1 and 100. One ID
+                deletes one session. An ID listed more than once is handled once.
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "POST",
+            "/v1/agent/sessions/delete",
+            body={"session_ids": session_ids},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionDeleteResult)
+
 
 class AsyncAgentsSessionsClient:
     """Asynchronous operations of ``client.agents.sessions``."""
@@ -357,6 +403,7 @@ class AsyncAgentsSessionsClient:
         sip_call_id: str = OMIT,
         end_user_id: str = OMIT,
         call_sid: str = OMIT,
+        campaign_id: str = OMIT,
         created_after: str = OMIT,
         created_before: str = OMIT,
         cursor: str = OMIT,
@@ -393,6 +440,7 @@ class AsyncAgentsSessionsClient:
             call_sid: Exact-match carrier call id (Twilio's CallSid on inbound calls
                 through a Twilio number), the call_sid the conversation_init request
                 carries, for finding the session behind that request.
+            campaign_id: The calls one outbound campaign placed.
             page: 1-based page number (offset pagination). Returns total; mutually
                 exclusive with cursor, which deep scans must use.
             include_total: Also count the filtered set on the cursor path.
@@ -413,6 +461,7 @@ class AsyncAgentsSessionsClient:
                 "sip_call_id": sip_call_id,
                 "end_user_id": end_user_id,
                 "call_sid": call_sid,
+                "campaign_id": campaign_id,
                 "created_after": created_after,
                 "created_before": created_before,
                 "cursor": cursor,
@@ -648,3 +697,45 @@ class AsyncAgentsSessionsClient:
             request_options=request_options,
         )
         return parse(response, AgentSessionAnalysisResult)
+
+    async def delete(
+        self,
+        *,
+        session_ids: Sequence[str],
+        request_options: Optional[RequestOptions] = None,
+    ) -> AgentSessionDeleteResult:
+        """
+        Delete sessions of your team together with their transcript, recording and
+        post-call analysis. Send between 1 and 100 session IDs: one ID deletes one
+        session, several delete a batch. Deletion cannot be undone.
+
+        The call returns 200 with one result per ID, in `results`. Each result carries
+        an `outcome`: `deleted` (also for a session deleted earlier), `not_found` (your
+        team has no session with this ID), `in_progress` (the call, or the work that
+        follows it, is still running: end the session first or try again shortly) or
+        `failed` (the session was left unchanged, try again). One session that cannot be
+        deleted does not stop the others.
+
+        A deleted session stays in `GET /v1/agent/sessions` and in its `total`. The list
+        and `GET /v1/agent/sessions/{session_id}` return it with `conversation_status`
+        `deleted` and `deleted_at` set. It keeps `session_id`, `agent_id`, `agent_name`,
+        `status`, `source`, `direction`, `created_at` and `campaign`, and every other
+        field is null or empty. Its recording and an analysis rerun answer 410. A list
+        filter on a field the deleted session no longer shows (`conversation_status`,
+        `end_reason`, `rejection_reason`, `caller_number`, `end_user_id`, `sip_call_id`,
+        `call_sid`) does not match it. Billing and usage records are kept: deleting a
+        session does not change what the call cost.
+
+        Args:
+            session_ids: IDs of the sessions to delete, between 1 and 100. One ID
+                deletes one session. An ID listed more than once is handled once.
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "POST",
+            "/v1/agent/sessions/delete",
+            body={"session_ids": session_ids},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, AgentSessionDeleteResult)

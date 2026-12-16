@@ -31,7 +31,7 @@ class RequestOptions:
         max_retries: How many times to send the request again after a failed
             connection, a 408, a 429 or a 5xx. Only calls that are safe to
             repeat use it: the reads of ``client.agents``, its outbound call
-            (with an idempotency key), ``account.get_package``,
+            and campaign create (each with an idempotency key), ``account.get_package``,
             ``account.get_credits``, ``voices.list``, ``voices.get`` and
             ``client.request`` with GET. They
             default to 2. Every other call is sent once, whatever this says;

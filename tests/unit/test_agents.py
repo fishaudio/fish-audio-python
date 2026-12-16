@@ -95,6 +95,12 @@ def waits(monkeypatch):
 
 NO_RESEND = RequestOptions(max_retries=0)
 CALL = {"agent_id": "a", "phone_number_id": "p", "to_number": "+14155550123"}
+CAMPAIGN = {
+    "name": "Renewals",
+    "agent_id": "a",
+    "phone_number_ids": ["p"],
+    "calling_hours": {"timezone": "America/New_York"},
+}
 QUEUED = (201, {"session_id": "s", "status": "queued"})
 IN_FLIGHT = (409, {"reason": "idempotency_key_conflict", "message": "in flight"})
 
@@ -156,6 +162,40 @@ class TestResending:
             request.headers["Idempotency-Key"] for request in api.requests
         )
         assert first == second == third != other
+
+    def test_a_campaign_create_is_sent_again_with_its_key_and_body(self):
+        created = (201, {"id": "c"})
+        api = API(httpx.ReadError("lost"), IN_FLIGHT, created)
+        client = api.client()
+        client.agents.campaigns.create(**CAMPAIGN)
+        assert len(api.requests) == 3
+        keys = {r.headers["Idempotency-Key"] for r in api.requests}
+        bodies = {r.content for r in api.requests}
+        assert len(keys) == 1 and keys != {""}
+        assert len(bodies) == 1
+        assert json.loads(api.requests[0].content)["name"] == "Renewals"
+
+    async def test_an_async_campaign_create_is_sent_again(self):
+        api = API(httpx.ReadError("lost"), (201, {"id": "c"}))
+        await api.async_client().agents.campaigns.create(
+            **CAMPAIGN, idempotency_key="mine"
+        )
+        assert [r.headers["Idempotency-Key"] for r in api.requests] == ["mine"] * 2
+
+    @pytest.mark.parametrize(
+        "write",
+        [
+            lambda a: a.do_not_call.add(phone_numbers=["+15555550123"]),
+            lambda a: a.do_not_call.remove(phone_numbers=["+15555550123"]),
+            lambda a: a.campaigns.contacts.delete("c", "p"),
+        ],
+        ids=["do_not_call.add", "do_not_call.remove", "campaigns.contacts.delete"],
+    )
+    def test_other_new_writes_are_sent_once(self, write):
+        api = API(httpx.ReadError("lost"), (200, {}))
+        with pytest.raises(APIConnectionError):
+            write(api.client().agents)
+        assert len(api.requests) == 1
 
     async def test_an_async_dial_keeps_the_callers_key(self):
         api = API(IN_FLIGHT, QUEUED)
@@ -426,6 +466,18 @@ class TestReceiving:
         assert [type(c) for c in clips] == [AgentDisclosureClip]
         assert (clips[0].id, clips[0].duration_seconds) == ("clip_1", 4.2)
         assert clips[0].to_dict() == clip
+
+    def test_campaign_export_returns_the_csv(self):
+        csv = "name,status\nZoë,pending\n"
+        response = httpx.Response(
+            200, content=csv.encode(), headers={"Content-Type": "text/csv"}
+        )
+        campaigns = API(503, response, 404).client().agents.campaigns
+
+        assert campaigns.export("c") == csv
+        with pytest.raises(APIError) as error:
+            campaigns.export("c")
+        assert error.value.status == 404
 
     def test_an_error_takes_any_body(self):
         body = {"reason": 1, "errors": [None, {"field": 1}], "retry_after": 10**400}
