@@ -80,3 +80,37 @@ async def test_async_tts_closes_the_stream_on_an_error_status(status: int) -> No
             pass
     assert raised.value.status == status
     assert body.closed is True
+
+
+class _SyncChunks(_SyncBody):
+    def __iter__(self) -> Iterator[bytes]:
+        yield b"a"
+        yield b"b"
+
+
+class _AsyncChunks(_AsyncBody):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"a"
+        yield b"b"
+
+
+def test_sync_tts_closes_the_stream_when_the_caller_stops_early() -> None:
+    body = _SyncChunks()
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=body))
+    session = _session(transport, use_async=False)
+    chunks = session.tts(TTSRequest(text="hi"))
+    for _ in chunks:
+        break
+    chunks.close()
+    assert body.closed is True
+
+
+async def test_async_tts_closes_the_stream_when_the_caller_stops_early() -> None:
+    body = _AsyncChunks()
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=body))
+    session = _session(transport, use_async=True)
+    chunks = session.tts.awaitable(TTSRequest(text="hi"))
+    async for _ in chunks:
+        break
+    await chunks.aclose()
+    assert body.closed is True
