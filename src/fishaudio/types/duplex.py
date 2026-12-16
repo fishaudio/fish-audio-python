@@ -62,7 +62,8 @@ class DuplexTurns(_Settings):
     In audio-only mode, ``audio_start_ms`` and ``audio_end_ms`` measure
     milliseconds from the first input sample. They include every audio frame
     the SDK sends, including any silence it adds. To slice your own audio,
-    pass ``silence_fill=False`` to ``converse`` or keep a copy of every frame sent.
+    pass ``silence_fill=False`` to ``converse`` and send any silence yourself:
+    your code never sees the silence the SDK adds.
 
     Attributes:
         eager: ``turn.eager`` and ``turn.resumed``, to start your reply during
@@ -72,8 +73,9 @@ class DuplexTurns(_Settings):
         interim: ``turn.interim`` drafts of the caller's words, for captions
         speech_started: ``turn.speech_started`` and ``turn.speech_ended``
         transcription: Set to False for audio-only turn detection
-        eagerness: Only with ``transcription=False``. "low" waits longer than
-            "default" before ending a turn
+        eagerness: Only with ``transcription=False``: with transcription on,
+            the server refuses the session (``invalid_session_start``). "low"
+            waits longer than "default" before ending a turn
     """
 
     eager: Optional[bool] = None
@@ -202,7 +204,15 @@ class DuplexAudioEvent(_Event):
 
 
 class DuplexTurnEagerEvent(_Event):
-    """The caller paused and may be done. Start your reply with ``for_=eager_id``."""
+    """The caller paused and may be done. Start your reply with ``for_=eager_id``.
+
+    Attributes:
+        text: The caller's words; None when transcription is off
+        audio_start_ms: Where the turn starts in the caller audio sent, in ms
+            (see ``DuplexTurns``); None when transcription is on
+        audio_end_ms: Where it ends, from the same start; None when
+            transcription is on
+    """
 
     type: Literal["turn.eager"] = "turn.eager"
     eager_id: str
@@ -225,6 +235,11 @@ class DuplexTurnCommittedEvent(_Event):
     """The caller's turn is final.
 
     Attributes:
+        text: The caller's words; None when transcription is off
+        audio_start_ms: Where the turn starts in the caller audio sent, in ms
+            (see ``DuplexTurns``); None when transcription is on
+        audio_end_ms: Where it ends, from the same start; None when
+            transcription is on
         kind: "turn", or "aside" (it should not cancel a committed reply)
         approved_eager_id: The eager turn this commits, if any: a reply sent
             for it is released
@@ -257,7 +272,11 @@ class DuplexTurnDroppedEvent(_Event):
 
 
 class DuplexTurnBackchannelEvent(_Event):
-    """The caller acknowledged the agent ("mm-hm") while it spoke."""
+    """The caller acknowledged the agent ("mm-hm") while it spoke.
+
+    Attributes:
+        text: The caller's words; None when transcription is off
+    """
 
     type: Literal["turn.backchannel"] = "turn.backchannel"
     text: Optional[str]
@@ -274,7 +293,13 @@ class DuplexTurnInterimEvent(_Event):
 
 
 class DuplexTurnSpeechStartedEvent(_Event):
-    """The server began tracking a caller sound (not necessarily a turn)."""
+    """The server began tracking a caller sound (not necessarily a turn).
+
+    Attributes:
+        at_ms: When, on the session's output clock
+        audio_start_ms: Where the sound starts in the caller audio sent, in ms
+            (see ``DuplexTurns``); None when transcription is on
+    """
 
     type: Literal["turn.speech_started"] = "turn.speech_started"
     turn_id: str

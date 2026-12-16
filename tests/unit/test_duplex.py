@@ -1068,7 +1068,17 @@ class _DuplexTests:
             conn.close(1000)
 
         with self.serving(script) as (server, client):
-            stream = self.converse(client, Source(Wait()), silence_fill=False)
+            stream = self.converse(
+                client,
+                Source(Wait()),
+                turns=DuplexTurns(
+                    transcription=False,
+                    eager=True,
+                    backchannel=True,
+                    speech_started=True,
+                ),
+                silence_fill=False,
+            )
             events, error = self.read_all(stream)
             server.stop()
         assert error is None

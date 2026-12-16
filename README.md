@@ -102,7 +102,7 @@ async def handle_call(phone, llm):  # your telephony connection and your LLM
         async for event in call:
             if event.type == "audio":
                 await phone.play(event.data)  # the agent's voice: 16-bit PCM, 8 kHz
-            elif event.type == "turn.committed":
+            elif event.type == "turn.committed" and event.text is not None:
                 history.append({"role": "user", "content": event.text})
                 reply_id = f"r-{event.turn_id}"
                 replies[reply_id] = asyncio.create_task(answer(reply_id))
@@ -122,6 +122,7 @@ async def handle_call(phone, llm):  # your telephony connection and your LLM
 - **Keep reading.** The agent's audio never stops arriving, so never await slow work (your LLM, a tool) inside the loop: start it in a task, as `answer` is here, or a thread with `FishAudio`. A loop that waits falls behind, and an interruption reaches you late.
 - **History holds what the caller heard.** Put `reply.done`'s `heard_text` in your LLM's history, not the text you sent: when the caller cuts in, the rest was never spoken.
 - **Gaps are filled with silence.** The caller's audio is the session's clock, and the server ends a session that gets none for 30 seconds. When your source falls more than 200 ms behind real time (a phone on hold, lost packets), the SDK sends silence. It only fills gaps: send audio at real-time pace, and pass `silence_fill=False` for a source that comes in bursts or faster than real time, or that already sends audio without gaps.
+- **Audio-only turns.** For an LLM that takes audio, pass `turns=DuplexTurns(transcription=False)` and `silence_fill=False`. Turn events then carry `audio_start_ms` and `audio_end_ms`, the turn's place in the caller audio you sent, and `text` is `None`. If your source can go quiet, send silence yourself (the session ends after 30 s without audio) and keep it in your copy, so that the offsets match it.
 - **Saying goodbye.** To hang up after a farewell, wait for that reply's `reply.done` and let your playback drain, as above, before you leave the `async with` block or end the caller's audio. Leaving earlier drops audio the SDK has not handed you yet.
 - **How it ends.** When the caller's audio ends, the SDK closes the session and the loop ends after the last events. Leaving the `async with` block hangs up from your side (a bare `break` without it does not). A session the server ends with an error raises `DuplexError` with its `code` and `close_code`. Events of a type this SDK version does not know arrive with `type` "unknown" (a `DuplexUnknownEvent`, the wire type in `wire_type`), so a chain of `event.type` checks like the one above simply passes them by. `FishAudio` gives the same in plain Python: iterate with `for` inside `with`, and the senders are ordinary calls.
 

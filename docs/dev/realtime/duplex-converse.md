@@ -63,7 +63,7 @@ Besides the protocol fields, the call takes the audio source, the silence-fill s
 
 Every event has `seq` (int). A field marked `?` may be left out by the server, and `| null` means it may also be null; both read as "none" (see Language differences). The values listed for a string field are documentation only; another value passes through unchanged.
 
-With transcription off, `turn.eager` and `turn.committed` give caller audio offsets in place of a transcript. Their `text` and `language` are null, as is `text` on `turn.backchannel`, and `turn.interim` is not sent. Offsets count milliseconds from the first sample of all caller audio sent, including silence the SDK adds. To slice your own audio, turn off silence fill or keep a copy of every frame sent.
+With transcription off, `turn.eager` and `turn.committed` give caller audio offsets in place of a transcript. Their `text` and `language` are null, as is `text` on `turn.backchannel`, and `turn.interim` is not sent. Offsets count milliseconds from the first sample of all caller audio sent, including silence the SDK adds. With transcription on, the offsets are null. `at_ms` on `turn.speech_started` stays on the session's output clock; the offsets count caller audio. To slice your own audio, turn off silence fill and send any silence yourself: your code never sees the silence the SDK adds.
 
 | Wire `type` | Event type | Fields |
 | --- | --- | --- |
