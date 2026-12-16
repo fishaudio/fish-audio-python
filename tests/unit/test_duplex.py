@@ -724,6 +724,7 @@ class _DuplexTests:
             },
             "voice": {"reference_id": "v"},
             "language": "de",
+            "keyterms": ["Fish Audio", "小鱼"],
             "turns": {
                 "eager": True,
                 "backchannel": False,
@@ -740,6 +741,47 @@ class _DuplexTests:
             assert self.read_all(stream)[1] is None
             conn = server.stop()
         assert conn.received[0] == {"type": "session.start", **every}
+
+    @pytest.mark.parametrize("keyterms", [None, [], ()])
+    def test_session_start_omits_empty_keyterms(self, keyterms):
+        def script(conn):
+            begin(conn)
+            conn.close(1000)
+
+        with self.serving(script) as (server, client):
+            stream = self.converse(client, Source(Wait()), keyterms=keyterms)
+            assert self.read_all(stream)[1] is None
+            assert "keyterms" not in server.stop().received[0]
+
+    def test_set_keyterms_replaces_and_clears(self):
+        def script(conn):
+            begin(conn)
+            recv_type(conn, "session.keyterms")
+            recv_type(conn, "session.keyterms")
+            conn.close(1000)
+
+        with self.serving(script) as (server, client):
+            stream = self.converse(
+                client, Source(Wait()), keyterms=("Fish Audio",), silence_fill=False
+            )
+            self.d.next(stream)
+            self.d.call(stream, "set_keyterms", ("小鱼", "New York"))
+            self.d.call(stream, "set_keyterms", [])
+            assert self.read_all(stream)[1] is None
+            conn = server.stop()
+        assert conn.received[0]["keyterms"] == ["Fish Audio"]
+        assert conn.received[1:] == [
+            {"type": "session.keyterms", "keyterms": ["小鱼", "New York"]},
+            {"type": "session.keyterms", "keyterms": []},
+        ]
+
+    def test_keyterms_rejects_a_single_string(self):
+        with self.serving(lambda conn: None) as (_, client):
+            with pytest.raises(TypeError, match="keyterms"):
+                self.converse(client, Source(Wait()), keyterms="Fish Audio")
+            stream = self.converse(client, Source(Wait()))
+            with pytest.raises(TypeError, match="keyterms"):
+                self.d.call(stream, "set_keyterms", "Fish Audio")
 
     def test_session_start_sends_transcription_and_eagerness(self):
         def script(conn):
@@ -971,6 +1013,7 @@ class _DuplexTests:
         senders = [
             ("reply_text", ("r1", "Hi")),
             ("cancel_reply", ("r1",)),
+            ("set_keyterms", ([],)),
             ("pause_listening", ()),
             ("resume_listening", ()),
         ]

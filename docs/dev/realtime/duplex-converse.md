@@ -17,6 +17,7 @@ One call opens the session and returns one stream object: iterate it for server 
 | `audio.noise_cancellation` | bool | no | server: false |
 | `voice.reference_id` | string, 1 to 128 characters (AsyncAPI) | yes, when `voice` is given | server's default voice |
 | `language` | `en zh ja es pt fr de ko` | no | server: `en` |
+| `keyterms` | list of strings to help transcribe the caller, omitted when empty | no | no hints |
 | `turns.eager`, `turns.backchannel`, `turns.interim`, `turns.speech_started` | bool | no | server: false |
 | `turns.transcription` | bool (`false` for audio-only turn detection) | no | server: true |
 | `turns.eagerness` | `"default"` or `"low"`, only with `turns.transcription` set to `false` | no | server default |
@@ -25,7 +26,9 @@ One call opens the session and returns one stream object: iterate it for server 
 | `playback.delay_ms` | int, 0 to 2000 | no | server: 0 |
 | `session_ending` | bool | no | server: false |
 
-A missing `audio.encoding` or `audio.sample_rate` is refused before connecting. Python also refuses, at the call, a value outside the lists of its five literal settings (encoding, sample rate, language, own speech, eagerness), because pydantic checks them; TypeScript and Go check no values. Nothing else is checked locally (not the `mulaw` rate, not ID lengths); the server refuses what it does not take.
+The server accepts up to 100 keyterms. It trims and collapses whitespace, then keeps the first occurrence of each term in order. Each term must have 1 to 32 Unicode characters after normalization. ASCII control characters and `<` are forbidden. The same rules apply to updates.
+
+A missing `audio.encoding` or `audio.sample_rate` is refused before connecting. Python also refuses, at the call, a value outside the lists of its five literal settings (encoding, sample rate, language, own speech, eagerness), because pydantic checks them; TypeScript and Go check no values. Python also rejects a single string in place of a sequence of keyterms. The server checks term limits, the `mulaw` rate and ID lengths.
 
 Besides the protocol fields, the call takes the audio source, the silence-fill switch (on by default, see below) and the language's usual connection options. There is no model parameter: the path selects `live-3`, and the SDK sends no `model` header. A `model` among the caller's extra handshake headers is dropped, as on every WebSocket handshake.
 
@@ -35,6 +38,7 @@ Besides the protocol fields, the call takes the audio source, the silence-fill s
 | --- | --- | --- |
 | reply text | `reply.text` | `reply_id` (1 to 64 characters, AsyncAPI), `text`; optional `for`, `flush`, `last` |
 | cancel reply | `reply.cancel` | `reply_id` |
+| replace transcription hints | `session.keyterms` | `keyterms` (list of strings, required). Send `[]` to clear all hints. |
 | pause listening | `listen.pause` | none |
 | resume listening | `listen.resume` | none |
 | close | WebSocket close 1000 | none |
@@ -148,16 +152,17 @@ Microphones, speakers, playback buffers, resampling and codec conversion. LLM ca
 
 | | Python | TypeScript | Go |
 | --- | --- | --- | --- |
-| Entry point | `client.duplex.converse(audio_stream, *, audio, voice=None, language=None, turns=None, own_speech=None, backchannel=None, playback=None, session_ending=None, silence_fill=True, ws_options=None)` on `FishAudio` and `AsyncFishAudio` | `client.duplex.converse(request, audioStream, requestOptions?)` | `client.Duplex.Converse(ctx, audio, params, opts)` |
+| Entry point | `client.duplex.converse(audio_stream, *, audio, voice=None, language=None, keyterms=None, turns=None, own_speech=None, backchannel=None, playback=None, session_ending=None, silence_fill=True, ws_options=None)` on `FishAudio` and `AsyncFishAudio` | `client.duplex.converse(request, audioStream, requestOptions?)` | `client.Duplex.Converse(ctx, audio, params, opts)` |
 | Resource class | `DuplexClient`, `AsyncDuplexClient` | `DuplexClient` | `*DuplexService` |
 | Returns | `DuplexStream`, `AsyncDuplexStream`; the connection opens on the first iteration | `DuplexStream` at once; connecting starts at once, errors arrive through iteration | `(*DuplexStream, error)` once `session.started` has arrived; a refusal or a startup `DuplexError` is returned here |
 | Audio source | `Iterable[bytes]` read on a background thread; `AsyncIterable[bytes]` read in a task | `Iterable` or `AsyncIterable` of `ArrayBufferView \| ArrayBuffer` | `<-chan []byte`; close it to end; select on `Done()` next to each send. `Done() <-chan struct{}` is closed once the session has ended, for any reason, and the SDK has stopped reading the channel; from then on nothing reads it, and events received before the end may still wait for `Next` |
-| Settings | keyword arguments; nested pydantic models `DuplexAudioConfig`, `DuplexVoice`, `DuplexTurns`, `DuplexBackchannel`, `DuplexPlayback` (extra fields forbidden); literals `DuplexEncoding`, `DuplexSampleRate`, `DuplexLanguage`, `DuplexOwnSpeech`, `DuplexEagerness`, checked by pydantic as the STT settings are | `DuplexRequest` with the same nested types, wire names in snake_case; the same five names as closed string or number unions | `*DuplexParams` with `Audio DuplexAudioConfig`, `Voice *DuplexVoice`, `Language string`, `Turns *DuplexTurns`, `OwnSpeech DuplexOwnSpeech`, `Backchannel *DuplexBackchannel`, `Playback *DuplexPlayback`, `SessionEnding bool`; `DuplexEncoding` constants `DuplexEncodingPCMS16LE`, `DuplexEncodingMulaw`; `DuplexOwnSpeech` constants `DuplexOwnSpeechNatural`, `DuplexOwnSpeechQuiet`; `DuplexEagerness` constants `DuplexEagernessDefault`, `DuplexEagernessLow` |
+| Settings | keyword arguments; nested pydantic models `DuplexAudioConfig`, `DuplexVoice`, `DuplexTurns`, `DuplexBackchannel`, `DuplexPlayback` (extra fields forbidden); literals `DuplexEncoding`, `DuplexSampleRate`, `DuplexLanguage`, `DuplexOwnSpeech`, `DuplexEagerness`, checked by pydantic as the STT settings are | `DuplexRequest` with the same nested types, wire names in snake_case; the same five names as closed string or number unions | `*DuplexParams` with `Audio DuplexAudioConfig`, `Voice *DuplexVoice`, `Language string`, `Keyterms []string`, `Turns *DuplexTurns`, `OwnSpeech DuplexOwnSpeech`, `Backchannel *DuplexBackchannel`, `Playback *DuplexPlayback`, `SessionEnding bool`; `DuplexEncoding` constants `DuplexEncodingPCMS16LE`, `DuplexEncodingMulaw`; `DuplexOwnSpeech` constants `DuplexOwnSpeechNatural`, `DuplexOwnSpeechQuiet`; `DuplexEagerness` constants `DuplexEagernessDefault`, `DuplexEagernessLow` |
 | Left out | `None` | `undefined` | the zero value: nothing is lost, because every zero value is the API default or not a valid value; `Transcription` is a pointer, `nil` when left out, so that `false` can be sent |
 | Missing `encoding` or `sample_rate` | `TypeError` or pydantic `ValidationError` at the call | the stream fails with `DuplexError` before connecting | `Converse` returns an error before dialling; `params == nil` too |
 | Silence fill off | `silence_fill=False` | `silenceFill: false` in `DuplexRequestOptions`, which extends the shared request options; the shared type gets no Duplex field | `DuplexParams.DisableSilenceFill bool`, not a wire field; the shared `WebSocketOptions` gets no Duplex field |
 | Connection options | `ws_options: WebSocketOptions` | `requestOptions`: `abortSignal`, `timeoutInSeconds` (connect and handshake, default 30), `headers` | `opts *WebSocketOptions` |
 | Reply text | `reply_text(reply_id, text, *, for_=None, flush=False, last=False)` | `replyText(replyId, text, options?: DuplexReplyTextOptions)` with `for`, `flush`, `last` | `ReplyText(replyID, text string, opts *DuplexReplyTextOptions) error` with `For string`, `Flush`, `Last bool` |
+| Replace keyterms | `set_keyterms(keyterms: Sequence[str])`, async as a coroutine | `setKeyterms(keyterms: string[]): Promise<void>` | `SetKeyterms(ctx context.Context, keyterms []string) error`. A nil slice also clears. The context can cancel the wait for the writer to accept the frame. |
 | Other senders | `cancel_reply(reply_id)`, `pause_listening()`, `resume_listening()`; async: the same as coroutines | `cancelReply(replyId)`, `pauseListening()`, `resumeListening()`, each `Promise<void>`, resolved once handed to the connection | `CancelReply(replyID string) error`, `PauseListening() error`, `ResumeListening() error` |
 | Close | `close()`; async `aclose()`; leaving `with` / `async with` (a bare `break` does not close) | `close(): Promise<void>`; leaving `for await` | `Close() error`; `defer stream.Close()` (a `break` does not close) |
 | Reading | `for event in stream`; async `async for` | `for await (const event of stream)` | `for stream.Next() { stream.Event() }`, then `stream.Err()` |
@@ -182,7 +187,9 @@ Tests use a fake server. The fixtures are the AsyncAPI examples and frames from 
 
 | Test (Python name) | Checks | Q |
 | --- | --- | --- |
-| `test_session_start_is_the_first_frame_with_only_given_fields` | first frame; exact map; nested object with nothing to send left out; no `model` header, an extra `model` header dropped | |
+| `test_session_start_is_the_first_frame_with_only_given_fields` | first frame; exact map including keyterms when set; nested object with nothing to send left out; no `model` header, an extra `model` header dropped | |
+| `test_session_start_omits_empty_keyterms` | empty or absent keyterms omitted (TypeScript and Go cover this in the first test above) |
+| `test_set_keyterms_replaces_and_clears` | replacement and explicit empty array in order, including Go's nil slice and a cancelled update |
 | `test_session_start_sends_transcription_and_eagerness` | `transcription: false`, `eagerness: "low"`, `eager: true` sent together; `transcription` left out sends no key (Go: `nil`; `Bool(true)` sends `true`) | |
 | `test_missing_audio_format_is_refused_before_connecting` | encoding, sample rate | 7 |
 | `test_listed_values_are_checked_only_in_python` | Python: a value outside a literal refused at the call; TypeScript, Go: sent as given (including `eagerness: "medium"` and `mulaw` at 16000) | 7 |
