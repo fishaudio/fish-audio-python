@@ -18,12 +18,14 @@ One call opens the session and returns one stream object: iterate it for server 
 | `voice.reference_id` | string, 1 to 128 characters (AsyncAPI) | yes, when `voice` is given | server's default voice |
 | `language` | `en zh ja es pt fr de ko` | no | server: `en` |
 | `turns.eager`, `turns.backchannel`, `turns.interim`, `turns.speech_started` | bool | no | server: false |
+| `turns.transcription` | bool (`false` for audio-only turn detection) | no | server: true |
+| `turns.eagerness` | `"default"` or `"low"`, only with `turns.transcription` set to `false` | no | server default |
 | `own_speech` | `"natural"` or `"quiet"` | no | server: `natural` |
 | `backchannel.strength` | int, 1 to 10 | no | server default |
 | `playback.delay_ms` | int, 0 to 2000 | no | server: 0 |
 | `session_ending` | bool | no | server: false |
 
-A missing `audio.encoding` or `audio.sample_rate` is refused before connecting. Python also refuses, at the call, a value outside the lists of its four literal settings (encoding, sample rate, language, own speech), because pydantic checks them; TypeScript and Go check no values. Nothing else is checked locally (not the `mulaw` rate, not ID lengths); the server refuses what it does not take.
+A missing `audio.encoding` or `audio.sample_rate` is refused before connecting. Python also refuses, at the call, a value outside the lists of its five literal settings (encoding, sample rate, language, own speech, eagerness), because pydantic checks them; TypeScript and Go check no values. Nothing else is checked locally (not the `mulaw` rate, not ID lengths); the server refuses what it does not take.
 
 Besides the protocol fields, the call takes the audio source, the silence-fill switch (on by default, see below) and the language's usual connection options. There is no model parameter: the path selects `live-3`, and the SDK sends no `model` header. A `model` among the caller's extra handshake headers is dropped, as on every WebSocket handshake.
 
@@ -61,17 +63,19 @@ Besides the protocol fields, the call takes the audio source, the silence-fill s
 
 Every event has `seq` (int). A field marked `?` may be left out by the server, and `| null` means it may also be null; both read as "none" (see Language differences). The values listed for a string field are documentation only; another value passes through unchanged.
 
+With transcription off, `turn.eager` and `turn.committed` give caller audio offsets in place of a transcript. Their `text` and `language` are null, as is `text` on `turn.backchannel`, and `turn.interim` is not sent. Offsets count milliseconds from the first sample of all caller audio sent, including silence the SDK adds. With transcription on, the offsets are null. `at_ms` on `turn.speech_started` stays on the session's output clock; the offsets count caller audio. To slice your own audio, turn off silence fill and send any silence yourself: your code never sees the silence the SDK adds.
+
 | Wire `type` | Event type | Fields |
 | --- | --- | --- |
 | `session.started` | `DuplexSessionStartedEvent` | `session_id` string; `limits` DuplexLimits; `text_rules` DuplexTextRules; `audio` DuplexStartedAudio; `noise_cancellation` DuplexNoiseCancellation |
 | `audio` | `DuplexAudioEvent` | `data` bytes (PCM s16le mono at `output_sample_rate`) |
-| `turn.eager` | `DuplexTurnEagerEvent` | `eager_id`, `turn_id`, `text` string; `language?` string \| null; `agent` DuplexAgentSnapshot |
+| `turn.eager` | `DuplexTurnEagerEvent` | `eager_id`, `turn_id` string; `text` string \| null; `language?` string \| null; `audio_start_ms?`, `audio_end_ms?` int \| null; `agent` DuplexAgentSnapshot |
 | `turn.resumed` | `DuplexTurnResumedEvent` | `eager_id` string |
-| `turn.committed` | `DuplexTurnCommittedEvent` | `turn_id`, `text` string; `language?` string \| null; `kind` string (`turn`, `aside`); `approved_eager_id?` string \| null; `lead_ms?` int \| null; `agent` DuplexAgentSnapshot |
+| `turn.committed` | `DuplexTurnCommittedEvent` | `turn_id` string; `text` string \| null; `language?` string \| null; `audio_start_ms?`, `audio_end_ms?` int \| null; `kind` string (`turn`, `aside`); `approved_eager_id?` string \| null; `lead_ms?` int \| null; `agent` DuplexAgentSnapshot |
 | `turn.dropped` | `DuplexTurnDroppedEvent` | `turn_id` string; `reason` string (`nonuser`, `filler`, `backchannel`, `echo`, `no_commit`, `asr_lost`); `agent` DuplexAgentSnapshot |
-| `turn.backchannel` | `DuplexTurnBackchannelEvent` | `text` string; `at_ms` int |
+| `turn.backchannel` | `DuplexTurnBackchannelEvent` | `text` string \| null; `at_ms` int |
 | `turn.interim` | `DuplexTurnInterimEvent` | `turn_id`, `text` string; `language?` string \| null |
-| `turn.speech_started` | `DuplexTurnSpeechStartedEvent` | `turn_id` string; `at_ms` int |
+| `turn.speech_started` | `DuplexTurnSpeechStartedEvent` | `turn_id` string; `at_ms` int; `audio_start_ms?` int \| null |
 | `turn.speech_ended` | `DuplexTurnSpeechEndedEvent` | `turn_id` string |
 | `reply.started` | `DuplexReplyStartedEvent` | `reply_id` string; `at_ms` int |
 | `reply.progress` | `DuplexReplyProgressEvent` | `reply_id` string; `spoken_chars` int; `basis` string (`aligned`, `estimated`) |
@@ -148,8 +152,8 @@ Microphones, speakers, playback buffers, resampling and codec conversion. LLM ca
 | Resource class | `DuplexClient`, `AsyncDuplexClient` | `DuplexClient` | `*DuplexService` |
 | Returns | `DuplexStream`, `AsyncDuplexStream`; the connection opens on the first iteration | `DuplexStream` at once; connecting starts at once, errors arrive through iteration | `(*DuplexStream, error)` once `session.started` has arrived; a refusal or a startup `DuplexError` is returned here |
 | Audio source | `Iterable[bytes]` read on a background thread; `AsyncIterable[bytes]` read in a task | `Iterable` or `AsyncIterable` of `ArrayBufferView \| ArrayBuffer` | `<-chan []byte`; close it to end; select on `Done()` next to each send. `Done() <-chan struct{}` is closed once the session has ended, for any reason, and the SDK has stopped reading the channel; from then on nothing reads it, and events received before the end may still wait for `Next` |
-| Settings | keyword arguments; nested pydantic models `DuplexAudioConfig`, `DuplexVoice`, `DuplexTurns`, `DuplexBackchannel`, `DuplexPlayback` (extra fields forbidden); literals `DuplexEncoding`, `DuplexSampleRate`, `DuplexLanguage`, `DuplexOwnSpeech`, checked by pydantic as the STT settings are | `DuplexRequest` with the same nested types, wire names in snake_case; the same four names as closed string or number unions | `*DuplexParams` with `Audio DuplexAudioConfig`, `Voice *DuplexVoice`, `Language string`, `Turns *DuplexTurns`, `OwnSpeech DuplexOwnSpeech`, `Backchannel *DuplexBackchannel`, `Playback *DuplexPlayback`, `SessionEnding bool`; `DuplexEncoding` constants `DuplexEncodingPCMS16LE`, `DuplexEncodingMulaw`; `DuplexOwnSpeech` constants `DuplexOwnSpeechNatural`, `DuplexOwnSpeechQuiet` |
-| Left out | `None` | `undefined` | the zero value: nothing is lost, because every zero value is the API default or not a valid value |
+| Settings | keyword arguments; nested pydantic models `DuplexAudioConfig`, `DuplexVoice`, `DuplexTurns`, `DuplexBackchannel`, `DuplexPlayback` (extra fields forbidden); literals `DuplexEncoding`, `DuplexSampleRate`, `DuplexLanguage`, `DuplexOwnSpeech`, `DuplexEagerness`, checked by pydantic as the STT settings are | `DuplexRequest` with the same nested types, wire names in snake_case; the same five names as closed string or number unions | `*DuplexParams` with `Audio DuplexAudioConfig`, `Voice *DuplexVoice`, `Language string`, `Turns *DuplexTurns`, `OwnSpeech DuplexOwnSpeech`, `Backchannel *DuplexBackchannel`, `Playback *DuplexPlayback`, `SessionEnding bool`; `DuplexEncoding` constants `DuplexEncodingPCMS16LE`, `DuplexEncodingMulaw`; `DuplexOwnSpeech` constants `DuplexOwnSpeechNatural`, `DuplexOwnSpeechQuiet`; `DuplexEagerness` constants `DuplexEagernessDefault`, `DuplexEagernessLow` |
+| Left out | `None` | `undefined` | the zero value: nothing is lost, because every zero value is the API default or not a valid value; `Transcription` is a pointer, `nil` when left out, so that `false` can be sent |
 | Missing `encoding` or `sample_rate` | `TypeError` or pydantic `ValidationError` at the call | the stream fails with `DuplexError` before connecting | `Converse` returns an error before dialling; `params == nil` too |
 | Silence fill off | `silence_fill=False` | `silenceFill: false` in `DuplexRequestOptions`, which extends the shared request options; the shared type gets no Duplex field | `DuplexParams.DisableSilenceFill bool`, not a wire field; the shared `WebSocketOptions` gets no Duplex field |
 | Connection options | `ws_options: WebSocketOptions` | `requestOptions`: `abortSignal`, `timeoutInSeconds` (connect and handshake, default 30), `headers` | `opts *WebSocketOptions` |
@@ -160,7 +164,7 @@ Microphones, speakers, playback buffers, resampling and codec conversion. LLM ca
 | Event field names | wire names | wire names (snake_case) | CamelCase with Go initialisms: `eager_id` → `EagerID`, `lead_ms` → `LeadMS`, `in_s` → `InS`, `max_session_s` → `MaxSessionS`, `ack_in_t` → `AckInT`, `data` → `Data []byte` |
 | Event types | pydantic models; `type` a `Literal`; `DuplexEvent` a `Union` | interfaces with a literal `type`; `DuplexEvent` a union; listed string values as `"a" \| "b" \| (string & {})` | structs; `DuplexEvent` an interface with `EventType() string` (the wire type) |
 | Unknown event | `DuplexUnknownEvent`: `type: Literal["unknown"]`, `wire_type: str`, `raw: dict[str, Any]` (the whole map). The `type` is the literal `"unknown"`, not the wire type: a `type` of any string would match every `event.type` check and stop the known types from narrowing | `DuplexUnknownEvent`: `type: "unknown"`, `wire_type: string`, `raw: Record<string, unknown>`, for the same reason with `switch (event.type)` | `*DuplexUnknownEvent`: `Type string`, `Raw map[string]any`; `EventType()` returns `Type` |
-| A field left out or null | `None` | left out: absent; null: `null` | a pointer only where the zero value is a real value: `AckInT *bool`, `NoiseCancellation.On *bool`, `NoiseCancellation.DelayMS *int`, `LeadMS *int`, `AudioEndMS *int`; elsewhere the zero value means left out or null |
+| A field left out or null | `None` | left out: absent; null: `null` | a pointer only where the zero value is a real value: `AckInT *bool`, `NoiseCancellation.On *bool`, `NoiseCancellation.DelayMS *int`, `LeadMS *int`, `AudioStartMS *int`, `AudioEndMS *int`, `Transcription *bool`. Elsewhere the zero value means left out or null, so `Text` is empty when transcription is off |
 | Unknown fields | kept on the model (`extra="allow"`, in `model_extra`) | present on the object at runtime, not in the type | dropped |
 | Field checks on known events | pydantic: wrong type or missing required field → `DuplexError` | none at runtime | msgpack: wrong type → `*DuplexError`; a missing field keeps its zero value |
 | `DuplexError` | `DuplexError(WebSocketError)`: `code`, `message`, `recoverable`, `close_code`, `session_id` (each `Optional`), and the handshake's trace id as on `ASRRealtimeError` | `DuplexError extends FishAudioError`: `code?`, `message`, `recoverable?`, `closeCode?`, `sessionId?`, `rawResponse`, `cause` | `*DuplexError`: `Code string`, `Message string`, `Recoverable *bool`, `CloseCode int` (0: none), `SessionID string`; implements `FishAudioError` |
@@ -179,8 +183,9 @@ Tests use a fake server. The fixtures are the AsyncAPI examples and frames from 
 | Test (Python name) | Checks | Q |
 | --- | --- | --- |
 | `test_session_start_is_the_first_frame_with_only_given_fields` | first frame; exact map; nested object with nothing to send left out; no `model` header, an extra `model` header dropped | |
+| `test_session_start_sends_transcription_and_eagerness` | `transcription: false`, `eagerness: "low"`, `eager: true` sent together; `transcription` left out sends no key (Go: `nil`; `Bool(true)` sends `true`) | |
 | `test_missing_audio_format_is_refused_before_connecting` | encoding, sample rate | 7 |
-| `test_listed_values_are_checked_only_in_python` | Python: a value outside a literal refused at the call; TypeScript, Go: sent as given (`mulaw` at 16000 included) | 7 |
+| `test_listed_values_are_checked_only_in_python` | Python: a value outside a literal refused at the call; TypeScript, Go: sent as given (including `eagerness: "medium"` and `mulaw` at 16000) | 7 |
 | `test_no_audio_before_session_started` | the source is not read before it | 3 |
 | `test_session_started_timeout` | 30 s bound, `DuplexError`, nothing left running | 3, 8 |
 | `test_close_before_session_started_is_an_error` | server close 1000 and 4400 before it → `DuplexError` with the close code; caller close or cancel before it → no `DuplexError` | 3 |
@@ -191,7 +196,8 @@ Tests use a fake server. The fixtures are the AsyncAPI examples and frames from 
 | `test_oversize_audio_chunk_ends_the_session` | `DuplexError`, close 1000, source stopped | 5, 7 |
 | `test_senders_raise_when_the_session_is_not_open` | before start, after end | |
 | `test_every_server_event_decodes_into_its_type` | all 17 types, every field | |
-| `test_omitted_and_null_fields_are_none` | `lead_ms`, `approved_eager_id`, `language`, `reason`, `by`, `audio_end_ms`, `agent.reply_id`, `lane`, limits | 6 |
+| `test_audio_only_turn_events_decode` | AsyncAPI eager and committed examples, backchannel and speech start, null transcripts and caller audio offsets | |
+| `test_omitted_and_null_fields_are_none` | null `text`, `lead_ms`, `approved_eager_id`, `language`, `reason`, `by`, `audio_start_ms`, `audio_end_ms`, `agent.reply_id`, `lane`, limits | 6 |
 | `test_unknown_event_type_is_yielded_as_unknown` | wire type and whole map kept, in order among known events; Python, TypeScript: `type` is `"unknown"` and the wire type is in `wire_type`; TypeScript: `switch (event.type)` still narrows known types (type-level check) | 6 |
 | `test_text_and_non_map_frames_are_skipped` | text frame, non-map bytes, map without a string `type` | |
 | `test_unknown_fields` | Python kept, TypeScript present, Go dropped | 6 |

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import typing
@@ -176,11 +177,12 @@ class StreamIOCall(Generic[P]):
     ) -> Generator[bytes, None, None]:
         return self._syncable(self.this, *args, **kwargs)
 
-    async def awaitable(
+    def awaitable(
         self, *args: P.args, **kwargs: P.kwargs
     ) -> AsyncGenerator[bytes, None]:
-        async for chunk in self._awaitable(self.this, *args, **kwargs):
-            yield chunk
+        # The stream itself, not a wrapper around it: closing what the caller
+        # holds closes the response at once.
+        return self._awaitable(self.this, *args, **kwargs)
 
 
 class StreamIOCallDescriptor(Generic[P]):
@@ -267,22 +269,33 @@ def convert_stream(
 
         request = self._async_client.build_request(**dataclasses.asdict(request))
         resp = await self._async_client.send(request, stream=True)
-        self._try_raise_http_exception(resp)
+        # Closed on every way out: an error status, the end of the body, and a
+        # caller that stops iterating early. Else the connection is held.
         try:
-            g.send(resp)
-        except StopIteration as exc:
-            generator: Generator[bytes, bytes, None] = exc.value
-            next(generator)
             try:
-                async for chunk in resp.aiter_bytes():
-                    yield generator.send(chunk)
-                yield generator.send(b"")
-            except StopIteration:
-                return
-            finally:
-                generator.close()
+                self._try_raise_http_exception(resp)
+            except BaseException:
+                # Closed here, so that a failing close cannot hide the API error.
+                with contextlib.suppress(Exception):
+                    await resp.aclose()
+                raise
+            try:
+                g.send(resp)
+            except StopIteration as exc:
+                generator: Generator[bytes, bytes, None] = exc.value
+                next(generator)
+                try:
+                    async for chunk in resp.aiter_bytes():
+                        yield generator.send(chunk)
+                    yield generator.send(b"")
+                except StopIteration:
+                    return
+                finally:
+                    generator.close()
 
-        raise RuntimeError("Generator did not stop")
+            raise RuntimeError("Generator did not stop")
+        finally:
+            await resp.aclose()
 
     def sync_wrapper(
         self: RemoteCall, *args: P.args, **kwargs: P.kwargs
@@ -292,21 +305,32 @@ def convert_stream(
 
         request = self._sync_client.build_request(**dataclasses.asdict(request))
         resp = self._sync_client.send(request, stream=True)
-        self._try_raise_http_exception(resp)
+        # Closed on every way out: an error status, the end of the body, and a
+        # caller that stops iterating early. Else the connection is held.
         try:
-            g.send(resp)
-        except StopIteration as exc:
             try:
-                generator: Generator[bytes, bytes, None] = exc.value
-                next(generator)
-                for chunk in resp.iter_bytes():
-                    yield generator.send(chunk)
-                yield generator.send(b"")
-            except StopIteration:
-                return
-            finally:
-                generator.close()
+                self._try_raise_http_exception(resp)
+            except BaseException:
+                # Closed here, so that a failing close cannot hide the API error.
+                with contextlib.suppress(Exception):
+                    resp.close()
+                raise
+            try:
+                g.send(resp)
+            except StopIteration as exc:
+                try:
+                    generator: Generator[bytes, bytes, None] = exc.value
+                    next(generator)
+                    for chunk in resp.iter_bytes():
+                        yield generator.send(chunk)
+                    yield generator.send(b"")
+                except StopIteration:
+                    return
+                finally:
+                    generator.close()
 
-        raise RuntimeError("Generator did not stop")
+            raise RuntimeError("Generator did not stop")
+        finally:
+            resp.close()
 
     return StreamIOCallDescriptor(async_wrapper, sync_wrapper)
