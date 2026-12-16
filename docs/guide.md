@@ -528,8 +528,8 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | Read conversations and recordings, listen in, hang up | `sessions.list`, `sessions.get`, `sessions.get_recording`, `sessions.listen`, `sessions.end` |
 | Delete 1 to 100 sessions at once | `sessions.delete(session_ids=[...])` |
 | Call a phone number, or be called | `calls.create`, `phone_numbers`, `whatsapp_accounts` |
-| Run an outbound campaign and manage its contacts | `campaigns`, `campaigns.contacts` |
-| Download a campaign's contacts as a CSV string | `campaigns.export` |
+| Run an outbound campaign and manage its contacts (Beta) | `campaigns`, `campaigns.contacts` |
+| Download a campaign's contacts as a CSV string (Beta) | `campaigns.export` |
 | Manage the workspace do-not-call list | `do_not_call.list`, `do_not_call.add`, `do_not_call.remove`, `do_not_call.delete` |
 
 What the docs call a conversation is a `session` here. `sessions.create` returns the token that the browser SDK takes.
