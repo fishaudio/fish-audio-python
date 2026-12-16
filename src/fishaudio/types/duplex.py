@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 DuplexEncoding = Literal["pcm_s16le", "mulaw"]
 DuplexSampleRate = Literal[8000, 16000, 24000, 44100, 48000]
 DuplexLanguage = Literal["en", "zh", "ja", "es", "pt", "fr", "de", "ko"]
+DuplexEagerness = Literal["default", "low"]
 DuplexOwnSpeech = Literal["natural", "quiet"]
 
 
@@ -53,7 +54,15 @@ class DuplexVoice(_Settings):
 
 
 class DuplexTurns(_Settings):
-    """Which turn events the server sends. Each is False on the server unless set.
+    """Turn detection and transcription.
+
+    The server defaults each flag to False except ``transcription``, which
+    defaults to True.
+
+    In audio-only mode, ``audio_start_ms`` and ``audio_end_ms`` measure
+    milliseconds from the first input sample. They include every audio frame
+    the SDK sends, including any silence it adds. To slice your own audio,
+    pass ``silence_fill=False`` to ``converse`` or keep a copy of every frame sent.
 
     Attributes:
         eager: ``turn.eager`` and ``turn.resumed``, to start your reply during
@@ -62,12 +71,17 @@ class DuplexTurns(_Settings):
             the agent speaks
         interim: ``turn.interim`` drafts of the caller's words, for captions
         speech_started: ``turn.speech_started`` and ``turn.speech_ended``
+        transcription: Set to False for audio-only turn detection
+        eagerness: Only with ``transcription=False``. "low" waits longer than
+            "default" before ending a turn
     """
 
     eager: Optional[bool] = None
     backchannel: Optional[bool] = None
     interim: Optional[bool] = None
     speech_started: Optional[bool] = None
+    transcription: Optional[bool] = None
+    eagerness: Optional[DuplexEagerness] = None
 
 
 class DuplexBackchannel(_Settings):
@@ -193,8 +207,10 @@ class DuplexTurnEagerEvent(_Event):
     type: Literal["turn.eager"] = "turn.eager"
     eager_id: str
     turn_id: str
-    text: str
+    text: Optional[str]
     language: Optional[str] = None
+    audio_start_ms: Optional[int] = None
+    audio_end_ms: Optional[int] = None
     agent: DuplexAgentSnapshot
 
 
@@ -217,8 +233,10 @@ class DuplexTurnCommittedEvent(_Event):
 
     type: Literal["turn.committed"] = "turn.committed"
     turn_id: str
-    text: str
+    text: Optional[str]
     language: Optional[str] = None
+    audio_start_ms: Optional[int] = None
+    audio_end_ms: Optional[int] = None
     kind: str
     approved_eager_id: Optional[str] = None
     lead_ms: Optional[int] = None
@@ -242,7 +260,7 @@ class DuplexTurnBackchannelEvent(_Event):
     """The caller acknowledged the agent ("mm-hm") while it spoke."""
 
     type: Literal["turn.backchannel"] = "turn.backchannel"
-    text: str
+    text: Optional[str]
     at_ms: int
 
 
@@ -261,6 +279,7 @@ class DuplexTurnSpeechStartedEvent(_Event):
     type: Literal["turn.speech_started"] = "turn.speech_started"
     turn_id: str
     at_ms: int
+    audio_start_ms: Optional[int] = None
 
 
 class DuplexTurnSpeechEndedEvent(_Event):

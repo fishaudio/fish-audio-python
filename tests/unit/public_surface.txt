@@ -212,6 +212,8 @@ class fishaudio.DuplexTurns
   field backchannel: Optional[bool] = None
   field interim: Optional[bool] = None
   field speech_started: Optional[bool] = None
+  field transcription: Optional[bool] = None
+  field eagerness: Optional[Literal['default', 'low']] = None
 
 class fishaudio.DuplexVoice
   field reference_id: str
@@ -590,6 +592,8 @@ class fishaudio.types.DuplexAudioEvent
 
 fishaudio.types.DuplexBackchannel is fishaudio.DuplexBackchannel
 
+fishaudio.types.DuplexEagerness = Literal['default', 'low']
+
 fishaudio.types.DuplexEncoding = Literal['pcm_s16le', 'mulaw']
 
 class fishaudio.types.DuplexErrorEvent
@@ -684,15 +688,17 @@ class fishaudio.types.DuplexTextRules
 class fishaudio.types.DuplexTurnBackchannelEvent
   field seq: int
   field type: Literal['turn.backchannel'] = 'turn.backchannel'
-  field text: str
+  field text: Optional[str]
   field at_ms: int
 
 class fishaudio.types.DuplexTurnCommittedEvent
   field seq: int
   field type: Literal['turn.committed'] = 'turn.committed'
   field turn_id: str
-  field text: str
+  field text: Optional[str]
   field language: Optional[str] = None
+  field audio_start_ms: Optional[int] = None
+  field audio_end_ms: Optional[int] = None
   field kind: str
   field approved_eager_id: Optional[str] = None
   field lead_ms: Optional[int] = None
@@ -710,8 +716,10 @@ class fishaudio.types.DuplexTurnEagerEvent
   field type: Literal['turn.eager'] = 'turn.eager'
   field eager_id: str
   field turn_id: str
-  field text: str
+  field text: Optional[str]
   field language: Optional[str] = None
+  field audio_start_ms: Optional[int] = None
+  field audio_end_ms: Optional[int] = None
   field agent: DuplexAgentSnapshot
 
 class fishaudio.types.DuplexTurnInterimEvent
@@ -736,6 +744,7 @@ class fishaudio.types.DuplexTurnSpeechStartedEvent
   field type: Literal['turn.speech_started'] = 'turn.speech_started'
   field turn_id: str
   field at_ms: int
+  field audio_start_ms: Optional[int] = None
 
 fishaudio.types.DuplexTurns is fishaudio.DuplexTurns
 

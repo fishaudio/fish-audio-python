@@ -104,6 +104,8 @@ EVENTS = [
             "turn_id": "t_01",
             "text": "Can I get a burger meal",
             "language": "en",
+            "audio_start_ms": None,
+            "audio_end_ms": None,
             "agent": AGENT,
         },
     ),
@@ -116,6 +118,8 @@ EVENTS = [
             "turn_id": "t_01",
             "text": "Can I get a burger meal",
             "language": "en",
+            "audio_start_ms": None,
+            "audio_end_ms": None,
             "kind": "turn",
             "approved_eager_id": "e_01",
             "lead_ms": 280,
@@ -153,7 +157,13 @@ EVENTS = [
     ),
     (
         DuplexTurnSpeechStartedEvent,
-        {"seq": 53, "type": "turn.speech_started", "turn_id": "t_03", "at_ms": 6000},
+        {
+            "seq": 53,
+            "type": "turn.speech_started",
+            "turn_id": "t_03",
+            "at_ms": 6000,
+            "audio_start_ms": None,
+        },
     ),
     (
         DuplexTurnSpeechEndedEvent,
@@ -611,6 +621,22 @@ def wait_until(condition: Callable[[], bool], timeout: float = 5) -> bool:
     return True
 
 
+def test_transcribed_session_start_bytes_are_unchanged():
+    assert duplex._encode_session_start(duplex._SessionStart(audio=PCM_24K)) == (
+        b"\x82\xa4type\xadsession.start\xa5audio\x82\xa8encoding\xa9pcm_s16le"
+        b"\xabsample_rate\xcd]\xc0"
+    )
+    turns = DuplexTurns(
+        eager=True, backchannel=False, interim=True, speech_started=True
+    )
+    settings = duplex._SessionStart(audio=PCM_24K, turns=turns)
+    assert duplex._encode_session_start(settings) == (
+        b"\x83\xa4type\xadsession.start\xa5audio\x82\xa8encoding\xa9pcm_s16le"
+        b"\xabsample_rate\xcd]\xc0\xa5turns\x84\xa5eager\xc3\xabbackchannel\xc2"
+        b"\xa7interim\xc3\xaespeech_started\xc3"
+    )
+
+
 class _DuplexTests:
     driver_class: Any
 
@@ -714,6 +740,21 @@ class _DuplexTests:
             assert self.read_all(stream)[1] is None
             conn = server.stop()
         assert conn.received[0] == {"type": "session.start", **every}
+
+    def test_session_start_sends_transcription_and_eagerness(self):
+        def script(conn):
+            begin(conn)
+            conn.close(1000)
+
+        for turns in [
+            {"transcription": False, "eagerness": "low", "eager": True},
+            {"eager": True},
+        ]:
+            with self.serving(script) as (server, client):
+                stream = self.converse(client, Source(Wait()), turns=turns)
+                assert self.read_all(stream)[1] is None
+                conn = server.stop()
+            assert conn.received[0]["turns"] == turns
 
     def test_missing_audio_format_is_refused_before_connecting(self):
         with self.serving(lambda conn: None) as (server, client):
@@ -977,11 +1018,81 @@ class _DuplexTests:
                 if isinstance(value, pydantic.BaseModel):
                     assert value.model_extra == {}, event.type
 
+    def test_audio_only_turn_events_decode(self):
+        eager = {
+            "seq": 42,
+            "type": "turn.eager",
+            "eager_id": "e_01",
+            "turn_id": "t_01",
+            "text": None,
+            "language": None,
+            "audio_start_ms": 1920,
+            "audio_end_ms": 10720,
+            "agent": AGENT,
+        }
+        committed = {
+            "seq": 49,
+            "type": "turn.committed",
+            "turn_id": "t_01",
+            "text": None,
+            "language": None,
+            "audio_start_ms": 1920,
+            "audio_end_ms": 11200,
+            "kind": "turn",
+            "approved_eager_id": "e_01",
+            "lead_ms": 480,
+            "agent": {
+                "reply_id": "r-1-9f3a",
+                "state": "pending",
+                "heard_text": "",
+                "basis": "aligned",
+            },
+        }
+
+        def script(conn):
+            begin(conn)
+            conn.send(
+                {
+                    "seq": 41,
+                    "type": "turn.speech_started",
+                    "turn_id": "t_01",
+                    "at_ms": 2000,
+                    "audio_start_ms": 1920,
+                }
+            )
+            conn.send(eager)
+            conn.send(committed)
+            conn.send(
+                {"seq": 51, "type": "turn.backchannel", "text": None, "at_ms": 12000}
+            )
+            conn.close(1000)
+
+        with self.serving(script) as (server, client):
+            stream = self.converse(client, Source(Wait()), silence_fill=False)
+            events, error = self.read_all(stream)
+            server.stop()
+        assert error is None
+        _, speech, early, final, backchannel = events
+        assert speech.audio_start_ms == 1920
+        assert backchannel.text is None
+        for turn, end in [(early, 10720), (final, 11200)]:
+            assert turn.text is None and turn.language is None
+            assert (turn.audio_start_ms, turn.audio_end_ms) == (1920, end)
+        for event in (speech, early, final):
+            assert event.model_extra == {}
+
     def test_omitted_and_null_fields_are_none(self):
         committed = {
             k: v
             for k, v in EVENTS[3][1].items()
-            if k not in ("lead_ms", "approved_eager_id", "language")
+            if k
+            not in (
+                "lead_ms",
+                "approved_eager_id",
+                "language",
+                "audio_start_ms",
+                "audio_end_ms",
+            )
         }
         committed["agent"] = {"state": "idle", "heard_text": "", "basis": "aligned"}
         done = {
@@ -992,6 +1103,7 @@ class _DuplexTests:
         nulls = {
             **EVENTS[3][1],
             "seq": 60,
+            "text": None,
             "lead_ms": None,
             "approved_eager_id": None,
             "language": None,
@@ -1033,6 +1145,8 @@ class _DuplexTests:
         assert first.noise_cancellation.on is None
         for c in (c1, c2):
             assert (c.lead_ms, c.approved_eager_id, c.language) == (None, None, None)
+            assert c.audio_start_ms is None and c.audio_end_ms is None
+        assert c2.text is None
         assert c1.agent.reply_id is None
         for d in (d1, d2):
             assert (d.reason, d.by, d.audio_end_ms) == (None, None, None)
@@ -1314,6 +1428,11 @@ class _DuplexTests:
             ]:
                 with pytest.raises(pydantic.ValidationError):
                     client.duplex.converse(Source().sync(), **bad)
+            with pytest.raises(pydantic.ValidationError) as exc:
+                client.duplex.converse(
+                    Source().sync(), audio=PCM_24K, turns={"eagerness": "medium"}
+                )
+            assert exc.value.errors()[0]["type"] == "literal_error"
             time.sleep(0.1)
             assert server.connection is None
 
