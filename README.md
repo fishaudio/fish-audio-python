@@ -79,7 +79,7 @@ Or point it at [docs.fish.audio/llms.txt](https://docs.fish.audio/llms.txt), or 
 ```python
 import asyncio
 
-from fishaudio import AsyncFishAudio, DuplexAudioConfig, DuplexVoice
+from fishaudio import AsyncFishAudio, DuplexAudioConfig, DuplexTurns, DuplexVoice
 
 client = AsyncFishAudio()  # reads FISH_API_KEY
 
