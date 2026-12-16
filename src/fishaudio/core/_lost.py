@@ -7,6 +7,10 @@ create makes a second object, a second ``PATCH`` of an update changes nothing
 more, a second ``DELETE`` answers 404, and so on. Every write operation of the
 SDK has its tag in ``LOST``; one without a tag, and any write sent with
 ``client.request()``, gets ``OTHER``, which says only to check.
+
+The tags of the campaign, do-not-call and batch session delete writes come
+from what the API reference says of a second request; they are not yet
+tested against the live API.
 """
 
 from collections.abc import Mapping
@@ -73,7 +77,21 @@ LOST: Mapping[tuple[str, str], Lost] = {
     ("PATCH", "/v1/agent/agents/{agent_id}/versions/{version_number}"): UPDATE,
     ("POST", "/v1/agent/agents/{agent_id}/versions/{version_number}/rollback"): (OTHER),
     ("POST", "/v1/agent/phone-calls"): KEYED,
+    ("POST", "/v1/agent/campaigns"): KEYED,
+    ("PATCH", "/v1/agent/campaigns/{campaign_id}"): UPDATE,
+    ("DELETE", "/v1/agent/campaigns/{campaign_id}"): DELETE,
+    ("POST", "/v1/agent/campaigns/{campaign_id}/start"): UPDATE,
+    ("POST", "/v1/agent/campaigns/{campaign_id}/pause"): OTHER,
+    ("POST", "/v1/agent/campaigns/{campaign_id}/resume"): OTHER,
+    ("POST", "/v1/agent/campaigns/{campaign_id}/stop"): OTHER,
+    ("POST", "/v1/agent/campaigns/{campaign_id}/contacts"): UPDATE,
+    ("DELETE", "/v1/agent/campaigns/{campaign_id}/contacts/{contact_id}"): DELETE,
+    ("DELETE", "/v1/agent/campaigns/{campaign_id}/contacts"): OTHER,
+    ("POST", "/v1/agent/do-not-call"): UPDATE,
+    ("POST", "/v1/agent/do-not-call/remove"): UPDATE,
+    ("DELETE", "/v1/agent/do-not-call/{entry_id}"): DELETE,
     ("POST", "/v1/agent/sessions"): OTHER,
+    ("POST", "/v1/agent/sessions/delete"): UPDATE,
     ("POST", "/v1/agent/sessions/{session_id}/end"): OTHER,
     ("POST", "/v1/agent/sessions/{session_id}/listen"): OTHER,
     ("POST", "/v1/agent/sessions/{session_id}/analysis/rerun"): OTHER,
@@ -174,6 +192,11 @@ def note(lost: Lost, operation: str, keyed: bool) -> str:
             "it again is safe, but may bill it twice."
         )
     if lost.kind == "keyed" and keyed:
+        if operation == "POST /v1/agent/campaigns":
+            return (
+                "Send it again with the same idempotency key and body within 24 hours: "
+                "the API returns the campaign already created."
+            )
         return (
             "Send it again with the same idempotency key within 24 hours: "
             "the API places the call once per key in that time."

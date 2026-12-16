@@ -30,12 +30,14 @@ from .background_sounds import (
     AsyncAgentsBackgroundSoundsClient,
 )
 from .calls import AgentsCallsClient, AsyncAgentsCallsClient
+from .campaigns import AgentsCampaignsClient, AsyncAgentsCampaignsClient
 from .config import AgentsConfigClient, AsyncAgentsConfigClient
 from .deployments import AgentsDeploymentsClient, AsyncAgentsDeploymentsClient
 from .disclosure_clips import (
     AgentsDisclosureClipsClient,
     AsyncAgentsDisclosureClipsClient,
 )
+from .do_not_call import AgentsDoNotCallClient, AsyncAgentsDoNotCallClient
 from .integrations import AgentsIntegrationsClient, AsyncAgentsIntegrationsClient
 from .knowledge import AgentsKnowledgeClient, AsyncAgentsKnowledgeClient
 from .llm_models import AgentsLlmModelsClient, AsyncAgentsLlmModelsClient
@@ -69,6 +71,8 @@ class AgentsClient:
         self.calls = AgentsCallsClient(client_wrapper)
         self.background_sounds = AgentsBackgroundSoundsClient(client_wrapper)
         self.disclosure_clips = AgentsDisclosureClipsClient(client_wrapper)
+        self.campaigns = AgentsCampaignsClient(client_wrapper)
+        self.do_not_call = AgentsDoNotCallClient(client_wrapper)
         self.llm_models = AgentsLlmModelsClient(client_wrapper)
         self.templates = AgentsTemplatesClient(client_wrapper)
 
@@ -118,6 +122,8 @@ class AgentsClient:
         self,
         *,
         name: str,
+        expected_workspace_id: Optional[str] = OMIT,
+        import_id: Optional[str] = OMIT,
         description: str = OMIT,
         template: Optional[AgentCreateTemplateParam] = OMIT,
         config: Optional[AgentConfigPatchParam] = OMIT,
@@ -165,6 +171,13 @@ class AgentsClient:
         from the template and create them with `POST /v1/agent/tests`.
 
         Args:
+            expected_workspace_id: Guard creation against a changed default
+                workspace. A mismatch returns 409 before writing.
+            import_id: Optional random 32-character lowercase hex transfer ID. Reuse
+                for retries. Only one agent can be created for this ID per team. Replays
+                return 409. After a timeout, GET the first 32 hex digits of SHA-256 of
+                the UTF-8 string agent-import-v1:{team_id}:{import_id} as the agent ID
+                and verify the draft.
             template: Start from a published template. The agent's config is laid in
                 this order, each layer over the one before: the platform defaults, the
                 template's `config` in `template.language`, then this request's `config`
@@ -192,6 +205,8 @@ class AgentsClient:
             "POST",
             "/v1/agent/agents",
             body={
+                "expected_workspace_id": expected_workspace_id,
+                "import_id": import_id,
                 "name": name,
                 "description": description,
                 "template": template,
@@ -513,6 +528,8 @@ class AsyncAgentsClient:
         self.calls = AsyncAgentsCallsClient(client_wrapper)
         self.background_sounds = AsyncAgentsBackgroundSoundsClient(client_wrapper)
         self.disclosure_clips = AsyncAgentsDisclosureClipsClient(client_wrapper)
+        self.campaigns = AsyncAgentsCampaignsClient(client_wrapper)
+        self.do_not_call = AsyncAgentsDoNotCallClient(client_wrapper)
         self.llm_models = AsyncAgentsLlmModelsClient(client_wrapper)
         self.templates = AsyncAgentsTemplatesClient(client_wrapper)
 
@@ -562,6 +579,8 @@ class AsyncAgentsClient:
         self,
         *,
         name: str,
+        expected_workspace_id: Optional[str] = OMIT,
+        import_id: Optional[str] = OMIT,
         description: str = OMIT,
         template: Optional[AgentCreateTemplateParam] = OMIT,
         config: Optional[AgentConfigPatchParam] = OMIT,
@@ -609,6 +628,13 @@ class AsyncAgentsClient:
         from the template and create them with `POST /v1/agent/tests`.
 
         Args:
+            expected_workspace_id: Guard creation against a changed default
+                workspace. A mismatch returns 409 before writing.
+            import_id: Optional random 32-character lowercase hex transfer ID. Reuse
+                for retries. Only one agent can be created for this ID per team. Replays
+                return 409. After a timeout, GET the first 32 hex digits of SHA-256 of
+                the UTF-8 string agent-import-v1:{team_id}:{import_id} as the agent ID
+                and verify the draft.
             template: Start from a published template. The agent's config is laid in
                 this order, each layer over the one before: the platform defaults, the
                 template's `config` in `template.language`, then this request's `config`
@@ -636,6 +662,8 @@ class AsyncAgentsClient:
             "POST",
             "/v1/agent/agents",
             body={
+                "expected_workspace_id": expected_workspace_id,
+                "import_id": import_id,
                 "name": name,
                 "description": description,
                 "template": template,

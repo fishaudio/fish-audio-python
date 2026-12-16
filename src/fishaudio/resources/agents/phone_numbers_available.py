@@ -36,9 +36,10 @@ class AgentsPhoneNumbersAvailableClient:
 
         Args:
             country_code: ISO 3166-1 alpha-2 country code; `US` or `CA`.
-            area_code: Restrict to one area code, e.g. 415.
-            number_type: The managed inventory is US/CA local numbers only;
-                `toll_free` currently returns 400.
+            area_code: Restrict to one area code, e.g. 415. With `toll_free`, one of
+                the toll-free prefixes 800, 833, 844, 855, 866, 877 and 888.
+            number_type: `local` or `toll_free`. A toll-free number has a higher
+                monthly price and a higher per-minute rate on the calls it receives.
             provider: Inventory to search. Only the managed `twilio` inventory
                 (call-transfer support) is available; the parameter is kept so importing
                 your own numbers can extend it later.
@@ -80,9 +81,10 @@ class AsyncAgentsPhoneNumbersAvailableClient:
 
         Args:
             country_code: ISO 3166-1 alpha-2 country code; `US` or `CA`.
-            area_code: Restrict to one area code, e.g. 415.
-            number_type: The managed inventory is US/CA local numbers only;
-                `toll_free` currently returns 400.
+            area_code: Restrict to one area code, e.g. 415. With `toll_free`, one of
+                the toll-free prefixes 800, 833, 844, 855, 866, 877 and 888.
+            number_type: `local` or `toll_free`. A toll-free number has a higher
+                monthly price and a higher per-minute rate on the calls it receives.
             provider: Inventory to search. Only the managed `twilio` inventory
                 (call-transfer support) is available; the parameter is kept so importing
                 your own numbers can extend it later.

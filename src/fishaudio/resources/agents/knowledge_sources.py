@@ -95,14 +95,15 @@ class AgentsKnowledgeSourcesClient:
 
         With `agent_id` it creates a private knowledge source of that agent and mounts
         it on the agent's draft, so there is nothing to attach afterwards; publish the
-        agent to put it live. It cannot be combined with a folder.
+        agent to put it live. Private sources cannot go in a folder. Omit `folder_id`,
+        pass `root`, or pass an empty string.
 
         Args:
-            folder_id: Put the source in this knowledge folder, which must be in the
-                workspace the source is created in (your default workspace). Omit it, or
-                send `root` (or an empty value), to create it outside any folder. 404 if
-                the folder does not exist there. Not allowed together with `agent_id`: a
-                private knowledge source cannot be in a folder (400).
+            folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
+                `folder_id`, pass `root`, or pass an empty string to leave the source
+                outside any folder. For a shared source, you can pass a folder ID from
+                your default workspace. If the folder does not exist there, the request
+                returns 404.
             agent_id: Create the source as a private knowledge source of this agent,
                 in the agent's own workspace: it is appended to the agent's draft
                 `knowledge_base.knowledge_source_ids` and the draft's
@@ -135,9 +136,9 @@ class AgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Fetch one knowledge source including its full text content and current revision
-        number. Any id in an agent's config can be read here, whether the source is
-        shared or private to the agent.
+        Fetch the full text and current revision number of a knowledge source. Use the
+        source ID from the agent's config for both shared and private sources. If the
+        source has been deleted (archived), the request returns 404.
 
         Args:
             request_options: Request-level overrides
@@ -317,14 +318,15 @@ class AsyncAgentsKnowledgeSourcesClient:
 
         With `agent_id` it creates a private knowledge source of that agent and mounts
         it on the agent's draft, so there is nothing to attach afterwards; publish the
-        agent to put it live. It cannot be combined with a folder.
+        agent to put it live. Private sources cannot go in a folder. Omit `folder_id`,
+        pass `root`, or pass an empty string.
 
         Args:
-            folder_id: Put the source in this knowledge folder, which must be in the
-                workspace the source is created in (your default workspace). Omit it, or
-                send `root` (or an empty value), to create it outside any folder. 404 if
-                the folder does not exist there. Not allowed together with `agent_id`: a
-                private knowledge source cannot be in a folder (400).
+            folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
+                `folder_id`, pass `root`, or pass an empty string to leave the source
+                outside any folder. For a shared source, you can pass a folder ID from
+                your default workspace. If the folder does not exist there, the request
+                returns 404.
             agent_id: Create the source as a private knowledge source of this agent,
                 in the agent's own workspace: it is appended to the agent's draft
                 `knowledge_base.knowledge_source_ids` and the draft's
@@ -357,9 +359,9 @@ class AsyncAgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Fetch one knowledge source including its full text content and current revision
-        number. Any id in an agent's config can be read here, whether the source is
-        shared or private to the agent.
+        Fetch the full text and current revision number of a knowledge source. Use the
+        source ID from the agent's config for both shared and private sources. If the
+        source has been deleted (archived), the request returns 404.
 
         Args:
             request_options: Request-level overrides

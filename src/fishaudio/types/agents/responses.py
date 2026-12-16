@@ -490,6 +490,21 @@ class AgentTransferDestination(APIModel):
     mode: Optional[Union[Literal["cold", "warm"], str]] = None
     warm_connect: Optional[Union[Literal["confirm", "briefing", "direct"], str]] = None
     warm_briefing_instructions: Optional[str] = None
+    warm_briefing_type: Optional[Union[Literal["prompt", "fixed"], str]] = None
+    """
+    How `warm_briefing_instructions` is used. Applies to warm transfers whose
+    warm_connect is `confirm` or `briefing`, and is ignored for cold transfers and
+    `direct`. `prompt` (the default): the instructions guide the agent, which words the
+    briefing itself and adds what it knows about the call. `fixed`: the instructions,
+    with `{{variable}}` placeholders filled in, are exactly what the agent says to the
+    person who answers, with nothing added. With `briefing`, the caller is connected
+    once it is said. With `confirm`, the agent then waits for the person's answer and
+    can still tell them more about the call if they ask. When
+    `warm_briefing_instructions` is empty, or only whitespace once placeholders are
+    filled in, `fixed` works like `prompt`. With `warm_press_keys` on and
+    `warm_human_detection` off, the agent first gets through the phone menu and says the
+    instructions once a person answers.
+    """
     warm_briefing_speed: Optional[float] = None
     warm_ring_timeout_seconds: Optional[int] = None
     warm_confirm_timeout_seconds: Optional[int] = None
@@ -510,10 +525,14 @@ class AgentTransferDestination(APIModel):
     number that an automated phone menu answers before a person does. Applies to warm
     transfers whose warm_connect is `confirm` or `briefing`, and is ignored for cold
     transfers and `direct`. It has no effect while warm_human_detection is true, because
-    that setting ends the transfer when a phone menu answers. The time spent in the menu
-    counts toward `warm_confirm_timeout_seconds`, so such a destination usually needs a
-    longer one. Absent means off. The list of destinations is replaced as a whole, so a
-    destination sent without the field has it off.
+    that setting ends the transfer when a phone menu answers. With warm_briefing_type
+    `fixed`, the agent gets through the menu first and says `warm_briefing_instructions`
+    word for word once a person answers, unless that text is empty or only whitespace
+    once placeholders are filled in, in which case it words the briefing itself as with
+    `prompt`. The time spent in the menu counts toward `warm_confirm_timeout_seconds`,
+    so such a destination usually needs a longer one. Absent means off. The list of
+    destinations is replaced as a whole, so a destination sent without the field has it
+    off.
     """
     warm_consult_uses_agent_settings: Optional[bool] = None
     """
@@ -525,11 +544,13 @@ class AgentTransferDestination(APIModel):
     `interruption_ignore_phrases`) and language (`voice.speaking_language`) settings as
     on the call with the caller. False: that call keeps the older fixed behavior.
     Destinations that existed before this setting were set to false so their behavior
-    did not change. Either way the destination can always interrupt the agent on that
-    call, whatever `interruptible` is set to. A destination sent without the field keeps
-    the value of the existing destination it replaces (same label, else a renamed one
-    with the same phone number or SIP URI) and is true when it is new. Send true to
-    switch a destination to the agent's settings.
+    did not change. Either way the destination can interrupt the agent on that call,
+    whatever `interruptible` is set to, except while the agent says
+    `warm_briefing_instructions` word for word under warm_briefing_type `fixed`; talking
+    over that line does not stop it. A destination sent without the field keeps the
+    value of the existing destination it replaces (same label, else a renamed one with
+    the same phone number or SIP URI) and is true when it is new. Send true to switch a
+    destination to the agent's settings.
     """
     on_failure: Optional[AgentTransferOnFailure] = None
     announcement_mode: Optional[Union[Literal["generated", "fixed", "off"], str]] = None
@@ -1346,6 +1367,15 @@ class AgentSessionKeypadMenu(APIModel):
     completed_at: Optional[str] = None
 
 
+class SessionCampaign(APIModel):
+    id: str
+    contact_id: str
+    attempt: int
+    """Which call to this contact this is, from 1."""
+    callback: bool
+    """A call to this contact before this one asked to be called back."""
+
+
 class AgentSessionSilenceWindow(APIModel):
     """One stretch of a session that was billed at the silence rate."""
 
@@ -1913,9 +1943,10 @@ class AgentSession(APIModel):
     `active` is still going; `resolved` ended normally, which does not mean the caller's
     problem was solved; `escalated` was transferred to a person; `missed` is a call
     nobody connected to, or one the caller left before the agent started; `error` is a
-    conversation the platform ended because something failed. New values may be added,
-    so treat an unknown value as a status you do not recognise rather than an error.
-    Filter the list with `conversation_status`, which accepts only the values above.
+    conversation the platform ended because something failed; `deleted` is a session
+    your team deleted (see `deleted_at`). New values may be added, so treat an unknown
+    value as a status you do not recognise rather than an error. Filter the list with
+    `conversation_status`, which accepts every value above but `deleted`.
     """
     rejection_reason: Optional[
         Union[
@@ -2018,7 +2049,20 @@ class AgentSession(APIModel):
     agent_joined_at: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
     content_purged_at: Optional[str] = None
+    deleted_at: Optional[str] = None
+    """
+    When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a
+    session that was not deleted. A deleted session stays in the list and in `total`.
+    Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`,
+    `agent_name`, `status`, `source`, `direction`, `created_at` and `campaign`. Every
+    other field is null or empty, and its detail has no items, analysis or recording.
+    """
     keypad_menu: Optional[AgentSessionKeypadMenu] = None
+    campaign: Optional[SessionCampaign] = None
+    """
+    The outbound campaign that placed this call and the contact it called. Null on every
+    other session.
+    """
     silence_windows: Optional[list[AgentSessionSilenceWindow]] = None
     """
     The stretches of the session that were billed at the silence rate, oldest first,
@@ -2059,6 +2103,23 @@ class AgentSession(APIModel):
     null otherwise. A turn's messages and tool calls are in `items` with the same
     `turn_id`.
     """
+
+
+class AgentSessionDeleteOutcome(APIModel):
+    session_id: str
+    outcome: Union[Literal["deleted", "not_found", "in_progress", "failed"], str]
+    """
+    What happened to this session. `deleted`: the session is deleted, by this request or
+    an earlier one. `not_found`: your team has no session with this ID. `in_progress`:
+    the call, or the work that follows it, is still running, so the session was not
+    deleted. Send the request again shortly. `failed`: the session could not be deleted
+    this time and was left unchanged. Treat a value you do not know as not deleted.
+    """
+
+
+class AgentSessionDeleteResult(APIModel):
+    results: list[AgentSessionDeleteOutcome]
+    """One result per requested session ID, in the order the IDs were first listed."""
 
 
 class AgentSessionListenToken(APIModel):
@@ -2143,9 +2204,10 @@ class AgentSessionSummary(APIModel):
     `active` is still going; `resolved` ended normally, which does not mean the caller's
     problem was solved; `escalated` was transferred to a person; `missed` is a call
     nobody connected to, or one the caller left before the agent started; `error` is a
-    conversation the platform ended because something failed. New values may be added,
-    so treat an unknown value as a status you do not recognise rather than an error.
-    Filter the list with `conversation_status`, which accepts only the values above.
+    conversation the platform ended because something failed; `deleted` is a session
+    your team deleted (see `deleted_at`). New values may be added, so treat an unknown
+    value as a status you do not recognise rather than an error. Filter the list with
+    `conversation_status`, which accepts every value above but `deleted`.
     """
     rejection_reason: Optional[
         Union[
@@ -2248,13 +2310,24 @@ class AgentSessionSummary(APIModel):
     agent_joined_at: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
     content_purged_at: Optional[str] = None
+    deleted_at: Optional[str] = None
+    """
+    When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a
+    session that was not deleted. A deleted session stays in the list and in `total`.
+    Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`,
+    `agent_name`, `status`, `source`, `direction`, `created_at` and `campaign`. Every
+    other field is null or empty, and its detail has no items, analysis or recording.
+    """
     keypad_menu: Optional[AgentSessionKeypadMenu] = None
+    campaign: Optional[SessionCampaign] = None
+    """
+    The outbound campaign that placed this call and the contact it called. Null on every
+    other session.
+    """
 
 
 class AgentSessionToken(APIModel):
-    """
-    Wire twin of @fishaudio/agent-protocol `SessionToken` (session.ts); keep in sync.
-    """
+    """A created session and what a client needs to join it."""
 
     session_id: str
     expires_at: str
@@ -2325,8 +2398,8 @@ class AgentPromptPatch(APIModel):
     system_prompt: Optional[str] = None
     """
     Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-    `google/gemma-4-26b-a4b-it`; keeping it under 2000 tokens is recommended for latency
-    and cost.
+    `google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`;
+    keeping it under 2000 tokens is recommended for latency and cost.
     """
     first_message_mode: Optional[Union[Literal["off", "fixed", "prompt"], str]] = None
     first_message: Optional[str] = None
@@ -2685,6 +2758,21 @@ class AgentTransferDestinationPatch(APIModel):
     mode: Optional[Union[Literal["cold", "warm"], str]] = None
     warm_connect: Optional[Union[Literal["confirm", "briefing", "direct"], str]] = None
     warm_briefing_instructions: Optional[str] = None
+    warm_briefing_type: Optional[Union[Literal["prompt", "fixed"], str]] = None
+    """
+    How `warm_briefing_instructions` is used. Applies to warm transfers whose
+    warm_connect is `confirm` or `briefing`, and is ignored for cold transfers and
+    `direct`. `prompt` (the default): the instructions guide the agent, which words the
+    briefing itself and adds what it knows about the call. `fixed`: the instructions,
+    with `{{variable}}` placeholders filled in, are exactly what the agent says to the
+    person who answers, with nothing added. With `briefing`, the caller is connected
+    once it is said. With `confirm`, the agent then waits for the person's answer and
+    can still tell them more about the call if they ask. When
+    `warm_briefing_instructions` is empty, or only whitespace once placeholders are
+    filled in, `fixed` works like `prompt`. With `warm_press_keys` on and
+    `warm_human_detection` off, the agent first gets through the phone menu and says the
+    instructions once a person answers.
+    """
     warm_briefing_speed: Optional[float] = None
     warm_ring_timeout_seconds: Optional[int] = None
     warm_confirm_timeout_seconds: Optional[int] = None
@@ -2705,10 +2793,14 @@ class AgentTransferDestinationPatch(APIModel):
     number that an automated phone menu answers before a person does. Applies to warm
     transfers whose warm_connect is `confirm` or `briefing`, and is ignored for cold
     transfers and `direct`. It has no effect while warm_human_detection is true, because
-    that setting ends the transfer when a phone menu answers. The time spent in the menu
-    counts toward `warm_confirm_timeout_seconds`, so such a destination usually needs a
-    longer one. Absent means off. The list of destinations is replaced as a whole, so a
-    destination sent without the field has it off.
+    that setting ends the transfer when a phone menu answers. With warm_briefing_type
+    `fixed`, the agent gets through the menu first and says `warm_briefing_instructions`
+    word for word once a person answers, unless that text is empty or only whitespace
+    once placeholders are filled in, in which case it words the briefing itself as with
+    `prompt`. The time spent in the menu counts toward `warm_confirm_timeout_seconds`,
+    so such a destination usually needs a longer one. Absent means off. The list of
+    destinations is replaced as a whole, so a destination sent without the field has it
+    off.
     """
     warm_consult_uses_agent_settings: Optional[bool] = None
     """
@@ -2720,11 +2812,13 @@ class AgentTransferDestinationPatch(APIModel):
     `interruption_ignore_phrases`) and language (`voice.speaking_language`) settings as
     on the call with the caller. False: that call keeps the older fixed behavior.
     Destinations that existed before this setting were set to false so their behavior
-    did not change. Either way the destination can always interrupt the agent on that
-    call, whatever `interruptible` is set to. A destination sent without the field keeps
-    the value of the existing destination it replaces (same label, else a renamed one
-    with the same phone number or SIP URI) and is true when it is new. Send true to
-    switch a destination to the agent's settings.
+    did not change. Either way the destination can interrupt the agent on that call,
+    whatever `interruptible` is set to, except while the agent says
+    `warm_briefing_instructions` word for word under warm_briefing_type `fixed`; talking
+    over that line does not stop it. A destination sent without the field keeps the
+    value of the existing destination it replaces (same label, else a renamed one with
+    the same phone number or SIP URI) and is true when it is new. Send true to switch a
+    destination to the agent's settings.
     """
     on_failure: Optional[AgentTransferOnFailurePatch] = None
     announcement_mode: Optional[Union[Literal["generated", "fixed", "off"], str]] = None
@@ -4456,6 +4550,8 @@ class WebhookSession(APIModel):
     call_sid: str
     batch_call_id: Optional[str]
     """Reserved. Always null today."""
+    campaign: Optional[SessionCampaign]
+    """The campaign that placed the call. Null on every other session."""
     started_at: Optional[str]
     """
     UTC with a `Z` suffix. The sessions API writes the same instant with an offset.
@@ -4610,9 +4706,233 @@ class CallLlmFallbackEvent(APIModel):
     fallback: AgentSessionLlmFallback
 
 
+class CallingWindow(APIModel):
+    """Some weekdays, from `start` up to `end` on the local clock."""
+
+    days: list[Union[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"], str]]
+    start: str
+    end: str
+    """Later than `start` on the same day. 24:00 is midnight."""
+
+
+class CallingHours(APIModel):
+    timezone: str
+    """The campaign's time zone, an IANA name."""
+    contact_timezone: Optional[Union[Literal["infer", "provided", "campaign"], str]] = (
+        None
+    )
+    """
+    Which clock each contact's calling hours are read on. `infer`: the contact's own
+    `timezone`, else the zones its number can be in, else the campaign's. `provided`:
+    the contact's own `timezone`, else the campaign's. `campaign`: the campaign's for
+    everyone.
+    """
+    windows: Optional[list[CallingWindow]] = None
+
+
+class CampaignRetry(APIModel):
+    after_seconds: int
+    """Seconds after the call before it ended."""
+
+
+class CampaignCounts(APIModel):
+    total: Optional[int] = None
+    pending: Optional[int] = None
+    in_progress: Optional[int] = None
+    reached: Optional[int] = None
+    not_reached: Optional[int] = None
+    do_not_call: Optional[int] = None
+    invalid: Optional[int] = None
+    removed: Optional[int] = None
+    canceled: Optional[int] = None
+    calls_placed: Optional[int] = None
+
+
+class CampaignNextCall(APIModel):
+    at: str
+    """The earliest instant of the call, moved into the calling hours."""
+    callback: bool
+    """The contact asked to be called back."""
+
+
+class Campaign(APIModel):
+    id: str
+    workspace_id: str
+    name: str
+    agent_id: str
+    phone_number_ids: list[str]
+    start_at: Optional[str]
+    end_at: Optional[str]
+    calling_hours: CallingHours
+    retries: list[CampaignRetry]
+    max_concurrency: int
+    voicemail_message_on: Union[Literal["last_call", "every_call"], str]
+    default_dynamic_variables: dict[str, Union[str, int, float, bool]]
+    status: Union[
+        Literal["draft", "scheduled", "running", "paused", "completed", "stopped"], str
+    ]
+    pause_reason: Optional[str] = None
+    """
+    Paused only: `manual`, or the reason a dial was refused with, as on the phone calls
+    API.
+    """
+    pause_details: Optional[dict[str, Any]] = None
+    stop_reason: Optional[str] = None
+    """Stopped only: `manual` or `end_at_reached`."""
+    counts: CampaignCounts
+    next_call: Optional[CampaignNextCall] = None
+    """
+    Running with no call under way: the call the campaign waits for, the earliest one of
+    the contacts still to call. Null when a contact is due now. Only the list and the
+    read of one campaign work it out.
+    """
+    started_at: Optional[str]
+    finished_at: Optional[str]
+    created_at: str
+    updated_at: str
+
+
+class CampaignCall(APIModel):
+    """One call to a contact. The values are the session's."""
+
+    session_id: str
+    attempt: int
+    started_at: Optional[str] = None
+    duration_seconds: Optional[int] = None
+    dial_status: Optional[str] = None
+    answered_by: Optional[str] = None
+    callback_requested: Optional[bool] = None
+    callback_at: Optional[str] = None
+    callback_time_stated: Optional[bool] = None
+    voicemail_message_left: Optional[bool] = None
+    """
+    True when a voicemail answered and the agent said its voicemail message to it. False
+    on a voicemail it hung up on and on every other answered call. Null on a call that
+    was not answered or has not been read yet.
+    """
+
+
+class CampaignContact(APIModel):
+    id: str
+    campaign_id: str
+    to_number: str
+    dynamic_variables: dict[str, Union[str, int, float, bool]]
+    metadata: dict[str, Any]
+    timezone: Optional[str]
+    start_at: Optional[str]
+    status: Union[
+        Literal[
+            "pending",
+            "in_progress",
+            "reached",
+            "not_reached",
+            "do_not_call",
+            "invalid",
+            "removed",
+            "canceled",
+        ],
+        str,
+    ]
+    attempt_count: int
+    next_attempt_at: Optional[str] = None
+    """
+    Pending only: the earliest instant of the next call, moved into the calling hours.
+    """
+    next_attempt_callback: Optional[bool] = None
+    removal_pending: Optional[bool] = None
+    last_call: Optional[CampaignCall] = None
+    created_at: str
+    callback_summary: Optional[str] = None
+    calls: list[CampaignCall]
+
+
+class CampaignContactSummary(APIModel):
+    id: str
+    campaign_id: str
+    to_number: str
+    dynamic_variables: dict[str, Union[str, int, float, bool]]
+    metadata: dict[str, Any]
+    timezone: Optional[str]
+    start_at: Optional[str]
+    status: Union[
+        Literal[
+            "pending",
+            "in_progress",
+            "reached",
+            "not_reached",
+            "do_not_call",
+            "invalid",
+            "removed",
+            "canceled",
+        ],
+        str,
+    ]
+    attempt_count: int
+    next_attempt_at: Optional[str] = None
+    """
+    Pending only: the earliest instant of the next call, moved into the calling hours.
+    """
+    next_attempt_callback: Optional[bool] = None
+    removal_pending: Optional[bool] = None
+    last_call: Optional[CampaignCall] = None
+    created_at: str
+
+
+class CampaignContactRejection(APIModel):
+    index: int
+    """The row's position in `contacts`, from 0."""
+    to_number: str
+    reason: str
+    contact_id: Optional[str] = None
+    """`duplicate`: the contact already there."""
+    variables: Optional[list[str]] = None
+    """`missing_dynamic_variables`: the names."""
+
+
+class CampaignContactsAddResult(APIModel):
+    added: int
+    rejected: list[CampaignContactRejection]
+
+
 class DependentAgent(APIModel):
     agent_id: str
     name: str
+
+
+class DoNotCallAddResult(APIModel):
+    added: int
+    """Numbers put on the list by this request."""
+    already_listed: int
+    """Numbers that were on it already."""
+    invalid: list[str]
+    """Values that are not phone numbers in E.164, as sent."""
+
+
+class DoNotCallEntry(APIModel):
+    id: str
+    phone_number: str
+    """The number, in E.164."""
+    source: Union[Literal["call", "manual", "api"], str]
+    """
+    How the number got on the list. `call`: the person asked not to be called again
+    during an outbound call. `manual`: added in the console. `api`: added through this
+    API.
+    """
+    session_id: Optional[str] = None
+    """The call the request was made in (`call`)."""
+    created_by: Optional[str] = None
+    """The user who added it (`manual`)."""
+    created_at: str
+    """When it was added, UTC."""
+
+
+class DoNotCallRemoveResult(APIModel):
+    removed: int
+    """Numbers taken off the list."""
+    not_listed: int
+    """Numbers that were not on it."""
+    invalid: list[str]
+    """Values that are not phone numbers in E.164, as sent."""
 
 
 class IntegrationConnectionUsedByAgent(APIModel):

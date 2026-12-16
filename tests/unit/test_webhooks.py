@@ -18,6 +18,7 @@ from fishaudio.types.agents import (
     CallLlmFallbackEvent,
     InboundCall,
     PhoneCallDialFinishedEvent,
+    SessionCampaign,
     WebhookAnalysis,
     WebhookSession,
 )
@@ -79,7 +80,11 @@ def test_each_event_is_its_model(kind):
 
 
 def test_nested_fields_are_models_too():
-    session = {"session_id": "sess_1", "agent_id": "agent_1"}
+    session = {
+        "session_id": "sess_1",
+        "agent_id": "agent_1",
+        "campaign": {"id": "c", "contact_id": "p", "attempt": 2, "callback": True},
+    }
     bodies = {
         "call.ended": {"event": "call.ended", "session": session},
         "call.analyzed": {
@@ -107,6 +112,8 @@ def test_nested_fields_are_models_too():
         if "session" in body:
             assert isinstance(payload.session, WebhookSession)
             assert payload.session.session_id == "sess_1"
+            assert isinstance(payload.session.campaign, SessionCampaign)
+            assert payload.session.campaign.contact_id == "p"
         if kind == "call.analyzed":
             assert isinstance(payload.analysis, WebhookAnalysis)
             assert payload.analysis.summary == "Asked about opening hours."

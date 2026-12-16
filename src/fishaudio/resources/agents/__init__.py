@@ -7,12 +7,18 @@ from .background_sounds import (
     AsyncAgentsBackgroundSoundsClient,
 )
 from .calls import AgentsCallsClient, AsyncAgentsCallsClient
+from .campaigns import AgentsCampaignsClient, AsyncAgentsCampaignsClient
+from .campaigns_contacts import (
+    AgentsCampaignsContactsClient,
+    AsyncAgentsCampaignsContactsClient,
+)
 from .config import AgentsConfigClient, AsyncAgentsConfigClient
 from .deployments import AgentsDeploymentsClient, AsyncAgentsDeploymentsClient
 from .disclosure_clips import (
     AgentsDisclosureClipsClient,
     AsyncAgentsDisclosureClipsClient,
 )
+from .do_not_call import AgentsDoNotCallClient, AsyncAgentsDoNotCallClient
 from .integrations import AgentsIntegrationsClient, AsyncAgentsIntegrationsClient
 from .integrations_connections import (
     AgentsIntegrationsConnectionsClient,
@@ -55,10 +61,13 @@ from .whatsapp_accounts import (
 __all__ = [
     "AgentsBackgroundSoundsClient",
     "AgentsCallsClient",
+    "AgentsCampaignsClient",
+    "AgentsCampaignsContactsClient",
     "AgentsClient",
     "AgentsConfigClient",
     "AgentsDeploymentsClient",
     "AgentsDisclosureClipsClient",
+    "AgentsDoNotCallClient",
     "AgentsIntegrationsClient",
     "AgentsIntegrationsConnectionsClient",
     "AgentsIntegrationsProvidersClient",
@@ -81,10 +90,13 @@ __all__ = [
     "AgentsWhatsappAccountsClient",
     "AsyncAgentsBackgroundSoundsClient",
     "AsyncAgentsCallsClient",
+    "AsyncAgentsCampaignsClient",
+    "AsyncAgentsCampaignsContactsClient",
     "AsyncAgentsClient",
     "AsyncAgentsConfigClient",
     "AsyncAgentsDeploymentsClient",
     "AsyncAgentsDisclosureClipsClient",
+    "AsyncAgentsDoNotCallClient",
     "AsyncAgentsIntegrationsClient",
     "AsyncAgentsIntegrationsConnectionsClient",
     "AsyncAgentsIntegrationsProvidersClient",

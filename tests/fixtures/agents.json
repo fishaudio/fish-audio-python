@@ -53,6 +53,8 @@
     "name": "agents.create",
     "path_params": [],
     "arguments": {
+      "expected_workspace_id": "expected_workspace_id /?&é",
+      "import_id": "import_id /?&é",
       "name": "name /?&é",
       "description": "description /?&é",
       "template": {
@@ -70,6 +72,8 @@
       "path": "/v1/agent/agents",
       "query": {},
       "json": {
+        "expected_workspace_id": "expected_workspace_id /?&é",
+        "import_id": "import_id /?&é",
         "name": "name /?&é",
         "description": "description /?&é",
         "template": {
@@ -3443,6 +3447,7 @@
       "sip_call_id": "sip_call_id /?&é",
       "end_user_id": "end_user_id /?&é",
       "call_sid": "call_sid /?&é",
+      "campaign_id": "campaign_id /?&é",
       "created_after": "created_after /?&é",
       "created_before": "created_before /?&é",
       "cursor": "cursor /?&é",
@@ -3464,6 +3469,7 @@
         "sip_call_id": "sip_call_id /?&é",
         "end_user_id": "end_user_id /?&é",
         "call_sid": "call_sid /?&é",
+        "campaign_id": "campaign_id /?&é",
         "created_after": "created_after /?&é",
         "created_before": "created_before /?&é",
         "cursor": "cursor /?&é",
@@ -3610,10 +3616,17 @@
           "key": null
         },
         "content_purged_at": "content_purged_at /?&é",
+        "deleted_at": "deleted_at /?&é",
         "keypad_menu": {
           "outcome": "selected",
           "variable": "variable /?&é",
           "value": "value /?&é"
+        },
+        "campaign": {
+          "id": "id /?&é",
+          "contact_id": "contact_id /?&é",
+          "attempt": 7,
+          "callback": true
         },
         "silence_windows": [
           {
@@ -3778,6 +3791,36 @@
         "transcript_incomplete": true,
         "output_limit_reached": true,
         "finished_at": "finished_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.sessions.delete",
+    "path_params": [],
+    "arguments": {
+      "session_ids": [
+        "session_ids /?&é"
+      ]
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/sessions/delete",
+      "query": {},
+      "json": {
+        "session_ids": [
+          "session_ids /?&é"
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "session_id": "session_id /?&é",
+            "outcome": "deleted"
+          }
+        ]
       }
     }
   },
@@ -3979,6 +4022,845 @@
       "method": "DELETE",
       "path": "/v1/agent/disclosure-clips/asset_id%20%2F%3F%26%C3%A9",
       "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.campaigns.list",
+    "path_params": [],
+    "arguments": {
+      "workspace_id": "workspace_id /?&é",
+      "agent_id": "agent_id /?&é",
+      "phone_number_id": "phone_number_id /?&é",
+      "status": "status /?&é",
+      "page_size": 7,
+      "cursor": "cursor /?&é"
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/campaigns",
+      "query": {
+        "workspace_id": "workspace_id /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_id": "phone_number_id /?&é",
+        "status": "status /?&é",
+        "page_size": "7",
+        "cursor": "cursor /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "campaigns",
+      "body": {
+        "campaigns": [
+          {
+            "id": "id /?&é",
+            "workspace_id": "workspace_id /?&é",
+            "name": "name /?&é",
+            "agent_id": "agent_id /?&é",
+            "phone_number_ids": [
+              "phone_number_ids /?&é"
+            ],
+            "start_at": "start_at /?&é",
+            "end_at": "end_at /?&é",
+            "calling_hours": {
+              "timezone": "timezone /?&é"
+            },
+            "retries": [
+              {
+                "after_seconds": 7
+              }
+            ],
+            "max_concurrency": 7,
+            "voicemail_message_on": "last_call",
+            "default_dynamic_variables": {
+              "key": "default_dynamic_variables /?&é"
+            },
+            "status": "draft",
+            "counts": {},
+            "started_at": "started_at /?&é",
+            "finished_at": "finished_at /?&é",
+            "created_at": "created_at /?&é",
+            "updated_at": "updated_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.create",
+    "path_params": [],
+    "arguments": {
+      "name": "name /?&é",
+      "agent_id": "agent_id /?&é",
+      "phone_number_ids": [
+        "phone_number_ids /?&é"
+      ],
+      "start_at": "start_at /?&é",
+      "end_at": "end_at /?&é",
+      "calling_hours": {
+        "timezone": "timezone /?&é"
+      },
+      "retries": [
+        {
+          "after_seconds": 7
+        }
+      ],
+      "max_concurrency": 7,
+      "voicemail_message_on": "last_call",
+      "default_dynamic_variables": {
+        "key": "default_dynamic_variables /?&é"
+      }
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/campaigns",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "id": "id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        },
+        "status": "draft",
+        "pause_reason": "pause_reason /?&é",
+        "pause_details": {
+          "key": null
+        },
+        "stop_reason": "stop_reason /?&é",
+        "counts": {},
+        "next_call": {
+          "at": "at /?&é",
+          "callback": true
+        },
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.get",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "id": "id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        },
+        "status": "draft",
+        "pause_reason": "pause_reason /?&é",
+        "pause_details": {
+          "key": null
+        },
+        "stop_reason": "stop_reason /?&é",
+        "counts": {},
+        "next_call": {
+          "at": "at /?&é",
+          "callback": true
+        },
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.update",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {
+      "name": "name /?&é",
+      "agent_id": "agent_id /?&é",
+      "phone_number_ids": [
+        "phone_number_ids /?&é"
+      ],
+      "start_at": "start_at /?&é",
+      "end_at": "end_at /?&é",
+      "calling_hours": {
+        "timezone": "timezone /?&é"
+      },
+      "retries": [
+        {
+          "after_seconds": 7
+        }
+      ],
+      "max_concurrency": 7,
+      "voicemail_message_on": "last_call",
+      "default_dynamic_variables": {
+        "key": "default_dynamic_variables /?&é"
+      }
+    },
+    "request": {
+      "method": "PATCH",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9",
+      "query": {},
+      "json": {
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "id": "id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        },
+        "status": "draft",
+        "pause_reason": "pause_reason /?&é",
+        "pause_details": {
+          "key": null
+        },
+        "stop_reason": "stop_reason /?&é",
+        "counts": {},
+        "next_call": {
+          "at": "at /?&é",
+          "callback": true
+        },
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.delete",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.campaigns.start",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/start",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "id": "id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        },
+        "status": "draft",
+        "pause_reason": "pause_reason /?&é",
+        "pause_details": {
+          "key": null
+        },
+        "stop_reason": "stop_reason /?&é",
+        "counts": {},
+        "next_call": {
+          "at": "at /?&é",
+          "callback": true
+        },
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.pause",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/pause",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "id": "id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        },
+        "status": "draft",
+        "pause_reason": "pause_reason /?&é",
+        "pause_details": {
+          "key": null
+        },
+        "stop_reason": "stop_reason /?&é",
+        "counts": {},
+        "next_call": {
+          "at": "at /?&é",
+          "callback": true
+        },
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.resume",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/resume",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "id": "id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        },
+        "status": "draft",
+        "pause_reason": "pause_reason /?&é",
+        "pause_details": {
+          "key": null
+        },
+        "stop_reason": "stop_reason /?&é",
+        "counts": {},
+        "next_call": {
+          "at": "at /?&é",
+          "callback": true
+        },
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.stop",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/stop",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "id": "id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "agent_id": "agent_id /?&é",
+        "phone_number_ids": [
+          "phone_number_ids /?&é"
+        ],
+        "start_at": "start_at /?&é",
+        "end_at": "end_at /?&é",
+        "calling_hours": {
+          "timezone": "timezone /?&é"
+        },
+        "retries": [
+          {
+            "after_seconds": 7
+          }
+        ],
+        "max_concurrency": 7,
+        "voicemail_message_on": "last_call",
+        "default_dynamic_variables": {
+          "key": "default_dynamic_variables /?&é"
+        },
+        "status": "draft",
+        "pause_reason": "pause_reason /?&é",
+        "pause_details": {
+          "key": null
+        },
+        "stop_reason": "stop_reason /?&é",
+        "counts": {},
+        "next_call": {
+          "at": "at /?&é",
+          "callback": true
+        },
+        "started_at": "started_at /?&é",
+        "finished_at": "finished_at /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é"
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.export",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/export",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": "id,status\n1,pending\n"
+    }
+  },
+  {
+    "name": "agents.campaigns.contacts.list",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {
+      "status": "pending",
+      "to_number": "to_number /?&é",
+      "page_size": 7,
+      "cursor": "cursor /?&é"
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/contacts",
+      "query": {
+        "status": "pending",
+        "to_number": "to_number /?&é",
+        "page_size": "7",
+        "cursor": "cursor /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "contacts",
+      "body": {
+        "contacts": [
+          {
+            "id": "id /?&é",
+            "campaign_id": "campaign_id /?&é",
+            "to_number": "to_number /?&é",
+            "dynamic_variables": {
+              "key": "dynamic_variables /?&é"
+            },
+            "metadata": {
+              "key": null
+            },
+            "timezone": "timezone /?&é",
+            "start_at": "start_at /?&é",
+            "status": "pending",
+            "attempt_count": 7,
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.contacts.add",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {
+      "contacts": [
+        {
+          "to_number": "to_number /?&é"
+        }
+      ]
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/contacts",
+      "query": {},
+      "json": {
+        "contacts": [
+          {
+            "to_number": "to_number /?&é"
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "added": 7,
+        "rejected": [
+          {
+            "index": 7,
+            "to_number": "to_number /?&é",
+            "reason": "reason /?&é"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.contacts.get",
+    "path_params": [
+      "campaign_id /?&é",
+      "contact_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/contacts/contact_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "id": "id /?&é",
+        "campaign_id": "campaign_id /?&é",
+        "to_number": "to_number /?&é",
+        "dynamic_variables": {
+          "key": "dynamic_variables /?&é"
+        },
+        "metadata": {
+          "key": null
+        },
+        "timezone": "timezone /?&é",
+        "start_at": "start_at /?&é",
+        "status": "pending",
+        "attempt_count": 7,
+        "next_attempt_at": "next_attempt_at /?&é",
+        "next_attempt_callback": true,
+        "removal_pending": true,
+        "last_call": {
+          "session_id": "session_id /?&é",
+          "attempt": 7
+        },
+        "created_at": "created_at /?&é",
+        "callback_summary": "callback_summary /?&é",
+        "calls": [
+          {
+            "session_id": "session_id /?&é",
+            "attempt": 7
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.contacts.delete",
+    "path_params": [
+      "campaign_id /?&é",
+      "contact_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/contacts/contact_id%20%2F%3F%26%C3%A9",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.campaigns.contacts.clear",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/contacts",
+      "query": {}
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "agents.do_not_call.list",
+    "path_params": [],
+    "arguments": {
+      "workspace_id": "workspace_id /?&é",
+      "phone_number": "phone_number /?&é",
+      "page_size": 7,
+      "cursor": "cursor /?&é"
+    },
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/do-not-call",
+      "query": {
+        "workspace_id": "workspace_id /?&é",
+        "phone_number": "phone_number /?&é",
+        "page_size": "7",
+        "cursor": "cursor /?&é"
+      }
+    },
+    "response": {
+      "status": 200,
+      "items": "entries",
+      "body": {
+        "entries": [
+          {
+            "id": "id /?&é",
+            "phone_number": "phone_number /?&é",
+            "source": "call",
+            "created_at": "created_at /?&é"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    }
+  },
+  {
+    "name": "agents.do_not_call.add",
+    "path_params": [],
+    "arguments": {
+      "workspace_id": "workspace_id /?&é",
+      "phone_numbers": [
+        "phone_numbers /?&é"
+      ]
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/do-not-call",
+      "query": {
+        "workspace_id": "workspace_id /?&é"
+      },
+      "json": {
+        "phone_numbers": [
+          "phone_numbers /?&é"
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "added": 7,
+        "already_listed": 7,
+        "invalid": [
+          "invalid /?&é"
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.do_not_call.remove",
+    "path_params": [],
+    "arguments": {
+      "workspace_id": "workspace_id /?&é",
+      "phone_numbers": [
+        "phone_numbers /?&é"
+      ]
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/do-not-call/remove",
+      "query": {
+        "workspace_id": "workspace_id /?&é"
+      },
+      "json": {
+        "phone_numbers": [
+          "phone_numbers /?&é"
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "removed": 7,
+        "not_listed": 7,
+        "invalid": [
+          "invalid /?&é"
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.do_not_call.delete",
+    "path_params": [
+      "entry_id /?&é"
+    ],
+    "arguments": {
+      "workspace_id": "workspace_id /?&é"
+    },
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/agent/do-not-call/entry_id%20%2F%3F%26%C3%A9",
+      "query": {
+        "workspace_id": "workspace_id /?&é"
+      }
     },
     "response": {
       "status": 204

@@ -427,6 +427,18 @@ class TestReceiving:
         assert (clips[0].id, clips[0].duration_seconds) == ("clip_1", 4.2)
         assert clips[0].to_dict() == clip
 
+    def test_campaign_export_returns_the_csv(self):
+        csv = "name,status\nZoë,pending\n"
+        response = httpx.Response(
+            200, content=csv.encode(), headers={"Content-Type": "text/csv"}
+        )
+        campaigns = API(503, response, 404).client().agents.campaigns
+
+        assert campaigns.export("c") == csv
+        with pytest.raises(APIError) as error:
+            campaigns.export("c")
+        assert error.value.status == 404
+
     def test_an_error_takes_any_body(self):
         body = {"reason": 1, "errors": [None, {"field": 1}], "retry_after": 10**400}
         with pytest.raises(ServerError) as error:

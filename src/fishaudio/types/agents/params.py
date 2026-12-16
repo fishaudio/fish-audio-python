@@ -152,8 +152,8 @@ class AgentPromptPatchParam(TypedDict, total=False):
     system_prompt: Optional[str]
     """
     Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-    `google/gemma-4-26b-a4b-it`; keeping it under 2000 tokens is recommended for latency
-    and cost.
+    `google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`;
+    keeping it under 2000 tokens is recommended for latency and cost.
     """
     first_message_mode: Optional[Union[Literal["off", "fixed", "prompt"], str]]
     first_message: Optional[str]
@@ -481,6 +481,21 @@ class AgentTransferDestinationPatchParam(TypedDict, total=False):
     mode: Union[Literal["cold", "warm"], str]
     warm_connect: Union[Literal["confirm", "briefing", "direct"], str]
     warm_briefing_instructions: str
+    warm_briefing_type: Union[Literal["prompt", "fixed"], str]
+    """
+    How `warm_briefing_instructions` is used. Applies to warm transfers whose
+    warm_connect is `confirm` or `briefing`, and is ignored for cold transfers and
+    `direct`. `prompt` (the default): the instructions guide the agent, which words the
+    briefing itself and adds what it knows about the call. `fixed`: the instructions,
+    with `{{variable}}` placeholders filled in, are exactly what the agent says to the
+    person who answers, with nothing added. With `briefing`, the caller is connected
+    once it is said. With `confirm`, the agent then waits for the person's answer and
+    can still tell them more about the call if they ask. When
+    `warm_briefing_instructions` is empty, or only whitespace once placeholders are
+    filled in, `fixed` works like `prompt`. With `warm_press_keys` on and
+    `warm_human_detection` off, the agent first gets through the phone menu and says the
+    instructions once a person answers.
+    """
     warm_briefing_speed: Optional[float]
     warm_ring_timeout_seconds: int
     warm_confirm_timeout_seconds: int
@@ -501,10 +516,14 @@ class AgentTransferDestinationPatchParam(TypedDict, total=False):
     number that an automated phone menu answers before a person does. Applies to warm
     transfers whose warm_connect is `confirm` or `briefing`, and is ignored for cold
     transfers and `direct`. It has no effect while warm_human_detection is true, because
-    that setting ends the transfer when a phone menu answers. The time spent in the menu
-    counts toward `warm_confirm_timeout_seconds`, so such a destination usually needs a
-    longer one. Absent means off. The list of destinations is replaced as a whole, so a
-    destination sent without the field has it off.
+    that setting ends the transfer when a phone menu answers. With warm_briefing_type
+    `fixed`, the agent gets through the menu first and says `warm_briefing_instructions`
+    word for word once a person answers, unless that text is empty or only whitespace
+    once placeholders are filled in, in which case it words the briefing itself as with
+    `prompt`. The time spent in the menu counts toward `warm_confirm_timeout_seconds`,
+    so such a destination usually needs a longer one. Absent means off. The list of
+    destinations is replaced as a whole, so a destination sent without the field has it
+    off.
     """
     warm_consult_uses_agent_settings: bool
     """
@@ -516,11 +535,13 @@ class AgentTransferDestinationPatchParam(TypedDict, total=False):
     `interruption_ignore_phrases`) and language (`voice.speaking_language`) settings as
     on the call with the caller. False: that call keeps the older fixed behavior.
     Destinations that existed before this setting were set to false so their behavior
-    did not change. Either way the destination can always interrupt the agent on that
-    call, whatever `interruptible` is set to. A destination sent without the field keeps
-    the value of the existing destination it replaces (same label, else a renamed one
-    with the same phone number or SIP URI) and is true when it is new. Send true to
-    switch a destination to the agent's settings.
+    did not change. Either way the destination can interrupt the agent on that call,
+    whatever `interruptible` is set to, except while the agent says
+    `warm_briefing_instructions` word for word under warm_briefing_type `fixed`; talking
+    over that line does not stop it. A destination sent without the field keeps the
+    value of the existing destination it replaces (same label, else a renamed one with
+    the same phone number or SIP URI) and is true when it is new. Send true to switch a
+    destination to the agent's settings.
     """
     on_failure: AgentTransferOnFailurePatchParam
     announcement_mode: Union[Literal["generated", "fixed", "off"], str]
@@ -1344,10 +1365,9 @@ class AgentSessionLlmOverridesParam(TypedDict, total=False):
 
 class AgentSessionOverridesParam(TypedDict, total=False):
     """
-    Wire twin of @fishaudio/agent-protocol `SessionOverrides` (session.ts).
-
-    Every field must be allow-listed in Agent.overrides_allowed; unauthorized fields
-    fail session creation loudly rather than being silently dropped.
+    Agent settings to change for this session only. The agent's `overrides_allowed` must
+    cover each override; if one is not covered, session creation fails with 400. Without
+    an API key, only `language` and `voice_id` can be overridden.
     """
 
     first_message: Optional[str]
@@ -1375,8 +1395,8 @@ class AgentSessionOverridesParam(TypedDict, total=False):
     system_prompt: Optional[str]
     """
     Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-    `google/gemma-4-26b-a4b-it` (the agent's), same budget as the configured prompt it
-    replaces.
+    `google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`
+    (the agent's), same budget as the configured prompt it replaces.
     """
     voice_id: Optional[str]
     """
@@ -1601,6 +1621,54 @@ class AgentWebhookMockResponseParam(TypedDict, total=False):
     status_code: int
     content_type: str
     body: str
+
+
+class CallingWindowParam(TypedDict, total=False):
+    """Some weekdays, from `start` up to `end` on the local clock."""
+
+    days: Required[
+        Sequence[Union[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"], str]]
+    ]
+    start: Required[str]
+    end: Required[str]
+    """Later than `start` on the same day. 24:00 is midnight."""
+
+
+class CallingHoursParam(TypedDict, total=False):
+    timezone: Required[str]
+    """The campaign's time zone, an IANA name."""
+    contact_timezone: Union[Literal["infer", "provided", "campaign"], str]
+    """
+    Which clock each contact's calling hours are read on. `infer`: the contact's own
+    `timezone`, else the zones its number can be in, else the campaign's. `provided`:
+    the contact's own `timezone`, else the campaign's. `campaign`: the campaign's for
+    everyone.
+    """
+    windows: Sequence[CallingWindowParam]
+
+
+class CampaignContactInputParam(TypedDict, total=False):
+    """
+    One contact to add. A row that cannot be called is left out and named in `rejected`,
+    so `timezone` and `start_at` are checked row by row.
+    """
+
+    to_number: Required[str]
+    """
+    The number to call, in E.164. Spaces, brackets, dots and dashes in it are dropped.
+    """
+    dynamic_variables: Optional[Mapping[str, Union[str, int, float, bool]]]
+    metadata: Optional[Mapping[str, Any]]
+    """Returned as is on the session of each call to this contact."""
+    timezone: Optional[str]
+    """The contact's time zone, an IANA name."""
+    start_at: Optional[str]
+    """The contact's earliest call, with an offset or Z."""
+
+
+class CampaignRetryParam(TypedDict, total=False):
+    after_seconds: Required[int]
+    """Seconds after the call before it ended."""
 
 
 class ToolHeaderInputParam(TypedDict, total=False):
