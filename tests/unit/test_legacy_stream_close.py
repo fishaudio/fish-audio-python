@@ -4,10 +4,17 @@ left holding its connection."""
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+
+if sys.version_info < (3, 10):
+    pytest.skip(
+        "fish_audio_sdk schemas use int | None and do not import on Python 3.9",
+        allow_module_level=True,
+    )
 
 from fish_audio_sdk import Session, TTSRequest
 from fish_audio_sdk.exceptions import HttpCodeErr
