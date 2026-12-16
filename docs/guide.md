@@ -771,7 +771,7 @@ except ConflictError as e:
 
 #### Good to know
 
-- **The SDK never resends a write**, except `calls.create` and `campaigns.create`, each with its own idempotency key. The API itself does not recognise another repeated create: after an `APITimeoutError` or `APIConnectionError`, look whether it exists (the `list` beside the `create`, such as `agents.tools.list()`) before you create it again.
+- **The SDK never resends a write**, except `calls.create` and `campaigns.create`, each with its own idempotency key. The API itself does not recognise another repeated create (except `agents.create` with an `import_id`, which answers 409 to a repeat): after an `APITimeoutError` or `APIConnectionError`, look whether it exists (the `list` beside the `create`, such as `agents.tools.list()`) before you create it again.
 - **Reads are sent again** after a failed connection, 408, 429 or 5xx (`RequestOptions(max_retries=...)`, 2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`e.retry_after`).
 - **`timeout` bounds each wait**, to connect, to send and for the next bytes of the response, not the whole call: 240 s by default, longer for `tools.test`. Set it on the client, or for one call with `RequestOptions(timeout=...)`. The `timeout` of `tests.batches.wait` is another one: when it stops asking. The batch goes on.
 - **What you leave out is not sent. `None` is null in a JSON body**, and left out of a query or an upload. To pass on "not given" from a function of your own, use `fishaudio.OMIT` as the default. It works for arguments, not inside a dict of settings.

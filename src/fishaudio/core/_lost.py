@@ -85,10 +85,14 @@ LOST: Mapping[tuple[str, str], Lost] = {
     ("POST", "/v1/agent/campaigns/{campaign_id}/resume"): OTHER,
     ("POST", "/v1/agent/campaigns/{campaign_id}/stop"): OTHER,
     ("POST", "/v1/agent/campaigns/{campaign_id}/contacts"): UPDATE,
-    ("DELETE", "/v1/agent/campaigns/{campaign_id}/contacts/{contact_id}"): DELETE,
+    # A contact on a call is removed when the call ends, and a removed contact
+    # stays listed: a second send may not answer 404.
+    ("DELETE", "/v1/agent/campaigns/{campaign_id}/contacts/{contact_id}"): OTHER,
     ("DELETE", "/v1/agent/campaigns/{campaign_id}/contacts"): OTHER,
     ("POST", "/v1/agent/do-not-call"): UPDATE,
-    ("POST", "/v1/agent/do-not-call/remove"): UPDATE,
+    # Not safe to send again: a number put back on the list in between would
+    # come off it again.
+    ("POST", "/v1/agent/do-not-call/remove"): OTHER,
     ("DELETE", "/v1/agent/do-not-call/{entry_id}"): DELETE,
     ("POST", "/v1/agent/sessions"): OTHER,
     ("POST", "/v1/agent/sessions/delete"): UPDATE,

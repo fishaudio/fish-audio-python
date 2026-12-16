@@ -95,6 +95,12 @@ def waits(monkeypatch):
 
 NO_RESEND = RequestOptions(max_retries=0)
 CALL = {"agent_id": "a", "phone_number_id": "p", "to_number": "+14155550123"}
+CAMPAIGN = {
+    "name": "Renewals",
+    "agent_id": "a",
+    "phone_number_ids": ["p"],
+    "calling_hours": {"timezone": "America/New_York"},
+}
 QUEUED = (201, {"session_id": "s", "status": "queued"})
 IN_FLIGHT = (409, {"reason": "idempotency_key_conflict", "message": "in flight"})
 
@@ -156,6 +162,30 @@ class TestResending:
             request.headers["Idempotency-Key"] for request in api.requests
         )
         assert first == second == third != other
+
+    def test_a_campaign_create_is_sent_again_with_its_key_and_body(self):
+        created = (201, {"id": "c"})
+        api = API(httpx.ReadError("lost"), IN_FLIGHT, created)
+        client = api.client()
+        client.agents.campaigns.create(**CAMPAIGN)
+        assert len(api.requests) == 3
+        keys = {r.headers["Idempotency-Key"] for r in api.requests}
+        bodies = {r.content for r in api.requests}
+        assert len(keys) == 1 and keys != {""}
+        assert len(bodies) == 1
+
+    async def test_an_async_campaign_create_is_sent_again(self):
+        api = API(httpx.ReadError("lost"), (201, {"id": "c"}))
+        await api.async_client().agents.campaigns.create(
+            **CAMPAIGN, idempotency_key="mine"
+        )
+        assert [r.headers["Idempotency-Key"] for r in api.requests] == ["mine"] * 2
+
+    def test_other_new_writes_are_sent_once(self):
+        api = API(httpx.ReadError("lost"), (200, {}))
+        with pytest.raises(APIConnectionError):
+            api.client().agents.do_not_call.add(phone_numbers=["+15555550123"])
+        assert len(api.requests) == 1
 
     async def test_an_async_dial_keeps_the_callers_key(self):
         api = API(IN_FLIGHT, QUEUED)

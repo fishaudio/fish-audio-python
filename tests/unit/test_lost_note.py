@@ -112,10 +112,33 @@ def test_the_tags_match_the_tested_table() -> None:
         "billed": 3,
         "keyed": 2,
         "create": 7,
-        "update": 16,
-        "delete": 12,
-        "other": 36,
+        "update": 15,
+        "delete": 11,
+        "other": 38,
     }
+
+
+def test_the_campaign_and_do_not_call_tags() -> None:
+    """Each new write by name, so that two swapped tags fail too."""
+    c = "/v1/agent/campaigns/{campaign_id}"
+    assert {k: v.kind for k, v in LOST.items() if "campaigns" in k[1]} == {
+        ("POST", "/v1/agent/campaigns"): "keyed",
+        ("PATCH", c): "update",
+        ("DELETE", c): "delete",
+        ("POST", f"{c}/start"): "update",
+        ("POST", f"{c}/pause"): "other",
+        ("POST", f"{c}/resume"): "other",
+        ("POST", f"{c}/stop"): "other",
+        ("POST", f"{c}/contacts"): "update",
+        ("DELETE", f"{c}/contacts"): "other",
+        ("DELETE", f"{c}/contacts/{{contact_id}}"): "other",
+    }
+    assert {k: v.kind for k, v in LOST.items() if "do-not-call" in k[1]} == {
+        ("POST", "/v1/agent/do-not-call"): "update",
+        ("POST", "/v1/agent/do-not-call/remove"): "other",
+        ("DELETE", "/v1/agent/do-not-call/{entry_id}"): "delete",
+    }
+    assert LOST[("POST", "/v1/agent/sessions/delete")].kind == "update"
 
 
 def test_an_operation_without_a_tag_gets_other() -> None:
