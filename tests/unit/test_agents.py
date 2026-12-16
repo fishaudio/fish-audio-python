@@ -173,6 +173,7 @@ class TestResending:
         bodies = {r.content for r in api.requests}
         assert len(keys) == 1 and keys != {""}
         assert len(bodies) == 1
+        assert json.loads(api.requests[0].content)["name"] == "Renewals"
 
     async def test_an_async_campaign_create_is_sent_again(self):
         api = API(httpx.ReadError("lost"), (201, {"id": "c"}))
@@ -181,10 +182,19 @@ class TestResending:
         )
         assert [r.headers["Idempotency-Key"] for r in api.requests] == ["mine"] * 2
 
-    def test_other_new_writes_are_sent_once(self):
+    @pytest.mark.parametrize(
+        "write",
+        [
+            lambda a: a.do_not_call.add(phone_numbers=["+15555550123"]),
+            lambda a: a.do_not_call.remove(phone_numbers=["+15555550123"]),
+            lambda a: a.campaigns.contacts.delete("c", "p"),
+        ],
+        ids=["do_not_call.add", "do_not_call.remove", "campaigns.contacts.delete"],
+    )
+    def test_other_new_writes_are_sent_once(self, write):
         api = API(httpx.ReadError("lost"), (200, {}))
         with pytest.raises(APIConnectionError):
-            api.client().agents.do_not_call.add(phone_numbers=["+15555550123"])
+            write(api.client().agents)
         assert len(api.requests) == 1
 
     async def test_an_async_dial_keeps_the_callers_key(self):
