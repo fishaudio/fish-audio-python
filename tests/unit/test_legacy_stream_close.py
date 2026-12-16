@@ -1,6 +1,7 @@
-"""``Session.tts`` of the legacy ``fish_audio_sdk`` streams the body. An error
-status raises ``HttpCodeErr``, and the streamed response is closed first, not
-left holding its connection."""
+"""``Session.tts`` of the legacy ``fish_audio_sdk`` streams the body. The streamed
+response is closed on every way out, not left holding its connection: an error
+status (which raises ``HttpCodeErr``), the end of the body, and a caller that
+stops reading early."""
 
 from __future__ import annotations
 
@@ -113,4 +114,54 @@ async def test_async_tts_closes_the_stream_when_the_caller_stops_early() -> None
     async for _ in chunks:
         break
     await chunks.aclose()
+    assert body.closed is True
+
+
+def test_sync_tts_yields_the_body_and_closes_the_stream_at_the_end() -> None:
+    body = _SyncChunks()
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=body))
+    session = _session(transport, use_async=False)
+    assert list(session.tts(TTSRequest(text="hi"))) == [b"a", b"b"]
+    assert body.closed is True
+
+
+async def test_async_tts_yields_the_body_and_closes_the_stream_at_the_end() -> None:
+    body = _AsyncChunks()
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=body))
+    session = _session(transport, use_async=True)
+    chunks = [chunk async for chunk in session.tts.awaitable(TTSRequest(text="hi"))]
+    assert chunks == [b"a", b"b"]
+    assert body.closed is True
+
+
+class _SyncBodyFailingClose(_SyncBody):
+    def close(self) -> None:
+        super().close()
+        raise httpx.CloseError("close failed")
+
+
+class _AsyncBodyFailingClose(_AsyncBody):
+    async def aclose(self) -> None:
+        await super().aclose()
+        raise httpx.CloseError("close failed")
+
+
+def test_sync_tts_keeps_the_api_error_when_closing_fails() -> None:
+    body = _SyncBodyFailingClose()
+    transport = httpx.MockTransport(lambda request: httpx.Response(500, stream=body))
+    session = _session(transport, use_async=False)
+    with pytest.raises(HttpCodeErr) as raised:
+        list(session.tts(TTSRequest(text="hi")))
+    assert raised.value.status == 500
+    assert body.closed is True
+
+
+async def test_async_tts_keeps_the_api_error_when_closing_fails() -> None:
+    body = _AsyncBodyFailingClose()
+    transport = httpx.MockTransport(lambda request: httpx.Response(500, stream=body))
+    session = _session(transport, use_async=True)
+    with pytest.raises(HttpCodeErr) as raised:
+        async for _ in session.tts.awaitable(TTSRequest(text="hi")):
+            pass
+    assert raised.value.status == 500
     assert body.closed is True

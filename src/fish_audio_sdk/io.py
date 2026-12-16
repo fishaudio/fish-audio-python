@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import typing
@@ -271,7 +272,13 @@ def convert_stream(
         # Closed on every way out: an error status, the end of the body, and a
         # caller that stops iterating early. Else the connection is held.
         try:
-            self._try_raise_http_exception(resp)
+            try:
+                self._try_raise_http_exception(resp)
+            except BaseException:
+                # Closed here, so that a failing close cannot hide the API error.
+                with contextlib.suppress(Exception):
+                    await resp.aclose()
+                raise
             try:
                 g.send(resp)
             except StopIteration as exc:
@@ -301,7 +308,13 @@ def convert_stream(
         # Closed on every way out: an error status, the end of the body, and a
         # caller that stops iterating early. Else the connection is held.
         try:
-            self._try_raise_http_exception(resp)
+            try:
+                self._try_raise_http_exception(resp)
+            except BaseException:
+                # Closed here, so that a failing close cannot hide the API error.
+                with contextlib.suppress(Exception):
+                    resp.close()
+                raise
             try:
                 g.send(resp)
             except StopIteration as exc:
