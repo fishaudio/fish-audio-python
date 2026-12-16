@@ -183,13 +183,15 @@ Microphones, speakers, playback buffers, resampling and codec conversion. LLM ca
 
 ## Verification
 
-Tests use a fake server. The fixtures are the AsyncAPI examples and frames from a live session of 2026-12-14. Names: Python `tests/unit/test_duplex.py`, each test a method of both `TestSyncDuplex` and `TestAsyncDuplex`. TypeScript `tests/duplex.test.ts`, `it("…")` with the same words as a sentence. Go `duplex_test.go`, `TestDuplex_` plus the words in CamelCase. Q1–Q8 are the "stream and connection code" questions every stream must answer.
+The SDK tests check the keyterms sent to a fake server at startup and during updates. Server-side normalization, deduplication, limits and rejection of invalid terms are outside their coverage. Python's `test_keyterms_rejects_a_single_string` checks the sequence argument. Go's `TestDuplex_SetKeytermsDeadlineWhileWaitingForWriter` checks cancellation while the writer is busy.
+
+The fixtures are the AsyncAPI examples and frames from a live session of 2026-12-14. Names: Python `tests/unit/test_duplex.py`, each test a method of both `TestSyncDuplex` and `TestAsyncDuplex`. TypeScript `tests/duplex.test.ts`, `it("…")` with the same words as a sentence. Go `duplex_test.go`, `TestDuplex_` plus the words in CamelCase. Q1–Q8 are the "stream and connection code" questions every stream must answer.
 
 | Test (Python name) | Checks | Q |
 | --- | --- | --- |
 | `test_session_start_is_the_first_frame_with_only_given_fields` | first frame; exact map including keyterms when set; nested object with nothing to send left out; no `model` header, an extra `model` header dropped | |
-| `test_session_start_omits_empty_keyterms` | empty or absent keyterms omitted (TypeScript and Go cover this in the first test above) |
-| `test_set_keyterms_replaces_and_clears` | replacement and explicit empty array in order, including Go's nil slice and a cancelled update |
+| `test_session_start_omits_empty_keyterms` | empty or absent keyterms omitted (TypeScript and Go cover this in the first test above) | |
+| `test_set_keyterms_replaces_and_clears` | replacement and explicit empty array in order, including Go's nil slice and a cancelled update | |
 | `test_session_start_sends_transcription_and_eagerness` | `transcription: false`, `eagerness: "low"`, `eager: true` sent together; `transcription` left out sends no key (Go: `nil`; `Bool(true)` sends `true`) | |
 | `test_missing_audio_format_is_refused_before_connecting` | encoding, sample rate | 7 |
 | `test_listed_values_are_checked_only_in_python` | Python: a value outside a literal refused at the call; TypeScript, Go: sent as given (including `eagerness: "medium"` and `mulaw` at 16000) | 7 |
