@@ -15,12 +15,13 @@ import math
 import queue
 import threading
 import time
-from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
+from collections.abc import (
     AsyncIterable,
     Coroutine,
     Generator,
     Iterable,
     Iterator,
+    Sequence,
 )
 from contextlib import (  # noqa: TC003 - runtime, for typing.get_type_hints
     AbstractAsyncContextManager,
@@ -160,11 +161,25 @@ class _SessionStart(BaseModel):
     audio: DuplexAudioConfig
     voice: Optional[DuplexVoice] = None
     language: Optional[DuplexLanguage] = None
+    keyterms: Optional[list[str]] = None
     turns: Optional[DuplexTurns] = None
     own_speech: Optional[DuplexOwnSpeech] = None
     backchannel: Optional[DuplexBackchannel] = None
     playback: Optional[DuplexPlayback] = None
     session_ending: Optional[bool] = None
+
+
+def _keyterms_list(keyterms: Sequence[str]) -> list[str]:
+    # A single string would otherwise become one term per character.
+    if isinstance(keyterms, (str, bytes)) or not isinstance(keyterms, Sequence):
+        raise TypeError("keyterms takes a sequence of strings, e.g. ['Fish Audio']")
+    return list(keyterms)
+
+
+def _encode_keyterms(keyterms: Sequence[str]) -> bytes:
+    return ormsgpack.packb(
+        {"type": "session.keyterms", "keyterms": _keyterms_list(keyterms)}
+    )
 
 
 def _encode_session_start(settings: _SessionStart) -> bytes:
@@ -755,6 +770,10 @@ class DuplexStream(_SyncSessionStream[DuplexEvent]):
             ormsgpack.packb({"type": "reply.cancel", "reply_id": reply_id})
         )
 
+    def set_keyterms(self, keyterms: Sequence[str]) -> None:
+        """Replace the caller's transcription hints. Pass an empty list to clear them."""
+        self._duplex.send(_encode_keyterms(keyterms))
+
     def pause_listening(self) -> None:
         """Stop listening to the caller (hold, keypad entry). The silence fill
         stops; audio your source yields is still sent, so gate the source if it
@@ -1114,6 +1133,10 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
             ormsgpack.packb({"type": "reply.cancel", "reply_id": reply_id})
         )
 
+    async def set_keyterms(self, keyterms: Sequence[str]) -> None:
+        """Replace the caller's transcription hints. Pass an empty list to clear them."""
+        await self._link.send(_encode_keyterms(keyterms))
+
     async def pause_listening(self) -> None:
         """Stop listening to the caller (hold, keypad entry). The silence fill
         stops; audio your source yields is still sent, so gate the source if it
@@ -1132,16 +1155,19 @@ def _settings(
     audio: DuplexAudioConfig,
     voice: Optional[DuplexVoice],
     language: Optional[DuplexLanguage],
+    keyterms: Optional[Sequence[str]],
     turns: Optional[DuplexTurns],
     own_speech: Optional[DuplexOwnSpeech],
     backchannel: Optional[DuplexBackchannel],
     playback: Optional[DuplexPlayback],
     session_ending: Optional[bool],
 ) -> _SessionStart:
+    terms = _keyterms_list(keyterms) if keyterms is not None else None
     return _SessionStart(
         audio=audio,
         voice=voice,
         language=language,
+        keyterms=terms or None,
         turns=turns,
         own_speech=own_speech,
         backchannel=backchannel,
@@ -1176,6 +1202,8 @@ _CONVERSE_DOC = """
                 the agent's output rate, and noise cancellation
             voice: The agent's voice. Server default: its default voice
             language: The language the agent speaks. Server default: "en"
+            keyterms: Words or phrases to help transcribe the caller. An empty
+                sequence is omitted. Use ``set_keyterms`` to replace them mid-call
             turns: Which turn events to send; ``DuplexTurns(eager=True)`` is
                 recommended
             own_speech: "natural" (breaths, backchannels) or "quiet"
@@ -1217,6 +1245,7 @@ class DuplexClient:
         audio: DuplexAudioConfig,
         voice: Optional[DuplexVoice] = None,
         language: Optional[DuplexLanguage] = None,
+        keyterms: Optional[Sequence[str]] = None,
         turns: Optional[DuplexTurns] = None,
         own_speech: Optional[DuplexOwnSpeech] = None,
         backchannel: Optional[DuplexBackchannel] = None,
@@ -1229,6 +1258,7 @@ class DuplexClient:
             audio,
             voice,
             language,
+            keyterms,
             turns,
             own_speech,
             backchannel,
@@ -1264,6 +1294,7 @@ class AsyncDuplexClient:
         audio: DuplexAudioConfig,
         voice: Optional[DuplexVoice] = None,
         language: Optional[DuplexLanguage] = None,
+        keyterms: Optional[Sequence[str]] = None,
         turns: Optional[DuplexTurns] = None,
         own_speech: Optional[DuplexOwnSpeech] = None,
         backchannel: Optional[DuplexBackchannel] = None,
@@ -1276,6 +1307,7 @@ class AsyncDuplexClient:
             audio,
             voice,
             language,
+            keyterms,
             turns,
             own_speech,
             backchannel,

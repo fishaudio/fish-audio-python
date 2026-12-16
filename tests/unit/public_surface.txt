@@ -114,6 +114,7 @@ class fishaudio.AsyncDuplexStream
   async def pause_listening(self) -> None
   async def reply_text(self, reply_id: str, text: str, *, for_: Optional[str] = None, flush: bool = False, last: bool = False) -> None
   async def resume_listening(self) -> None
+  async def set_keyterms(self, keyterms: Sequence[str]) -> None
 
 class fishaudio.AsyncFishAudio
   async def __aenter__(self)
@@ -206,6 +207,7 @@ class fishaudio.DuplexStream
   def pause_listening(self) -> None
   def reply_text(self, reply_id: str, text: str, *, for_: Optional[str] = None, flush: bool = False, last: bool = False) -> None
   def resume_listening(self) -> None
+  def set_keyterms(self, keyterms: Sequence[str]) -> None
 
 class fishaudio.DuplexTurns
   field eager: Optional[bool] = None
@@ -1000,7 +1002,7 @@ class fishaudio.resources.AsyncAuthTokensClient
 
 class fishaudio.resources.AsyncDuplexClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
-  def converse(self, audio_stream: AsyncIterable[bytes], *, audio: DuplexAudioConfig, voice: Optional[DuplexVoice] = None, language: Optional[DuplexLanguage] = None, turns: Optional[DuplexTurns] = None, own_speech: Optional[DuplexOwnSpeech] = None, backchannel: Optional[DuplexBackchannel] = None, playback: Optional[DuplexPlayback] = None, session_ending: Optional[bool] = None, silence_fill: bool = True, ws_options: Optional[WebSocketOptions] = None) -> AsyncDuplexStream
+  def converse(self, audio_stream: AsyncIterable[bytes], *, audio: DuplexAudioConfig, voice: Optional[DuplexVoice] = None, language: Optional[DuplexLanguage] = None, keyterms: Optional[Sequence[str]] = None, turns: Optional[DuplexTurns] = None, own_speech: Optional[DuplexOwnSpeech] = None, backchannel: Optional[DuplexBackchannel] = None, playback: Optional[DuplexPlayback] = None, session_ending: Optional[bool] = None, silence_fill: bool = True, ws_options: Optional[WebSocketOptions] = None) -> AsyncDuplexStream
 
 class fishaudio.resources.AsyncTTSClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
@@ -1027,7 +1029,7 @@ class fishaudio.resources.AuthTokensClient
 
 class fishaudio.resources.DuplexClient
   def __init__(self, client_wrapper: ClientWrapper)
-  def converse(self, audio_stream: Iterable[bytes], *, audio: DuplexAudioConfig, voice: Optional[DuplexVoice] = None, language: Optional[DuplexLanguage] = None, turns: Optional[DuplexTurns] = None, own_speech: Optional[DuplexOwnSpeech] = None, backchannel: Optional[DuplexBackchannel] = None, playback: Optional[DuplexPlayback] = None, session_ending: Optional[bool] = None, silence_fill: bool = True, ws_options: Optional[WebSocketOptions] = None) -> DuplexStream
+  def converse(self, audio_stream: Iterable[bytes], *, audio: DuplexAudioConfig, voice: Optional[DuplexVoice] = None, language: Optional[DuplexLanguage] = None, keyterms: Optional[Sequence[str]] = None, turns: Optional[DuplexTurns] = None, own_speech: Optional[DuplexOwnSpeech] = None, backchannel: Optional[DuplexBackchannel] = None, playback: Optional[DuplexPlayback] = None, session_ending: Optional[bool] = None, silence_fill: bool = True, ws_options: Optional[WebSocketOptions] = None) -> DuplexStream
 
 class fishaudio.resources.TTSClient
   def __init__(self, client_wrapper: ClientWrapper)
