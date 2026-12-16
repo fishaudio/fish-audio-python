@@ -267,7 +267,11 @@ def convert_stream(
 
         request = self._async_client.build_request(**dataclasses.asdict(request))
         resp = await self._async_client.send(request, stream=True)
-        self._try_raise_http_exception(resp)
+        try:
+            self._try_raise_http_exception(resp)
+        except BaseException:
+            await resp.aclose()
+            raise
         try:
             g.send(resp)
         except StopIteration as exc:
@@ -292,7 +296,11 @@ def convert_stream(
 
         request = self._sync_client.build_request(**dataclasses.asdict(request))
         resp = self._sync_client.send(request, stream=True)
-        self._try_raise_http_exception(resp)
+        try:
+            self._try_raise_http_exception(resp)
+        except BaseException:
+            resp.close()
+            raise
         try:
             g.send(resp)
         except StopIteration as exc:
