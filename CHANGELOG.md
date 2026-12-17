@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.18.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.17.0...fish-audio-sdk-v1.18.0) (2026-12-17)
+
+
+### Features
+
+* **agents:** campaigns, do-not-call list and batch session delete ([#290](https://github.com/fishaudio/fish-audio-python/issues/290)) ([cade401](https://github.com/fishaudio/fish-audio-python/commit/cade40108163f6c22eef18610d1c841434990e98))
+* **duplex:** audio-only turn detection ([#289](https://github.com/fishaudio/fish-audio-python/issues/289)) ([af25830](https://github.com/fishaudio/fish-audio-python/commit/af25830c820f385334c65ad56d4eec9ce5e69414))
+* **duplex:** set and update transcription keyterms ([#291](https://github.com/fishaudio/fish-audio-python/issues/291)) ([8f2c147](https://github.com/fishaudio/fish-audio-python/commit/8f2c147c74d682259f277ae676af4515f043cdcf))
+
+
+### Bug Fixes
+
+* **legacy:** close the streamed HTTP response in Session.tts on error and on early stop ([#287](https://github.com/fishaudio/fish-audio-python/issues/287)) ([20dd39f](https://github.com/fishaudio/fish-audio-python/commit/20dd39f66240e6e2195f51d00da7221b351c4872))
+
+
+### Documentation
+
+* on s3-pro-free, latency "low" runs at balanced latency ([#292](https://github.com/fishaudio/fish-audio-python/issues/292)) ([2323360](https://github.com/fishaudio/fish-audio-python/commit/232336001586e9ce7e4fb19a655d492c442074a8))
+* **types:** list the voice states the API returns ([#293](https://github.com/fishaudio/fish-audio-python/issues/293)) ([b4cd3f0](https://github.com/fishaudio/fish-audio-python/commit/b4cd3f0e7edbd7b30477ab97cd8089118d771183))
+
 ## [1.17.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.16.0...fish-audio-sdk-v1.17.0) (2026-12-15)
 
 
