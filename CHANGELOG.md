@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.18.0...fish-audio-sdk-v1.18.1) (2026-12-17)
+
+
+### Documentation
+
+* one-time token retries in the dev table, and clearer doc comments ([#294](https://github.com/fishaudio/fish-audio-python/issues/294)) ([ce2aafd](https://github.com/fishaudio/fish-audio-python/commit/ce2aafd93b71723763adda26f018a0d5d6661ad5))
+
 ## [1.18.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.17.0...fish-audio-sdk-v1.18.0) (2026-12-17)
 
 
