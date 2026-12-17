@@ -771,7 +771,13 @@ class DuplexStream(_SyncSessionStream[DuplexEvent]):
         )
 
     def set_keyterms(self, keyterms: Sequence[str]) -> None:
-        """Replace the caller's transcription hints. Pass an empty list to clear them."""
+        """Send a new list of the caller's transcription hints, which replaces
+        the whole list. Pass an empty list to clear them. The server sends no
+        acknowledgement: an update it refuses (invalid or too frequent) comes
+        back later among the events, as a recoverable ``error`` event with the
+        code ``invalid_message``, not as an exception of this call, and the
+        previous list stays. With ``turns.transcription`` off the server
+        ignores the terms."""
         self._duplex.send(_encode_keyterms(keyterms))
 
     def pause_listening(self) -> None:
@@ -1134,7 +1140,13 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
         )
 
     async def set_keyterms(self, keyterms: Sequence[str]) -> None:
-        """Replace the caller's transcription hints. Pass an empty list to clear them."""
+        """Send a new list of the caller's transcription hints, which replaces
+        the whole list. Pass an empty list to clear them. The server sends no
+        acknowledgement: an update it refuses (invalid or too frequent) comes
+        back later among the events, as a recoverable ``error`` event with the
+        code ``invalid_message``, not as an exception of this call, and the
+        previous list stays. With ``turns.transcription`` off the server
+        ignores the terms."""
         await self._link.send(_encode_keyterms(keyterms))
 
     async def pause_listening(self) -> None:

@@ -22,9 +22,10 @@ class PaginatedResponse(BaseModel, Generic[T]):
     Attributes:
         total: The number of items in this result, only when
             ``total_is_exact`` is True (a title search of the public library
-            keeps at most its 200 best matches, and counts those). Otherwise
-            it is a paging hint, not a count: when you browse the public voice
-            library it stops at about 1,000 (for example 1020 with
+            sorted by ``"score"`` keeps at most its 200 best matches, and
+            counts those). Otherwise it is a paging hint, not a count: when you
+            browse the public voice library, or search it sorted by
+            ``"task_count"``, it stops at about 1,000 (for example 1020 with
             ``page_size=30``), however many voices match.
         items: The items of this page
         has_more: Whether you can request the next page. False on the last
