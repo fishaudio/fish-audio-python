@@ -33,8 +33,9 @@ class RequestOptions:
             repeat use it: the reads of ``client.agents``, its outbound call
             and campaign create (each with an idempotency key), ``account.get_package``,
             ``account.get_credits``, ``voices.list``, ``voices.get`` and
-            ``client.request`` with GET. They
-            default to 2. Every other call is sent once, whatever this says;
+            ``client.request`` with GET. The outbound call and campaign
+            create are also sent again on a 409 whose reason is
+            ``idempotency_key_conflict``. For all of these it defaults to 2. Every other call is sent once, whatever this says;
             to retry one, catch the error and call again, or pass the client
             an ``httpx_client`` whose transport retries, for example
             ``FishAudio(httpx_client=httpx.Client(timeout=240.0,
