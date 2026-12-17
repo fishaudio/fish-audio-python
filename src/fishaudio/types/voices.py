@@ -51,7 +51,7 @@ class Voice(BaseModel):
         description: Detailed description of the voice model
         cover_image: URL to the voice model's cover image
         train_mode: Training mode used. Options: "fast", "full"
-        state: Current model state (e.g., "ready", "training", "failed")
+        state: Current model state. Options: "created", "training", "trained", "failed"
         tags: List of tags for categorization (e.g., ["male", "english", "young"])
         samples: List of audio samples demonstrating the voice
         created_at: Timestamp when the model was created
