@@ -301,7 +301,11 @@ def audio_chunks():
 client = FishAudio()
 # diarize=False gives plain text; by default it starts with a speaker tag: "<|speaker:0|> Hello."
 for event in client.asr.stream_websocket(
-    audio_chunks(), sample_rate=16000, drafts=True, diarize=False
+    audio_chunks(),
+    model="transcribe-stream-2",
+    sample_rate=16000,
+    drafts=True,
+    diarize=False,
 ):
     if event.type == "draft":  # live text of the open turn, not final
         print("...", event.text)
@@ -309,7 +313,7 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-`transcribe-stream-2` is the default; pass `model="transcribe-stream-1"` for the earlier model. `transcribe-stream-2` also takes `text_format`, the style for numbers, amounts and times: `"written"` (the default, "$25 at 3:30 PM") or `"spoken"` ("twenty-five dollars at three thirty PM"). `transcribe-stream-1` refuses `text_format`.
+The examples name `transcribe-stream-2`. It is this SDK's default since 1.12.0, but the API itself serves a session that names no model with `transcribe-stream-1`, so naming it keeps copied code on the same model everywhere. Pass `model="transcribe-stream-1"` for the earlier model. `transcribe-stream-2` also takes `text_format`, the style for numbers, amounts and times: `"written"` (the default, "$25 at 3:30 PM") or `"spoken"` ("twenty-five dollars at three thirty PM"). `transcribe-stream-1` refuses `text_format`.
 
 Two more options are `transcribe-stream-2` only:
 
@@ -343,7 +347,7 @@ from fishaudio.exceptions import FishAudioError
 transcript = []
 try:
     with client.asr.stream_websocket(
-        audio_chunks(), sample_rate=16000, diarize=False
+        audio_chunks(), model="transcribe-stream-2", sample_rate=16000, diarize=False
     ) as stream:
         for event in stream:
             if event.type == "committed":
@@ -370,14 +374,16 @@ import threading
 # AsyncFishAudio; audio is an async iterator of bytes
 async def transcribe(async_client, audio):
     async with asyncio.timeout(60):
-        async with async_client.asr.stream_websocket(audio) as stream:
+        async with async_client.asr.stream_websocket(
+            audio, model="transcribe-stream-2"
+        ) as stream:
             async for event in stream:
                 ...
 
 
 # FishAudio; audio is an iterator of bytes
 def transcribe_sync(client, audio):
-    with client.asr.stream_websocket(audio) as stream:
+    with client.asr.stream_websocket(audio, model="transcribe-stream-2") as stream:
         timer = threading.Timer(60, stream.close)
         timer.start()
         try:

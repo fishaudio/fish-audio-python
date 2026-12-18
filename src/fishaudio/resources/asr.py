@@ -429,20 +429,27 @@ class ASRClient:
 
             # Final transcript of each turn (diarize=False: no <|speaker:0|> tags)
             for event in client.asr.stream_websocket(
-                audio_chunks(), sample_rate=16000, diarize=False
+                audio_chunks(),
+                model="transcribe-stream-2",
+                sample_rate=16000,
+                diarize=False,
             ):
                 if event.type == "committed":
                     print(event.text)
 
             # Live captions: drafts while the turn is open, then the final text
-            for event in client.asr.stream_websocket(audio_chunks(), drafts=True):
+            for event in client.asr.stream_websocket(
+                audio_chunks(), model="transcribe-stream-2", drafts=True
+            ):
                 if event.type == "draft":
                     print("...", event.text)
                 elif event.type == "committed":
                     print(event.text)
 
             # Voice agent: answer the user's turns, and tell the server while you speak
-            with client.asr.stream_websocket(audio_chunks(), eager=True) as stream:
+            with client.asr.stream_websocket(
+                audio_chunks(), model="transcribe-stream-2", eager=True
+            ) as stream:
                 for event in stream:
                     if event.type == "committed" and event.user_turn:
                         stream.agent_speaking(True)
@@ -731,20 +738,27 @@ class AsyncASRClient:
 
             # Final transcript of each turn (diarize=False: no <|speaker:0|> tags)
             async for event in client.asr.stream_websocket(
-                audio_chunks(), sample_rate=16000, diarize=False
+                audio_chunks(),
+                model="transcribe-stream-2",
+                sample_rate=16000,
+                diarize=False,
             ):
                 if event.type == "committed":
                     print(event.text)
 
             # Live captions: drafts while the turn is open, then the final text
-            async for event in client.asr.stream_websocket(audio_chunks(), drafts=True):
+            async for event in client.asr.stream_websocket(
+                audio_chunks(), model="transcribe-stream-2", drafts=True
+            ):
                 if event.type == "draft":
                     print("...", event.text)
                 elif event.type == "committed":
                     print(event.text)
 
             # Voice agent: answer the user's turns, and tell the server while you speak
-            async with client.asr.stream_websocket(audio_chunks(), eager=True) as stream:
+            async with client.asr.stream_websocket(
+                audio_chunks(), model="transcribe-stream-2", eager=True
+            ) as stream:
                 async for event in stream:
                     if event.type == "committed" and event.user_turn:
                         await stream.agent_speaking(True)

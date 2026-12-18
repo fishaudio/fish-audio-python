@@ -54,10 +54,13 @@ class AgentsCallsClient:
             sip_headers: Custom SIP headers for this call's INVITE, imported SIP
                 numbers only. Same rules as the number's termination_headers, and merged
                 over them.
-            idempotency_key: Your own key for this request. The API acts once per
-                key, so reuse it when you repeat the call yourself, for example after a
-                timeout. By default each call gets a new one, which the SDK's own
-                retries share.
+            idempotency_key: Your own key for this request. For 24 hours, the same
+                key with the same body returns what the first request created instead of
+                acting again; with a changed body it is refused (422, reason
+                `idempotency_key_reuse`). So reuse it with the same arguments when you
+                repeat the call yourself, for example after a timeout; after 24 hours,
+                check whether the first request took effect before you send it again. By
+                default each call gets a new one, which the SDK's own retries share.
             request_options: Request-level overrides
         """
         response = self._client.send(
@@ -120,10 +123,13 @@ class AsyncAgentsCallsClient:
             sip_headers: Custom SIP headers for this call's INVITE, imported SIP
                 numbers only. Same rules as the number's termination_headers, and merged
                 over them.
-            idempotency_key: Your own key for this request. The API acts once per
-                key, so reuse it when you repeat the call yourself, for example after a
-                timeout. By default each call gets a new one, which the SDK's own
-                retries share.
+            idempotency_key: Your own key for this request. For 24 hours, the same
+                key with the same body returns what the first request created instead of
+                acting again; with a changed body it is refused (422, reason
+                `idempotency_key_reuse`). So reuse it with the same arguments when you
+                repeat the call yourself, for example after a timeout; after 24 hours,
+                check whether the first request took effect before you send it again. By
+                default each call gets a new one, which the SDK's own retries share.
             request_options: Request-level overrides
         """
         response = await self._client.send(

@@ -472,6 +472,24 @@ class AgentTransferDestination(APIModel):
     `auth_username` and `auth_password` for credentials and `headers` for SIP headers.
     Dynamic variables are not supported in the URI.
     """
+    post_dial_digits: Optional[str] = None
+    """
+    Keys pressed once the destination answers, to reach an extension behind a main
+    number or to get through a fixed phone menu, such as `204` or `ww1w204#`. Optional,
+    for `phone` and `sip` destinations. Allowed: `0-9`, `*`, `#`, `w` (a half-second
+    pause) and `W` (a one-second pause), at most 32 of them. A custom dynamic variable
+    such as `{{extension}}` is filled in for each session; system variables are not
+    supported. The value as written, variables included, is at most 100 characters and
+    holds at most 4 variables, each occurrence of a repeated variable counted. When a
+    session has no usable value for it (missing, empty, or not keys once filled in), a
+    transfer to this destination is refused on that session and the agent tells the
+    caller; with `variables.on_missing` set to `reject`, a missing value refuses the
+    session like any other variable. Pressed on warm transfers only: a cold transfer
+    saves it but presses nothing. With `warm_human_detection` on, and always for
+    `direct`, the transfer counts as answered only once a person speaks after the keys:
+    see `warm_human_detection`. Do not put sensitive values in it, because it travels
+    with the call setup. Empty or absent means no keys.
+    """
     headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     SIP destinations only: custom SIP headers sent with the transferred call, as an
@@ -515,9 +533,19 @@ class AgentTransferDestination(APIModel):
     the agent stays silent until the other side speaks, then classifies the pickup. A
     person is briefed as usual. Voicemail or an IVR (phone menu) ends the transfer as
     failed. A hold queue or silence keeps the agent waiting until
-    `warm_confirm_timeout_seconds` ends the attempt as unreachable. A failed transfer
-    follows `on_failure`. Leave it off for destinations whose people are only reachable
-    through a phone menu, because the menu stops the transfer.
+    `warm_confirm_timeout_seconds` ends the attempt as unreachable. With
+    `post_dial_digits` set, the main number answers first, so the transfer counts as
+    answered only once a person speaks after the keys: hold messages and ringing before
+    that keep the agent silent and waiting. `warm_ring_timeout_seconds`, counted from
+    the dial, bounds that wait and ends it as no answer; `warm_confirm_timeout_seconds`
+    starts when the person speaks. A `direct` destination with `post_dial_digits` always
+    waits this way, then joins the caller once the person has spoken and paused for 1.5
+    seconds without saying more. If the person keeps talking, the caller is joined about
+    3 seconds after the person is first heard, once what they said so far has been
+    checked (up to about 3 seconds more). Voicemail or an IVR recognized while it waits
+    fails the transfer instead. A failed transfer follows `on_failure`. Leave it off for
+    destinations whose people are only reachable through a phone menu, because the menu
+    stops the transfer.
     """
     warm_press_keys: Optional[AgentTransferPressKeys] = None
     """
@@ -555,6 +583,59 @@ class AgentTransferDestination(APIModel):
     on_failure: Optional[AgentTransferOnFailure] = None
     announcement_mode: Optional[Union[Literal["generated", "fixed", "off"], str]] = None
     announcement_message: Optional[str] = None
+    warm_connected_tone: Optional[bool] = None
+    """
+    Warm transfers only (all three `warm_connect` options), ignored for cold transfers.
+    When true, the caller and the person at the destination both hear a built-in tone of
+    about one second the moment the destination is connected into the caller's call.
+    Independent of `warm_connected_announcement_mode`: both can be on, and then the tone
+    plays first and the announcement follows. Default false: no tone. Kept when the
+    transfer is switched to cold, and has no effect there.
+    """
+    warm_connected_announcement_mode: Optional[
+        Union[Literal["off", "generated", "fixed"], str]
+    ] = None
+    """
+    Warm transfers only (all three `warm_connect` options), ignored for cold transfers.
+    A line the agent says, in its own voice, to the caller and the person at the
+    destination right after they are connected, played once and not interruptible, after
+    which the agent leaves. Independent of `warm_connected_tone`: when both are on, the
+    tone plays first and this line follows. `off` (default): no line. `generated`: the
+    agent writes one short line in the caller's language telling both sides who they are
+    connected with and why, starting when the transfer starts;
+    `warm_connected_announcement_instructions` can replace what the line says. `fixed`:
+    the agent says `warm_connected_announcement_message` word for word. The line plays
+    only once its voice is ready, and nothing replaces it: when they connect it is
+    checked once, and with `warm_connected_tone` on it is checked again when the tone
+    ends, so a line that becomes ready during the tone still follows it. Not ready
+    by then (not yet written, or its voice failed): only the tone plays if
+    `warm_connected_tone` is on, otherwise nothing plays. A value outside these three is
+    rejected. Kept when the transfer is switched to cold, and has no effect there.
+    """
+    warm_connected_announcement_instructions: Optional[str] = None
+    """
+    Used when `warm_connected_announcement_mode` is `generated`: optional instructions
+    for what the line says, for example "Call them our billing team." They replace the
+    default instructions about what to say (who the caller is connected with, about
+    what); the rules stay the same: one short sentence, in the caller's language, no
+    greeting or question. Empty (default) uses the default instructions. At most 500
+    characters (counted in UTF-16 code units; most emoji count as two), with surrounding
+    whitespace removed. It can contain dynamic variables such as `{{team_name}}`, filled
+    in when the session starts, and an unknown `{{system.*}}` variable is rejected.
+    Stored apart from `warm_connected_announcement_message` and kept when the mode
+    changes; no effect on cold transfers.
+    """
+    warm_connected_announcement_message: Optional[str] = None
+    """
+    Used when `warm_connected_announcement_mode` is `fixed`: the line the agent says
+    word for word to the caller and the destination when they are connected, at most 500
+    characters (counted in UTF-16 code units; most emoji count as two), with surrounding
+    whitespace removed. It can contain dynamic variables such as `{{team_name}}`, filled
+    in when the session starts, and an unknown `{{system.*}}` variable is rejected. A
+    line that is empty once filled in plays nothing, as if the mode were `off`. Stored
+    apart from `warm_connected_announcement_instructions` and kept when the mode
+    changes; no effect on cold transfers.
+    """
     auth_username: Optional[str] = None
     """
     SIP destinations in `warm` mode only: the digest username the destination's SIP
@@ -2740,6 +2821,24 @@ class AgentTransferDestinationPatch(APIModel):
     `auth_username` and `auth_password` for credentials and `headers` for SIP headers.
     Dynamic variables are not supported in the URI.
     """
+    post_dial_digits: Optional[str] = None
+    """
+    Keys pressed once the destination answers, to reach an extension behind a main
+    number or to get through a fixed phone menu, such as `204` or `ww1w204#`. Optional,
+    for `phone` and `sip` destinations. Allowed: `0-9`, `*`, `#`, `w` (a half-second
+    pause) and `W` (a one-second pause), at most 32 of them. A custom dynamic variable
+    such as `{{extension}}` is filled in for each session; system variables are not
+    supported. The value as written, variables included, is at most 100 characters and
+    holds at most 4 variables, each occurrence of a repeated variable counted. When a
+    session has no usable value for it (missing, empty, or not keys once filled in), a
+    transfer to this destination is refused on that session and the agent tells the
+    caller; with `variables.on_missing` set to `reject`, a missing value refuses the
+    session like any other variable. Pressed on warm transfers only: a cold transfer
+    saves it but presses nothing. With `warm_human_detection` on, and always for
+    `direct`, the transfer counts as answered only once a person speaks after the keys:
+    see `warm_human_detection`. Do not put sensitive values in it, because it travels
+    with the call setup. Empty or absent means no keys.
+    """
     headers: Optional[dict[str, str]] = Field(default=None, repr=False)
     """
     SIP destinations only: custom SIP headers sent with the transferred call, as an
@@ -2783,9 +2882,19 @@ class AgentTransferDestinationPatch(APIModel):
     the agent stays silent until the other side speaks, then classifies the pickup. A
     person is briefed as usual. Voicemail or an IVR (phone menu) ends the transfer as
     failed. A hold queue or silence keeps the agent waiting until
-    `warm_confirm_timeout_seconds` ends the attempt as unreachable. A failed transfer
-    follows `on_failure`. Leave it off for destinations whose people are only reachable
-    through a phone menu, because the menu stops the transfer.
+    `warm_confirm_timeout_seconds` ends the attempt as unreachable. With
+    `post_dial_digits` set, the main number answers first, so the transfer counts as
+    answered only once a person speaks after the keys: hold messages and ringing before
+    that keep the agent silent and waiting. `warm_ring_timeout_seconds`, counted from
+    the dial, bounds that wait and ends it as no answer; `warm_confirm_timeout_seconds`
+    starts when the person speaks. A `direct` destination with `post_dial_digits` always
+    waits this way, then joins the caller once the person has spoken and paused for 1.5
+    seconds without saying more. If the person keeps talking, the caller is joined about
+    3 seconds after the person is first heard, once what they said so far has been
+    checked (up to about 3 seconds more). Voicemail or an IVR recognized while it waits
+    fails the transfer instead. A failed transfer follows `on_failure`. Leave it off for
+    destinations whose people are only reachable through a phone menu, because the menu
+    stops the transfer.
     """
     warm_press_keys: Optional[AgentTransferPressKeysPatch] = None
     """
@@ -2823,6 +2932,59 @@ class AgentTransferDestinationPatch(APIModel):
     on_failure: Optional[AgentTransferOnFailurePatch] = None
     announcement_mode: Optional[Union[Literal["generated", "fixed", "off"], str]] = None
     announcement_message: Optional[str] = None
+    warm_connected_tone: Optional[bool] = None
+    """
+    Warm transfers only (all three `warm_connect` options), ignored for cold transfers.
+    When true, the caller and the person at the destination both hear a built-in tone of
+    about one second the moment the destination is connected into the caller's call.
+    Independent of `warm_connected_announcement_mode`: both can be on, and then the tone
+    plays first and the announcement follows. Default false: no tone. Kept when the
+    transfer is switched to cold, and has no effect there.
+    """
+    warm_connected_announcement_mode: Optional[
+        Union[Literal["off", "generated", "fixed"], str]
+    ] = None
+    """
+    Warm transfers only (all three `warm_connect` options), ignored for cold transfers.
+    A line the agent says, in its own voice, to the caller and the person at the
+    destination right after they are connected, played once and not interruptible, after
+    which the agent leaves. Independent of `warm_connected_tone`: when both are on, the
+    tone plays first and this line follows. `off` (default): no line. `generated`: the
+    agent writes one short line in the caller's language telling both sides who they are
+    connected with and why, starting when the transfer starts;
+    `warm_connected_announcement_instructions` can replace what the line says. `fixed`:
+    the agent says `warm_connected_announcement_message` word for word. The line plays
+    only once its voice is ready, and nothing replaces it: when they connect it is
+    checked once, and with `warm_connected_tone` on it is checked again when the tone
+    ends, so a line that becomes ready during the tone still follows it. Not ready
+    by then (not yet written, or its voice failed): only the tone plays if
+    `warm_connected_tone` is on, otherwise nothing plays. A value outside these three is
+    rejected. Kept when the transfer is switched to cold, and has no effect there.
+    """
+    warm_connected_announcement_instructions: Optional[str] = None
+    """
+    Used when `warm_connected_announcement_mode` is `generated`: optional instructions
+    for what the line says, for example "Call them our billing team." They replace the
+    default instructions about what to say (who the caller is connected with, about
+    what); the rules stay the same: one short sentence, in the caller's language, no
+    greeting or question. Empty (default) uses the default instructions. At most 500
+    characters (counted in UTF-16 code units; most emoji count as two), with surrounding
+    whitespace removed. It can contain dynamic variables such as `{{team_name}}`, filled
+    in when the session starts, and an unknown `{{system.*}}` variable is rejected.
+    Stored apart from `warm_connected_announcement_message` and kept when the mode
+    changes; no effect on cold transfers.
+    """
+    warm_connected_announcement_message: Optional[str] = None
+    """
+    Used when `warm_connected_announcement_mode` is `fixed`: the line the agent says
+    word for word to the caller and the destination when they are connected, at most 500
+    characters (counted in UTF-16 code units; most emoji count as two), with surrounding
+    whitespace removed. It can contain dynamic variables such as `{{team_name}}`, filled
+    in when the session starts, and an unknown `{{system.*}}` variable is rejected. A
+    line that is empty once filled in plays nothing, as if the mode were `off`. Stored
+    apart from `warm_connected_announcement_instructions` and kept when the mode
+    changes; no effect on cold transfers.
+    """
     auth_username: Optional[str] = None
     """
     SIP destinations in `warm` mode only: the digest username the destination's SIP
@@ -4728,6 +4890,11 @@ class CallingHours(APIModel):
     everyone.
     """
     windows: Optional[list[CallingWindow]] = None
+    excluded_dates: Optional[list[str]] = None
+    """
+    Dates no call is placed on, each written YYYY-MM-DD and read on the same clock as
+    the windows.
+    """
 
 
 class CampaignRetry(APIModel):
@@ -5258,14 +5425,14 @@ class PhoneNumber(APIModel):
     ] = None
     """
     Why the number is in `error`, `null` in every other status. `out_of_credit` means
-    the API credit balance could not pay the number's daily fee, so the number is
+    the API credit balance could not pay the number's monthly fee, so the number is
     suspended and refuses calls. Top up API credit and it resumes by itself. A number
     left unpaid for 30 days is released, see `unpaid_release_at`. The team's owner and
     admins get an email when the number is suspended, a week before its release, and
     once it was released. `provisioning_failed` means buying or importing the number did
     not finish and it cannot take calls. Release it, then buy or import the number
     again. `released_by_carrier` means the carrier took the number back, so it can no
-    longer place or take calls, and its daily fee has stopped. Release it and buy
+    longer place or take calls, and its monthly fee has stopped. Release it and buy
     another number. More values may be added, so treat an unknown one as a generic
     error.
     """
@@ -5363,14 +5530,14 @@ class PhoneNumberSummary(APIModel):
     ] = None
     """
     Why the number is in `error`, `null` in every other status. `out_of_credit` means
-    the API credit balance could not pay the number's daily fee, so the number is
+    the API credit balance could not pay the number's monthly fee, so the number is
     suspended and refuses calls. Top up API credit and it resumes by itself. A number
     left unpaid for 30 days is released, see `unpaid_release_at`. The team's owner and
     admins get an email when the number is suspended, a week before its release, and
     once it was released. `provisioning_failed` means buying or importing the number did
     not finish and it cannot take calls. Release it, then buy or import the number
     again. `released_by_carrier` means the carrier took the number back, so it can no
-    longer place or take calls, and its daily fee has stopped. Release it and buy
+    longer place or take calls, and its monthly fee has stopped. Release it and buy
     another number. More values may be added, so treat an unknown one as a generic
     error.
     """
