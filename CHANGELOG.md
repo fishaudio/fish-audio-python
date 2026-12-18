@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.19.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.18.1...fish-audio-sdk-v1.19.0) (2026-12-18)
+
+
+### Features
+
+* transfer post-dial digits and connected tone, campaign excluded dates, prosody normalize_loudness ([#296](https://github.com/fishaudio/fish-audio-python/issues/296)) ([1e36cd0](https://github.com/fishaudio/fish-audio-python/commit/1e36cd00363b372d738bdaf250aa891ddec8c725))
+
+
+### Bug Fixes
+
+* voice-agent docstring example reads live audio, so agent_speaking does not fail at session end ([#298](https://github.com/fishaudio/fish-audio-python/issues/298)) ([6c6e1ad](https://github.com/fishaudio/fish-audio-python/commit/6c6e1adc6716a4bde8bacc8eab1b869bf9a6f773))
+
 ## [1.18.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.18.0...fish-audio-sdk-v1.18.1) (2026-12-17)
 
 
