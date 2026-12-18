@@ -447,9 +447,10 @@ class ASRClient:
                     print(event.text)
 
             # Voice agent: answer the user's turns, and tell the server while you speak.
-            # microphone_chunks() is your live audio. Unlike a file, it goes on while
-            # the agent replies. When the audio ends, the session closes and
-            # agent_speaking() can raise WebSocketError.
+            # microphone_chunks() is your own live audio source: an iterator of PCM
+            # chunks like audio_chunks(), which, unlike a file, goes on while the agent
+            # replies. When the audio ends, the session closes and agent_speaking()
+            # can raise WebSocketError.
             with client.asr.stream_websocket(
                 microphone_chunks(), model="transcribe-stream-2", eager=True
             ) as stream:
@@ -759,9 +760,10 @@ class AsyncASRClient:
                     print(event.text)
 
             # Voice agent: answer the user's turns, and tell the server while you speak.
-            # microphone_chunks() is your live audio. Unlike a file, it goes on while
-            # the agent replies. When the audio ends, the session closes and
-            # agent_speaking() can raise WebSocketError.
+            # microphone_chunks() is your own live audio source: an async iterator of
+            # PCM chunks like audio_chunks(), which, unlike a file, goes on while the agent
+            # replies. When the audio ends, the session closes and agent_speaking()
+            # can raise WebSocketError.
             async with client.asr.stream_websocket(
                 microphone_chunks(), model="transcribe-stream-2", eager=True
             ) as stream:
