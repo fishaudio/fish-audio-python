@@ -15,6 +15,7 @@ from fishaudio.types import (
     Prosody,
     ReferenceAudio,
     SpeakerTurn,
+    StartEvent,
     TTSConfig,
     TTSRequest,
     Voice,
@@ -210,6 +211,28 @@ class TestTTSTypes:
         prosody = Prosody(speed=1.5, volume=0.5)
         assert prosody.speed == 1.5
         assert prosody.volume == 0.5
+
+    def test_prosody_unset_normalize_loudness_is_never_sent(self):
+        # The WebSocket start event is serialized without exclude_none, so an
+        # unset value must be dropped by Prosody itself, not sent as nil.
+        request = TTSRequest(text="hi", prosody=Prosody(speed=1.2))
+        assert "normalize_loudness" not in request.model_dump()["prosody"]
+        start = StartEvent(request=request).model_dump()
+        assert start["request"]["prosody"] == {"speed": 1.2, "volume": 0.0}
+
+    def test_prosody_normalize_loudness_false_is_sent_and_kept_by_speed(self):
+        base = Prosody(volume=-3, normalize_loudness=False)
+        request = TTSRequest(text="hi", prosody=base)
+        start = StartEvent(request=request).model_dump()
+        assert start["request"]["prosody"]["normalize_loudness"] is False
+        assert request.model_dump(exclude_none=True)["prosody"] == {
+            "speed": 1.0,
+            "volume": -3.0,
+            "normalize_loudness": False,
+        }
+        overridden = Prosody.from_speed_override(1.5, base=base)
+        assert overridden.normalize_loudness is False
+        assert overridden.volume == -3.0
 
     def test_tts_config_defaults(self):
         """Test TTSConfig default values including new parameters."""

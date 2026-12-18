@@ -92,19 +92,20 @@ class AgentsPhoneNumbersClient:
         """
         `provider` discriminates two variants. `twilio` buys a number from the
         managed inventory: it lands in your default workspace, any `agent_id` you bind
-        must live there too, and billing is the monthly price charged in daily slices;
-        the first day is charged before anything is bought (402 costs you nothing) and
-        the daily run advances it from there. `sip` imports a number you already own at
-        your carrier: point your trunk's origination at our SIP host, provide inbound
-        authentication (digest and/or source CIDRs) and optionally a termination host so
-        the number can place calls; nothing is rented and there is no monthly fee.
-        Either way, 409 means the number is already on the platform, and 502 means the
-        provider or trunk provisioning refused. Nothing is charged and no number is
-        added, so pick another number or correct the trunk settings and try again. If
-        the provider did not answer, the number can stay in `error` with `status_reason`
-        `provisioning_failed`, and releasing it cleans up. 403 with `reason:
-        phone_number_limit_reached` means your team already holds as many numbers as it
-        may. An account that has never added credit holds one.
+        must live there too, and its monthly fee is paid in advance. A whole month is
+        charged before anything is bought (402 costs you nothing). From the next
+        calendar month on the fee is charged on the 1st (UTC), the first time only for
+        the part of that month the purchase has not paid. `sip` imports a number you
+        already own at your carrier: point your trunk's origination at our SIP host,
+        provide inbound authentication (digest and/or source CIDRs) and optionally a
+        termination host so the number can place calls; nothing is rented and there is
+        no monthly fee. Either way, 409 means the number is already on the platform, and
+        502 means the provider or trunk provisioning refused. Nothing is charged and no
+        number is added, so pick another number or correct the trunk settings and try
+        again. If the provider did not answer, the number can stay in `error` with
+        `status_reason` `provisioning_failed`, and releasing it cleans up. 403
+        with `reason: phone_number_limit_reached` means your team already holds as many
+        numbers as it may. An account that has never added credit holds one.
 
         Args:
             provider: `twilio` buys from the managed inventory (supports call
@@ -244,11 +245,11 @@ class AgentsPhoneNumbersClient:
         request_options: Optional[RequestOptions] = None,
     ) -> None:
         """
-        Release a number back to the provider's inventory and stop its daily billing.
-        This is irreversible: anyone — including other platforms — can buy the number
-        afterwards, so callers who saved it may reach a stranger. The number disappears
-        from this API immediately. 409 while a SIP config update of an imported number
-        is still running, retry shortly.
+        Release a number back to the provider's inventory and stop its monthly fee. What
+        was already paid is not refunded. This is irreversible: anyone — including other
+        platforms — can buy the number afterwards, so callers who saved it may reach a
+        stranger. The number disappears from this API immediately. 409 while a SIP
+        config update of an imported number is still running, retry shortly.
 
         Args:
             request_options: Request-level overrides
@@ -373,19 +374,20 @@ class AsyncAgentsPhoneNumbersClient:
         """
         `provider` discriminates two variants. `twilio` buys a number from the
         managed inventory: it lands in your default workspace, any `agent_id` you bind
-        must live there too, and billing is the monthly price charged in daily slices;
-        the first day is charged before anything is bought (402 costs you nothing) and
-        the daily run advances it from there. `sip` imports a number you already own at
-        your carrier: point your trunk's origination at our SIP host, provide inbound
-        authentication (digest and/or source CIDRs) and optionally a termination host so
-        the number can place calls; nothing is rented and there is no monthly fee.
-        Either way, 409 means the number is already on the platform, and 502 means the
-        provider or trunk provisioning refused. Nothing is charged and no number is
-        added, so pick another number or correct the trunk settings and try again. If
-        the provider did not answer, the number can stay in `error` with `status_reason`
-        `provisioning_failed`, and releasing it cleans up. 403 with `reason:
-        phone_number_limit_reached` means your team already holds as many numbers as it
-        may. An account that has never added credit holds one.
+        must live there too, and its monthly fee is paid in advance. A whole month is
+        charged before anything is bought (402 costs you nothing). From the next
+        calendar month on the fee is charged on the 1st (UTC), the first time only for
+        the part of that month the purchase has not paid. `sip` imports a number you
+        already own at your carrier: point your trunk's origination at our SIP host,
+        provide inbound authentication (digest and/or source CIDRs) and optionally a
+        termination host so the number can place calls; nothing is rented and there is
+        no monthly fee. Either way, 409 means the number is already on the platform, and
+        502 means the provider or trunk provisioning refused. Nothing is charged and no
+        number is added, so pick another number or correct the trunk settings and try
+        again. If the provider did not answer, the number can stay in `error` with
+        `status_reason` `provisioning_failed`, and releasing it cleans up. 403
+        with `reason: phone_number_limit_reached` means your team already holds as many
+        numbers as it may. An account that has never added credit holds one.
 
         Args:
             provider: `twilio` buys from the managed inventory (supports call
@@ -525,11 +527,11 @@ class AsyncAgentsPhoneNumbersClient:
         request_options: Optional[RequestOptions] = None,
     ) -> None:
         """
-        Release a number back to the provider's inventory and stop its daily billing.
-        This is irreversible: anyone — including other platforms — can buy the number
-        afterwards, so callers who saved it may reach a stranger. The number disappears
-        from this API immediately. 409 while a SIP config update of an imported number
-        is still running, retry shortly.
+        Release a number back to the provider's inventory and stop its monthly fee. What
+        was already paid is not refunded. This is irreversible: anyone — including other
+        platforms — can buy the number afterwards, so callers who saved it may reach a
+        stranger. The number disappears from this API immediately. 409 while a SIP
+        config update of an imported number is still running, retry shortly.
 
         Args:
             request_options: Request-level overrides

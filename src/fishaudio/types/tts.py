@@ -29,35 +29,55 @@ class ReferenceAudio(BaseModel):
 
 
 class Prosody(BaseModel):
-    """Speech prosody settings (speed and volume).
+    """Speech prosody settings (speed, volume and loudness normalization).
 
     Attributes:
         speed: Speech speed multiplier. Range: 0.5-2.0. Default: 1.0.
             For example, 1.5 = 50% faster, 0.8 = 20% slower
         volume: Volume adjustment in decibels. Range: -20.0 to 20.0. Default: 0.0 (no change).
             Positive values increase volume, negative values decrease it.
+        normalize_loudness: Whether the API evens out the loudness of the output.
+            None (the default) leaves it out, and the API normalizes; False turns
+            it off. It applies on s3-pro and the S2 family; s1 accepts it with no
+            effect.
     """
 
     speed: Annotated[float, Field(ge=0.5, le=2.0)] = 1.0
     volume: Annotated[float, Field(ge=-20.0, le=20.0)] = 0.0
+    normalize_loudness: Optional[bool] = None
 
     @classmethod
     def from_speed_override(
         cls, speed: float, base: Optional["Prosody"] = None
     ) -> "Prosody":
         """
-        Create Prosody with speed override, preserving volume from base.
+        Create Prosody with speed override, preserving the rest of base.
 
         Args:
             speed: Speed value to use
-            base: Base prosody to preserve volume from (if any)
+            base: Base prosody to preserve volume and normalize_loudness from (if any)
 
         Returns:
             New Prosody instance with overridden speed
         """
         if base:
-            return cls(speed=speed, volume=base.volume)
+            return cls(
+                speed=speed,
+                volume=base.volume,
+                # getattr: a Prosody pickled before this field has no attribute.
+                normalize_loudness=getattr(base, "normalize_loudness", None),
+            )
         return cls(speed=speed)
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_normalize_loudness(self, handler: SerializerFunctionWrapHandler):
+        # Unset must not reach the API as null, including in the WebSocket
+        # start event, which is serialized without exclude_none.
+        # No return annotation: see TTSRequest._omit_unset_language.
+        data = handler(self)
+        if getattr(self, "normalize_loudness", None) is None:
+            data.pop("normalize_loudness", None)
+        return data
 
 
 class TTSConfig(BaseModel):
@@ -86,7 +106,7 @@ class TTSConfig(BaseModel):
         reference_id: Voice model ID from fish.audio (e.g., "802e3bc2b27e49c2995d23ef70e6ac89").
             Find IDs in voice URLs or via voices.list()
         references: List of reference audio samples for instant voice cloning. Default: []
-        prosody: Speech speed and volume settings. Default: None (uses natural prosody)
+        prosody: Speech speed, volume and loudness normalization. Default: None (uses natural prosody)
         top_p: Nucleus sampling parameter for token selection. Range: 0.0-1.0. Default: 0.7
         temperature: Randomness in generation. Range: 0.0-1.0. Default: 0.7.
             Higher = more varied, lower = more consistent
@@ -148,7 +168,7 @@ class TTSRequest(BaseModel):
             Defaults to None, which leaves the field out of the request
         latency: Generation mode. Options: "normal", "balanced". Default: "balanced"
             "low" is also accepted; it gives earlier first audio on s3-pro.
-        prosody: Speech speed and volume settings. Default: None
+        prosody: Speech speed, volume and loudness normalization. Default: None
         top_p: Nucleus sampling for token selection. Range: 0.0-1.0. Default: 0.7
         temperature: Randomness in generation. Range: 0.0-1.0. Default: 0.7
         max_new_tokens: Maximum number of tokens to generate. Default: 1024

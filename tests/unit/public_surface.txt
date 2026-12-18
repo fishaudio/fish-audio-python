@@ -798,6 +798,7 @@ class fishaudio.types.PaginatedResponse
 class fishaudio.types.Prosody
   field speed: float = 1.0
   field volume: float = 0.0
+  field normalize_loudness: Optional[bool] = None
   classmethod from_speed_override(cls, speed: float, base: Optional[Prosody] = None) -> Prosody
 
 fishaudio.types.ReferenceAudio is fishaudio.ReferenceAudio
