@@ -446,9 +446,12 @@ class ASRClient:
                 elif event.type == "committed":
                     print(event.text)
 
-            # Voice agent: answer the user's turns, and tell the server while you speak
+            # Voice agent: answer the user's turns, and tell the server while you speak.
+            # microphone_chunks() is your live audio. Unlike a file, it goes on while
+            # the agent replies. When the audio ends, the session closes and
+            # agent_speaking() can raise WebSocketError.
             with client.asr.stream_websocket(
-                audio_chunks(), model="transcribe-stream-2", eager=True
+                microphone_chunks(), model="transcribe-stream-2", eager=True
             ) as stream:
                 for event in stream:
                     if event.type == "committed" and event.user_turn:
@@ -755,9 +758,12 @@ class AsyncASRClient:
                 elif event.type == "committed":
                     print(event.text)
 
-            # Voice agent: answer the user's turns, and tell the server while you speak
+            # Voice agent: answer the user's turns, and tell the server while you speak.
+            # microphone_chunks() is your live audio. Unlike a file, it goes on while
+            # the agent replies. When the audio ends, the session closes and
+            # agent_speaking() can raise WebSocketError.
             async with client.asr.stream_websocket(
-                audio_chunks(), model="transcribe-stream-2", eager=True
+                microphone_chunks(), model="transcribe-stream-2", eager=True
             ) as stream:
                 async for event in stream:
                     if event.type == "committed" and event.user_turn:
