@@ -23,6 +23,7 @@ class SSEDecoder:
     def __init__(self) -> None:
         self._buffer = b""
         self._skip_lf = False
+        self._first_line = True
         self._event = ""
         self._data: list[str] = []
 
@@ -42,6 +43,9 @@ class SSEDecoder:
 
         events = []
         for line in lines:
+            if self._first_line:
+                self._first_line = False
+                line = line.removeprefix(b"\xef\xbb\xbf")
             if not line:
                 if self._data:
                     events.append(

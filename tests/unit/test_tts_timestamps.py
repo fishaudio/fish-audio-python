@@ -202,6 +202,21 @@ class TestSSEDecoder:
         events = SSEDecoder().feed(f"data: {text}\n\n".encode())
         assert events == [ServerSentEvent("message", text)]
 
+    def test_single_leading_utf8_bom_is_ignored(self):
+        raw = b"\xef\xbb\xbfdata: first\n\ndata: second\n\n"
+        for size in (1, 2, len(raw)):
+            decoder = SSEDecoder()
+            events = []
+            for i in range(0, len(raw), size):
+                events += decoder.feed(raw[i : i + size])
+            assert events == [
+                ServerSentEvent("message", "first"),
+                ServerSentEvent("message", "second"),
+            ]
+
+        # Only one leading BOM is stripped; a second BOM remains part of the field name.
+        assert SSEDecoder().feed(b"\xef\xbb\xbf\xef\xbb\xbfdata: dropped\n\n") == []
+
 
 class TestSyncTimestamps:
     def test_request_matches_plain_tts_request(self):
