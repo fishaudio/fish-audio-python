@@ -425,23 +425,67 @@ def test_nan_is_refused_by_the_sdk_not_by_httpx() -> None:
     assert recorder.bodies == []
 
 
-DATE_AND_NAN = [
+DATE_AND_NAN: list[dict[Any, Any]] = [
     {"at": dt.date(2026, 1, 2), "hours": NAN},
     {"hours": NAN, "at": dt.date(2026, 1, 2)},
+    {dt.date(2026, 1, 2): 1, "h": NAN},
+    {"h": NAN, dt.date(2026, 1, 2): 1},
 ]
+DATE_AND_NAN_IDS = ["date-first", "nan-first", "date-key-first", "nan-before-date-key"]
 
 
-@pytest.mark.parametrize("body", DATE_AND_NAN, ids=["date-first", "nan-first"])
-def test_a_date_does_not_hide_a_nan(is_async: bool, body: dict[str, Any]) -> None:
+@pytest.mark.parametrize("body", DATE_AND_NAN, ids=DATE_AND_NAN_IDS)
+def test_a_date_does_not_hide_a_nan(is_async: bool, body: dict[Any, Any]) -> None:
     assert _body_refused(is_async, body) == MESSAGE
 
 
-@pytest.mark.parametrize("body", DATE_AND_NAN, ids=["date-first", "nan-first"])
+@pytest.mark.parametrize("body", DATE_AND_NAN, ids=DATE_AND_NAN_IDS)
 def test_a_date_does_not_hide_a_nan_from_a_supplied_client(
-    body: dict[str, Any],
+    body: dict[Any, Any],
 ) -> None:
     recorder = Recorder()
     with pytest.raises(ValueError) as info:
         _app_client(recorder).request("POST", "/v1/x", body=body)
     assert str(info.value) == MESSAGE
     assert recorder.bodies == []
+
+
+class _OwnEncoderClient(httpx.Client):
+    """A supplied client that encodes the JSON body itself."""
+
+    def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+        kwargs.pop("json", None)
+        kwargs["content"] = b"deep"
+        return super().build_request(*args, **kwargs)
+
+
+def test_a_body_too_deep_for_json_is_left_to_httpx_or_the_supplied_client(
+    is_async: bool,
+) -> None:
+    """Too deep for json: httpx raises its own RecursionError, as on main, and
+    a supplied client that encodes the body itself still gets the call."""
+    body = _nested(1, 100_000)
+
+    async def call_async(client: AsyncFishAudio) -> None:
+        await client.request("POST", "/v1/x", body=body)
+
+    def call_sync(client: FishAudio) -> None:
+        client.request("POST", "/v1/x", body=body)
+
+    recorder = Recorder()
+    sync_client, async_client = _clients(recorder)
+    with pytest.raises(RecursionError):
+        if is_async:
+            asyncio.run(call_async(async_client))
+        else:
+            call_sync(sync_client)
+    assert recorder.bodies == []
+
+    own = Recorder()
+    FishAudio(
+        api_key="k",
+        httpx_client=_OwnEncoderClient(
+            base_url="https://api.example", transport=httpx.MockTransport(own)
+        ),
+    ).request("POST", "/v1/x", body=body)
+    assert own.bodies == [b"deep"]
