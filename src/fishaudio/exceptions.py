@@ -3,6 +3,7 @@
 import contextlib
 import datetime as dt
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -205,7 +206,9 @@ def _retry_after(header: Optional[str], body: Any) -> Optional[float]:
     body's ``retry_after``."""
     if header is not None:
         if re.fullmatch(r"[0-9]+(\.[0-9]+)?", header.strip()):
-            return float(header)
+            value = float(header)
+            if math.isfinite(value):
+                return value
         with contextlib.suppress(Exception):  # not a date either
             date = parsedate_to_datetime(header)
             if date.tzinfo is None:
@@ -213,7 +216,9 @@ def _retry_after(header: Optional[str], body: Any) -> Optional[float]:
             return max(0.0, (date - dt.datetime.now(dt.timezone.utc)).total_seconds())
     if isinstance(body, (int, float)) and not isinstance(body, bool) and body >= 0:
         with contextlib.suppress(OverflowError):
-            return float(body)
+            value = float(body)
+            if math.isfinite(value):
+                return value
     return None
 
 
