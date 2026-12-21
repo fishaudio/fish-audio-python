@@ -170,9 +170,9 @@ class AgentsCampaignsClient:
     ) -> Campaign:
         """
         Change the fields sent. A draft takes any of them. A scheduled, running or
-        completed campaign takes `name`, `max_concurrency` and `voicemail_message_on`. A
-        paused one also takes `agent_id`, `phone_number_ids` and
-        `default_dynamic_variables`.
+        completed campaign takes `name`, `max_concurrency`, `voicemail_message_on` and
+        `calling_hours.excluded_dates`. A paused one also takes `agent_id`,
+        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`.
 
         Args:
             request_options: Request-level overrides
@@ -479,9 +479,9 @@ class AsyncAgentsCampaignsClient:
     ) -> Campaign:
         """
         Change the fields sent. A draft takes any of them. A scheduled, running or
-        completed campaign takes `name`, `max_concurrency` and `voicemail_message_on`. A
-        paused one also takes `agent_id`, `phone_number_ids` and
-        `default_dynamic_variables`.
+        completed campaign takes `name`, `max_concurrency`, `voicemail_message_on` and
+        `calling_hours.excluded_dates`. A paused one also takes `agent_id`,
+        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`.
 
         Args:
             request_options: Request-level overrides

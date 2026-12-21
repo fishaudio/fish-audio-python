@@ -1257,6 +1257,58 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
     }
 
 
+Only = Mapping[str, Sequence[str]]
+"""The fields one method of a shared endpoint may send, for ``send(only=...)``:
+``require``, the fields it must send, not blank, and ``refuse``, those of the
+endpoint's other method, which its signature already leaves out. A method
+with ``only`` sends no file."""
+
+_ONLY_CALLS: dict[tuple[str, str], tuple[str, str]] = {
+    ("POST", "/v1/agent/knowledge-sources"): (
+        "create_from_url",
+        "to upload a file use create",
+    ),
+}
+"""The name of the method that passes ``only``, and where its refused fields
+belong instead, by operation, for the message."""
+
+
+def _is_file(value: Any) -> bool:
+    """Whether a form value is a file (``FileInput`` or bytes), which a field
+    of text does not take."""
+    if isinstance(value, list):
+        return any(_is_file(item) for item in value)
+    return isinstance(
+        value, (bytes, bytearray, memoryview, os.PathLike, tuple)
+    ) or callable(getattr(value, "read", None))
+
+
+def _check_only(
+    method: str,
+    operation: str,
+    only: Only,
+    form: Optional[Mapping[str, Any]],
+    files: Optional[Mapping[str, Any]],
+) -> None:
+    """Refuse, before any attempt, a call of a method with ``only`` whose typed
+    fields leave out a required field or send a file.
+
+    Only the method's own arguments are checked. The additional body fields
+    of ``RequestOptions`` are sent as on every other method: a caller who
+    overrides fields owns the result."""
+    name, instead = _ONLY_CALLS.get((method.upper(), operation), ("This call", ""))
+    fields = _given({**(form or {}), **(files or {})}, none=False)
+    for field in only.get("require", ()):
+        value = fields.get(field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise ValueError(f"{field} is required and cannot be blank")
+    # ``refuse`` needs no check: the method's signature has no refused field.
+    advice = f"; {instead}" if instead else ""
+    for field, value in fields.items():
+        if _is_file(value):
+            raise TypeError(f"{name} takes no file in {field}{advice}")
+
+
 def _sends_json(kwargs: Mapping[str, Any]) -> bool:
     """Whether httpx sends ``kwargs["json"]``: it does only without content,
     files and form fields."""
@@ -1633,6 +1685,7 @@ class ClientWrapper(BaseClientWrapper):
         request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
         lost: Optional[Lost] = None,
+        only: Optional[Only] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1669,6 +1722,9 @@ class ClientWrapper(BaseClientWrapper):
                 24 hours. If the SDK generated the key for that call, or the
                 write is unknown, it says to check before retrying.
                 Other writes keep their tag's advice regardless of the key.
+            only: For one method of a shared endpoint (``Only``): its own
+                fields are checked before any attempt; additional body
+                fields are not
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1676,6 +1732,8 @@ class ClientWrapper(BaseClientWrapper):
         """
         options = as_request_options(request_options)
         operation = path
+        if only is not None:
+            _check_only(method, operation, only, form, files)
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1869,6 +1927,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         request_options: Optional[RequestOptionsLike] = None,
         stream: bool = False,
         lost: Optional[Lost] = None,
+        only: Optional[Only] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1905,6 +1964,9 @@ class AsyncClientWrapper(BaseClientWrapper):
                 24 hours. If the SDK generated the key for that call, or the
                 write is unknown, it says to check before retrying.
                 Other writes keep their tag's advice regardless of the key.
+            only: For one method of a shared endpoint (``Only``): its own
+                fields are checked before any attempt; additional body
+                fields are not
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1912,6 +1974,8 @@ class AsyncClientWrapper(BaseClientWrapper):
         """
         options = as_request_options(request_options)
         operation = path
+        if only is not None:
+            _check_only(method, operation, only, form, files)
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,

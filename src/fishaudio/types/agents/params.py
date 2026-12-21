@@ -132,7 +132,9 @@ class AgentDisclosurePatchParam(TypedDict, total=False):
     clones by id, or one of the live3 speech model's own voices by its lowercase name
     (clara, nora, owen, marco, milo, jonah, harper, patricia, maddie, ethan, tyler,
     brianna), whatever `voice.engine` is: the notice is then said in that voice's Voice
-    Library counterpart. `null` (default): the agent's voice.
+    Library counterpart. `null` (default): the agent's voice. An id your workspace
+    cannot use is rejected with 422, as `voice.voice_id` is, when the notice starts to
+    use it.
     """
     speed: Optional[float]
     """
@@ -227,7 +229,10 @@ class AgentVoicePatchParam(TypedDict, total=False):
     marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler,
     brianna). A name is rejected while the engine is fish_tts. When a session of an
     agent on one of the names runs on Fish TTS (a language other than English, or the
-    speech model unavailable), it speaks a Voice Library counterpart of that voice.
+    speech model unavailable), it speaks a Voice Library counterpart of that voice. An
+    id your workspace cannot use is rejected with 422 when it is set: one that is not in
+    the Voice Library, is private to another workspace, was taken down, or is not a
+    trained text-to-speech voice.
     """
     speaking_language: Optional[
         Union[
@@ -1139,8 +1144,8 @@ class AgentConfigPatchParam(TypedDict, total=False):
     """
     What runs the agent's voice calls. pipeline, the default, chains the agent's speech
     recognition (asr), language model (llm) and speech model (voice.engine). realtime
-    (preview) puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One
-    model listens, takes turns, writes the replies and speaks them in the agent's voice
+    puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One model
+    listens, takes turns, writes the replies and speaks them in the agent's voice
     (voice.voice_id), with the agent's prompt and tools. Under realtime the agent keeps
     its llm, asr, voice.engine, voice.tts_model and turn-taking settings. They do not
     act on a realtime call and run the agent's text conversations, its tests and the
@@ -1482,7 +1487,9 @@ class AgentSessionOverridesParam(TypedDict, total=False):
     The voice this session speaks instead of the agent's: a Voice Library voice or one
     of your clones by id, or one of the live3 speech model's own voices by its lowercase
     name (clara, nora, ...). A name on a session that runs on Fish TTS speaks the Voice
-    Library counterpart of that voice.
+    Library counterpart of that voice. An id the agent's workspace cannot use (not in
+    the Voice Library, private to another workspace, taken down, or not a trained
+    text-to-speech voice) is rejected with 422 `voice_unavailable`.
     """
     language: Optional[
         Union[

@@ -13,6 +13,7 @@ from .campaigns_contacts import (
     AsyncAgentsCampaignsContactsClient,
 )
 from .config import AgentsConfigClient, AsyncAgentsConfigClient
+from .data_retention import AgentsDataRetentionClient, AsyncAgentsDataRetentionClient
 from .deployments import AgentsDeploymentsClient, AsyncAgentsDeploymentsClient
 from .disclosure_clips import (
     AgentsDisclosureClipsClient,
@@ -65,6 +66,7 @@ __all__ = [
     "AgentsCampaignsContactsClient",
     "AgentsClient",
     "AgentsConfigClient",
+    "AgentsDataRetentionClient",
     "AgentsDeploymentsClient",
     "AgentsDisclosureClipsClient",
     "AgentsDoNotCallClient",
@@ -94,6 +96,7 @@ __all__ = [
     "AsyncAgentsCampaignsContactsClient",
     "AsyncAgentsClient",
     "AsyncAgentsConfigClient",
+    "AsyncAgentsDataRetentionClient",
     "AsyncAgentsDeploymentsClient",
     "AsyncAgentsDisclosureClipsClient",
     "AsyncAgentsDoNotCallClient",

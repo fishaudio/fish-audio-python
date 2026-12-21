@@ -16,6 +16,7 @@ from fishaudio import (
     APIError,
     APITimeoutError,
     AsyncFishAudio,
+    BadRequestError,
     BatchTimeoutError,
     ConflictError,
     FishAudio,
@@ -29,8 +30,17 @@ from fishaudio.core.client_wrapper import _shown_location
 from fishaudio.core.models import json_object
 from fishaudio.types.agents import (
     AgentBackgroundSoundPreview,
+    AgentDataRetention,
+    AgentDataRetentionPolicy,
+    AgentDataRetentionUpdateResult,
     AgentDisclosureClip,
+    AgentKnowledgeSourceSnapshot,
     AgentSessionMessageItem,
+    CampaignContact,
+    CampaignContactSummary,
+    CampaignNextCall,
+    KnowledgeSource,
+    KnowledgeSourceSummary,
 )
 
 
@@ -798,6 +808,416 @@ class TestReceiving:
         )
         assert caught.value.data == body
         assert caught.value.reason is None
+
+
+POLICY = {
+    "zero_data_retention": False,
+    "default_hours": None,
+    "min_hours": 0,
+    "max_hours": 8784,
+}
+RETENTION = {"agent_id": "a", "hours": None, "effective_hours": None, "policy": POLICY}
+WEB_SOURCE = {
+    "knowledge_source_id": "s",
+    "source_url": "https://example.com",
+    "last_fetched_at": "2026-12-21T03:10:14.786008Z",
+    "refresh_frequency": "daily",
+    "next_refresh_at": None,
+    "refresh_error": None,
+}
+
+
+def _form_fields(request: httpx.Request) -> dict[str, str]:
+    """The fields of a multipart form, by name; a file part fails."""
+    boundary = request.headers["Content-Type"].split("boundary=")[1].encode()
+    fields = {}
+    for part in request.content.split(b"--" + boundary)[1:-1]:
+        head, _, value = part.strip(b"\r\n").partition(b"\r\n\r\n")
+        assert b"filename=" not in head
+        name = head.split(b'name="')[1].split(b'"')[0].decode()
+        fields[name] = value.decode()
+    return fields
+
+
+class TestDataRetention:
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_get_is_a_read_and_keeps_unset_hours_as_none(self, is_async):
+        api = API(503, (200, RETENTION))
+        client = api.async_client() if is_async else api.client()
+        retention = client.agents.data_retention.get("a")
+        if is_async:
+            retention = await retention
+        assert [(r.method, r.url.path) for r in api.requests] == [
+            ("GET", "/v1/agent/agents/a/data-retention")
+        ] * 2
+        assert retention.hours is None
+        assert retention.effective_hours is None
+        assert retention.policy.default_hours is None
+        assert retention.policy.max_hours == 8784
+
+    @pytest.mark.parametrize("hours", [None, 0, 24])
+    def test_update_sends_hours_even_when_none(self, hours):
+        api = API((200, {**RETENTION, "hours": hours, "rescheduled_sessions": 0}))
+        result = api.client().agents.data_retention.update("a", hours=hours)
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "PUT",
+            "/v1/agent/agents/a/data-retention",
+        )
+        sent = json.loads(request.content)
+        assert sent == {"hours": hours}
+        assert type(sent["hours"]) is type(hours)
+        assert result.hours == hours
+        assert result.rescheduled_sessions == 0
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_update_is_sent_once(self, is_async):
+        api = API(503, (200, {**RETENTION, "hours": 24, "rescheduled_sessions": 0}))
+        client = api.async_client() if is_async else api.client()
+        options = RequestOptions(max_retries=5)
+        with pytest.raises(ServerError):
+            call = client.agents.data_retention.update(
+                "a", hours=24, request_options=options
+            )
+            if is_async:
+                await call
+        assert [(r.method, r.url.path) for r in api.requests] == [
+            ("PUT", "/v1/agent/agents/a/data-retention")
+        ]
+
+    def test_hours_outside_the_policy_is_a_422(self):
+        body = {
+            "status": 422,
+            "message": "Data retention must be between 0 and 8784 hours",
+        }
+        with pytest.raises(UnprocessableEntityError, match="between 0 and 8784"):
+            API((422, body)).client().agents.data_retention.update("a", hours=10**9)
+
+    async def test_async(self):
+        api = API((200, RETENTION))
+        retention = await api.async_client().agents.data_retention.get("a")
+        assert retention.agent_id == "a"
+
+    @pytest.mark.parametrize("hours", [None, 0])
+    async def test_async_update_sends_none_and_zero_as_they_are(self, hours):
+        api = API((200, {**RETENTION, "hours": hours, "rescheduled_sessions": 0}))
+        result = await api.async_client().agents.data_retention.update("a", hours=hours)
+        sent = json.loads(api.requests[0].content)
+        assert sent == {"hours": hours}
+        assert type(sent["hours"]) is type(hours)
+        assert type(result) is AgentDataRetentionUpdateResult
+        assert result.hours == hours
+
+
+RETENTION_RESULT = {**RETENTION, "hours": 24, "rescheduled_sessions": 0}
+NEW_OPERATIONS = [
+    ("get", RETENTION, AgentDataRetention),
+    ("update", RETENTION_RESULT, AgentDataRetentionUpdateResult),
+    ("create_from_url", WEB_SOURCE, KnowledgeSource),
+    ("refresh", WEB_SOURCE, KnowledgeSource),
+]
+
+
+def _call_new_operation(client, operation):
+    if operation == "get":
+        return client.agents.data_retention.get("a")
+    if operation == "update":
+        return client.agents.data_retention.update("a", hours=24)
+    if operation == "create_from_url":
+        return client.agents.knowledge.sources.create_from_url(url="https://e.com")
+    return client.agents.knowledge.sources.refresh("s")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(("operation", "answer", "model"), NEW_OPERATIONS)
+async def test_each_new_operation_returns_its_own_model(
+    is_async, operation, answer, model
+):
+    api = API((200, answer))
+    client = api.async_client() if is_async else api.client()
+    result = _call_new_operation(client, operation)
+    if is_async:
+        result = await result
+    assert type(result) is model
+
+
+class TestAWebPageSource:
+    def test_create_from_a_url_sends_a_multipart_form_without_a_file(self):
+        api = API((201, WEB_SOURCE))
+        source = api.client().agents.knowledge.sources.create_from_url(
+            url="https://example.com", refresh_frequency="daily"
+        )
+        request = api.requests[0]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="url"\r\n\r\nhttps://example.com' in request.content
+        assert b'name="refresh_frequency"\r\n\r\ndaily' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
+        assert source.source_url == "https://example.com"
+        assert source.refresh_frequency == "daily"
+        assert source.next_refresh_at is None
+
+    async def test_async_create_from_a_url_sends_no_file(self):
+        api = API((201, WEB_SOURCE))
+        source = await api.async_client().agents.knowledge.sources.create_from_url(
+            url="https://example.com", refresh_frequency="daily"
+        )
+        request = api.requests[0]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="url"\r\n\r\nhttps://example.com' in request.content
+        assert b'name="refresh_frequency"\r\n\r\ndaily' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
+        assert type(source) is KnowledgeSource
+        assert source.source_url == "https://example.com"
+
+    def test_create_from_a_url_sends_only_its_fields(self):
+        api = API((201, WEB_SOURCE))
+        api.client().agents.knowledge.sources.create_from_url(
+            url="https://example.com", refresh_frequency="daily"
+        )
+        assert _form_fields(api.requests[0]) == {
+            "url": "https://example.com",
+            "refresh_frequency": "daily",
+        }
+
+    def test_create_from_a_url_is_sent_once(self):
+        api = API(503)
+        with pytest.raises(ServerError):
+            api.client().agents.knowledge.sources.create_from_url(
+                url="https://example.com",
+                request_options=RequestOptions(max_retries=5),
+            )
+        assert len(api.requests) == 1
+
+    async def test_async_create_from_a_url_is_sent_once(self):
+        api = API(503)
+        with pytest.raises(ServerError):
+            await api.async_client().agents.knowledge.sources.create_from_url(
+                url="https://example.com",
+                request_options=RequestOptions(max_retries=5),
+            )
+        assert len(api.requests) == 1
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize(
+        ("arguments", "error", "message"),
+        [
+            # (1) the URL is missing, empty or blank
+            ({"url": OMIT}, ValueError, "url is required and cannot be blank"),
+            ({"url": ""}, ValueError, "url is required and cannot be blank"),
+            ({"url": " \t\n"}, ValueError, "url is required and cannot be blank"),
+            # (2) a file in a field of the URL method
+            (
+                {"url": b"https://example.com"},
+                TypeError,
+                "create_from_url takes no file in url; to upload a file use create",
+            ),
+            (
+                {"url": "https://example.com", "name": io.BytesIO(b"x")},
+                TypeError,
+                "takes no file in name",
+            ),
+            (
+                {"url": "https://example.com", "description": ("a.md", b"x")},
+                TypeError,
+                "takes no file in description",
+            ),
+            (
+                {"url": "https://example.com", "name": Path("faq.md")},
+                TypeError,
+                "takes no file in name",
+            ),
+            (
+                {"url": "https://example.com", "name": [b"a", b"b"]},
+                TypeError,
+                "takes no file in name",
+            ),
+        ],
+    )
+    async def test_create_from_a_url_refuses_before_sending(
+        self, is_async, arguments, error, message
+    ):
+        api = API((201, WEB_SOURCE))
+        with pytest.raises(error, match=message):
+            if is_async:
+                sources = api.async_client().agents.knowledge.sources
+                await sources.create_from_url(**arguments)
+            else:
+                api.client().agents.knowledge.sources.create_from_url(**arguments)
+        assert api.requests == []
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_create_from_a_url_sends_additional_body_fields_as_given(
+        self, is_async
+    ):
+        # As on every other method: a caller who overrides fields owns the result.
+        api = API((201, WEB_SOURCE))
+        client = api.async_client() if is_async else api.client()
+        options = RequestOptions(additional_body_params={"url": " ", "source": "x"})
+        call = client.agents.knowledge.sources.create_from_url(
+            url="https://example.com", request_options=options
+        )
+        if is_async:
+            await call
+        assert _form_fields(api.requests[0]) == {"url": " ", "source": "x"}
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize(
+        ("method", "arguments", "missing"),
+        [
+            ("create_from_url", {}, "'url'"),
+            ("create_from_url", {"url": "u", "source": b"x"}, "'source'"),
+        ],
+    )
+    async def test_create_from_a_url_signature(
+        self, is_async, method, arguments, missing
+    ):
+        api = API((201, WEB_SOURCE))
+        client = api.async_client() if is_async else api.client()
+        with pytest.raises(TypeError, match=missing):
+            call = getattr(client.agents.knowledge.sources, method)(**arguments)
+            if is_async:
+                await call
+        assert api.requests == []
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_retention_update_needs_hours(self, is_async):
+        api = API((200, RETENTION))
+        client = api.async_client() if is_async else api.client()
+        with pytest.raises(TypeError, match="'hours'"):
+            call = client.agents.data_retention.update("a")  # type: ignore[call-arg]
+            if is_async:
+                await call
+        assert api.requests == []
+
+    def test_create_still_needs_a_file(self):
+        api = API((201, WEB_SOURCE))
+        with pytest.raises(TypeError, match="'source'"):
+            api.client().agents.knowledge.sources.create(name="n")  # type: ignore[call-arg]
+        assert api.requests == []
+
+    async def test_async_create_still_needs_a_file(self):
+        api = API((201, WEB_SOURCE))
+        with pytest.raises(TypeError, match="'source'"):
+            await api.async_client().agents.knowledge.sources.create(name="n")  # type: ignore[call-arg]
+        assert api.requests == []
+
+    def test_update_sets_the_refresh_frequency_without_a_file(self):
+        api = API((200, WEB_SOURCE))
+        api.client().agents.knowledge.sources.update("s", refresh_frequency="weekly")
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "PATCH",
+            "/v1/agent/knowledge-sources/s",
+        )
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="refresh_frequency"\r\n\r\nweekly' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
+
+    async def test_async_update_sets_the_refresh_frequency_without_a_file(self):
+        api = API((200, WEB_SOURCE))
+        sources = api.async_client().agents.knowledge.sources
+        await sources.update("s", refresh_frequency="weekly")
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "PATCH",
+            "/v1/agent/knowledge-sources/s",
+        )
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="refresh_frequency"\r\n\r\nweekly' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
+
+    def test_refresh_posts_nothing_and_is_sent_once(self):
+        api = API((200, WEB_SOURCE), 503)
+        sources = api.client().agents.knowledge.sources
+        assert sources.refresh("s").last_fetched_at == WEB_SOURCE["last_fetched_at"]
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "POST",
+            "/v1/agent/knowledge-sources/s/refresh",
+        )
+        assert request.content == b""
+        with pytest.raises(ServerError):
+            sources.refresh("s", request_options=RequestOptions(max_retries=5))
+        assert len(api.requests) == 2
+
+    async def test_async_refresh_posts_nothing(self):
+        api = API((200, WEB_SOURCE))
+        source = await api.async_client().agents.knowledge.sources.refresh("s")
+        request = api.requests[0]
+        assert (request.method, request.url.path, request.content) == (
+            "POST",
+            "/v1/agent/knowledge-sources/s/refresh",
+            b"",
+        )
+        assert type(source) is KnowledgeSource
+        assert source.last_fetched_at == WEB_SOURCE["last_fetched_at"]
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_refresh_is_not_sent_again_after_a_503(self, is_async):
+        api = API(503, (200, WEB_SOURCE))
+        client = api.async_client() if is_async else api.client()
+        options = RequestOptions(max_retries=5)
+        with pytest.raises(ServerError):
+            call = client.agents.knowledge.sources.refresh("s", request_options=options)
+            if is_async:
+                await call
+        assert len(api.requests) == 1
+
+    def test_refreshing_a_file_source_is_a_400(self):
+        body = {
+            "status": 400,
+            "message": "Only a knowledge source imported from a web page can be refreshed.",
+        }
+        with pytest.raises(BadRequestError, match="imported from a web page"):
+            API((400, body)).client().agents.knowledge.sources.refresh("s")
+
+
+@pytest.mark.parametrize(
+    ("model", "fields"),
+    [
+        (CampaignNextCall, {"reason", "timezone"}),
+        (CampaignContact, {"resolved_timezone"}),
+        (CampaignContactSummary, {"resolved_timezone"}),
+        (AgentKnowledgeSourceSnapshot, {"follows_latest"}),
+        (
+            KnowledgeSource,
+            {
+                "source_url",
+                "last_fetched_at",
+                "refresh_frequency",
+                "next_refresh_at",
+                "refresh_error",
+            },
+        ),
+        (
+            AgentDataRetentionPolicy,
+            {"zero_data_retention", "default_hours", "min_hours", "max_hours"},
+        ),
+        (AgentDataRetention, {"agent_id", "hours", "effective_hours", "policy"}),
+        (
+            AgentDataRetentionUpdateResult,
+            {"agent_id", "hours", "effective_hours", "policy", "rescheduled_sessions"},
+        ),
+        (
+            KnowledgeSourceSummary,
+            {
+                "source_url",
+                "last_fetched_at",
+                "refresh_frequency",
+                "next_refresh_at",
+                "refresh_error",
+            },
+        ),
+    ],
+)
+def test_the_new_response_fields_are_typed(model, fields):
+    """``to_dict()`` keeps fields a model does not declare, so the fixtures alone
+    would not notice one going missing."""
+    assert fields <= set(model.model_fields)
 
 
 def page(*ids, after=None):

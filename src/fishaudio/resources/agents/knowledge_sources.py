@@ -84,9 +84,9 @@ class AgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source.
-        Send `multipart/form-data` with the file in `source`; `name` defaults to the
-        file name.
+        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source;
+        `name` defaults to the file name. To import a public web page instead, use
+        create_from_url.
 
         Without `agent_id` it creates a shared knowledge source: send `folder_id` to put
         it in a knowledge folder (otherwise it is created outside any folder;
@@ -99,6 +99,7 @@ class AgentsKnowledgeSourcesClient:
         pass `root`, or pass an empty string.
 
         Args:
+            source: The file to import: plain text or Markdown, UTF-8, up to 1 MB.
             folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
                 `folder_id`, pass `root`, or pass an empty string to leave the source
                 outside any folder. For a shared source, you can pass a folder ID from
@@ -124,6 +125,84 @@ class AgentsKnowledgeSourcesClient:
                 "agent_id": agent_id,
             },
             files={"source": source},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
+
+    def create_from_url(
+        self,
+        *,
+        url: str,
+        refresh_frequency: str = OMIT,
+        name: str = OMIT,
+        description: str = OMIT,
+        folder_id: str = OMIT,
+        agent_id: str = OMIT,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Import a public web page as a knowledge source: the page is fetched during the
+        request and its text becomes the source's content; `name` defaults to the page's
+        title, and `source_url` keeps the address. Send `refresh_frequency` (`daily` or
+        `weekly`) to have the page read again by itself; without it the source changes
+        only when agents.knowledge.sources.refresh is called. Page imports and refreshes
+        together are limited to 120 a minute per team (429). To upload a file instead,
+        use create.
+
+        To import a whole website, call this once per page, a second or so apart.
+
+        Without `agent_id` it creates a shared knowledge source: send `folder_id` to put
+        it in a knowledge folder (otherwise it is created outside any folder;
+        `folder_id=root` says so explicitly), and attach it to agents via the agent
+        config's `knowledge_base.knowledge_source_ids`.
+
+        With `agent_id` it creates a private knowledge source of that agent and mounts
+        it on the agent's draft, so there is nothing to attach afterwards; publish the
+        agent to put it live. Private sources cannot go in a folder. Omit `folder_id`,
+        pass `root`, or pass an empty string.
+
+        Args:
+            url: The address of a public web page to import. The page is fetched
+                once, now, and its text is stored as the source's content: headings,
+                lists and tables are kept, scripts are not run. An address without a
+                scheme is read as https. 400 with the reason when the page cannot
+                be imported: it cannot be reached, needs a sign-in, is not a web page,
+                its robots.txt does not allow `FishAudioBot`, it has almost no text
+                without JavaScript, or its text is over 1 MB.
+            refresh_frequency: How often the web page is read again by itself: `off`
+                (the default), `daily` or `weekly`. Only for a source imported with
+                `url`; any value but `off` with a file returns 400. While it is `daily`
+                or `weekly`, sessions use the source's newest text without the agent
+                being published again.
+            folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
+                `folder_id`, pass `root`, or pass an empty string to leave the source
+                outside any folder. For a shared source, you can pass a folder ID from
+                your default workspace. If the folder does not exist there, the request
+                returns 404.
+            agent_id: Create the source as a private knowledge source of this agent,
+                in the agent's own workspace: it is appended to the agent's draft
+                `knowledge_base.knowledge_source_ids` and the draft's
+                `knowledge_base.enabled` is turned on. It reaches the live agent only
+                after the next publish. 404 if the agent does not exist in your team;
+                400 if the draft already holds the maximum of 100 knowledge sources
+                (nothing is created). Omit it to create a shared knowledge source in
+                your default workspace.
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "POST",
+            "/v1/agent/knowledge-sources",
+            form={
+                "url": url,
+                "refresh_frequency": refresh_frequency,
+                "name": name,
+                "description": description,
+                "folder_id": folder_id,
+                "agent_id": agent_id,
+            },
+            files={},
+            only={"require": ["url"], "refuse": ["source"]},
             retry="never",
             request_options=request_options,
         )
@@ -159,6 +238,7 @@ class AgentsKnowledgeSourcesClient:
         source: FileInput = OMIT,
         name: str = OMIT,
         description: str = OMIT,
+        refresh_frequency: str = OMIT,
         folder_id: str = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
@@ -174,7 +254,17 @@ class AgentsKnowledgeSourcesClient:
         except that it cannot be put in a folder. Uploading the bytes the current
         revision already holds does not create a new revision.
 
+        A source imported from a web page (`source_url` is set) can be renamed and
+        moved, but not given a file: sending `source` returns 400. Its content changes
+        through agents.knowledge.sources.refresh, or by itself when `refresh_frequency`
+        is `daily` or `weekly`.
+
         Args:
+            refresh_frequency: Change how often the web page is read again
+                by itself: `off`, `daily` or `weekly`. The next read is counted from
+                now, and a refresh that was paused after failed reads starts again. Omit
+                to leave it as it is. Any value but `off` for a source made from a file
+                returns 400.
             folder_id: Move the source into this knowledge folder, which must be in
                 the source's own workspace. `root` (or an empty value) takes it out of
                 its folder; omit to leave it where it is. Moving never creates a new
@@ -186,7 +276,12 @@ class AgentsKnowledgeSourcesClient:
             "PATCH",
             "/v1/agent/knowledge-sources/{source_id}",
             path_params={"source_id": source_id},
-            form={"name": name, "description": description, "folder_id": folder_id},
+            form={
+                "name": name,
+                "description": description,
+                "refresh_frequency": refresh_frequency,
+                "folder_id": folder_id,
+            },
             files={"source": source},
             retry="never",
             request_options=request_options,
@@ -220,6 +315,37 @@ class AgentsKnowledgeSourcesClient:
             request_options=request_options,
         )
         no_content(response)
+
+    def refresh(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Read the web page of a source imported with `url` again and store its text.
+        `last_fetched_at` moves every time. `revision_number` goes up only when the
+        page's text changed: then every attached agent's draft picks the new revision
+        up. When the text is the same, the content and `revision_number` stay as they
+        were.
+
+        400 for a source made from a file (it has no page to read), and 400 with the
+        reason when the page cannot be read now, in which case the source keeps the
+        content it had. A refresh that works also clears `refresh_error` and restarts a
+        paused automatic refresh. Page imports and refreshes together are limited to 120
+        a minute per team (429).
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "POST",
+            "/v1/agent/knowledge-sources/{source_id}/refresh",
+            path_params={"source_id": source_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
 
     def list_agents(
         self,
@@ -307,9 +433,9 @@ class AsyncAgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source.
-        Send `multipart/form-data` with the file in `source`; `name` defaults to the
-        file name.
+        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source;
+        `name` defaults to the file name. To import a public web page instead, use
+        create_from_url.
 
         Without `agent_id` it creates a shared knowledge source: send `folder_id` to put
         it in a knowledge folder (otherwise it is created outside any folder;
@@ -322,6 +448,7 @@ class AsyncAgentsKnowledgeSourcesClient:
         pass `root`, or pass an empty string.
 
         Args:
+            source: The file to import: plain text or Markdown, UTF-8, up to 1 MB.
             folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
                 `folder_id`, pass `root`, or pass an empty string to leave the source
                 outside any folder. For a shared source, you can pass a folder ID from
@@ -347,6 +474,84 @@ class AsyncAgentsKnowledgeSourcesClient:
                 "agent_id": agent_id,
             },
             files={"source": source},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
+
+    async def create_from_url(
+        self,
+        *,
+        url: str,
+        refresh_frequency: str = OMIT,
+        name: str = OMIT,
+        description: str = OMIT,
+        folder_id: str = OMIT,
+        agent_id: str = OMIT,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Import a public web page as a knowledge source: the page is fetched during the
+        request and its text becomes the source's content; `name` defaults to the page's
+        title, and `source_url` keeps the address. Send `refresh_frequency` (`daily` or
+        `weekly`) to have the page read again by itself; without it the source changes
+        only when agents.knowledge.sources.refresh is called. Page imports and refreshes
+        together are limited to 120 a minute per team (429). To upload a file instead,
+        use create.
+
+        To import a whole website, call this once per page, a second or so apart.
+
+        Without `agent_id` it creates a shared knowledge source: send `folder_id` to put
+        it in a knowledge folder (otherwise it is created outside any folder;
+        `folder_id=root` says so explicitly), and attach it to agents via the agent
+        config's `knowledge_base.knowledge_source_ids`.
+
+        With `agent_id` it creates a private knowledge source of that agent and mounts
+        it on the agent's draft, so there is nothing to attach afterwards; publish the
+        agent to put it live. Private sources cannot go in a folder. Omit `folder_id`,
+        pass `root`, or pass an empty string.
+
+        Args:
+            url: The address of a public web page to import. The page is fetched
+                once, now, and its text is stored as the source's content: headings,
+                lists and tables are kept, scripts are not run. An address without a
+                scheme is read as https. 400 with the reason when the page cannot
+                be imported: it cannot be reached, needs a sign-in, is not a web page,
+                its robots.txt does not allow `FishAudioBot`, it has almost no text
+                without JavaScript, or its text is over 1 MB.
+            refresh_frequency: How often the web page is read again by itself: `off`
+                (the default), `daily` or `weekly`. Only for a source imported with
+                `url`; any value but `off` with a file returns 400. While it is `daily`
+                or `weekly`, sessions use the source's newest text without the agent
+                being published again.
+            folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
+                `folder_id`, pass `root`, or pass an empty string to leave the source
+                outside any folder. For a shared source, you can pass a folder ID from
+                your default workspace. If the folder does not exist there, the request
+                returns 404.
+            agent_id: Create the source as a private knowledge source of this agent,
+                in the agent's own workspace: it is appended to the agent's draft
+                `knowledge_base.knowledge_source_ids` and the draft's
+                `knowledge_base.enabled` is turned on. It reaches the live agent only
+                after the next publish. 404 if the agent does not exist in your team;
+                400 if the draft already holds the maximum of 100 knowledge sources
+                (nothing is created). Omit it to create a shared knowledge source in
+                your default workspace.
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "POST",
+            "/v1/agent/knowledge-sources",
+            form={
+                "url": url,
+                "refresh_frequency": refresh_frequency,
+                "name": name,
+                "description": description,
+                "folder_id": folder_id,
+                "agent_id": agent_id,
+            },
+            files={},
+            only={"require": ["url"], "refuse": ["source"]},
             retry="never",
             request_options=request_options,
         )
@@ -382,6 +587,7 @@ class AsyncAgentsKnowledgeSourcesClient:
         source: FileInput = OMIT,
         name: str = OMIT,
         description: str = OMIT,
+        refresh_frequency: str = OMIT,
         folder_id: str = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
@@ -397,7 +603,17 @@ class AsyncAgentsKnowledgeSourcesClient:
         except that it cannot be put in a folder. Uploading the bytes the current
         revision already holds does not create a new revision.
 
+        A source imported from a web page (`source_url` is set) can be renamed and
+        moved, but not given a file: sending `source` returns 400. Its content changes
+        through agents.knowledge.sources.refresh, or by itself when `refresh_frequency`
+        is `daily` or `weekly`.
+
         Args:
+            refresh_frequency: Change how often the web page is read again
+                by itself: `off`, `daily` or `weekly`. The next read is counted from
+                now, and a refresh that was paused after failed reads starts again. Omit
+                to leave it as it is. Any value but `off` for a source made from a file
+                returns 400.
             folder_id: Move the source into this knowledge folder, which must be in
                 the source's own workspace. `root` (or an empty value) takes it out of
                 its folder; omit to leave it where it is. Moving never creates a new
@@ -409,7 +625,12 @@ class AsyncAgentsKnowledgeSourcesClient:
             "PATCH",
             "/v1/agent/knowledge-sources/{source_id}",
             path_params={"source_id": source_id},
-            form={"name": name, "description": description, "folder_id": folder_id},
+            form={
+                "name": name,
+                "description": description,
+                "refresh_frequency": refresh_frequency,
+                "folder_id": folder_id,
+            },
             files={"source": source},
             retry="never",
             request_options=request_options,
@@ -443,6 +664,37 @@ class AsyncAgentsKnowledgeSourcesClient:
             request_options=request_options,
         )
         no_content(response)
+
+    async def refresh(
+        self,
+        source_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> KnowledgeSource:
+        """
+        Read the web page of a source imported with `url` again and store its text.
+        `last_fetched_at` moves every time. `revision_number` goes up only when the
+        page's text changed: then every attached agent's draft picks the new revision
+        up. When the text is the same, the content and `revision_number` stay as they
+        were.
+
+        400 for a source made from a file (it has no page to read), and 400 with the
+        reason when the page cannot be read now, in which case the source keeps the
+        content it had. A refresh that works also clears `refresh_error` and restarts a
+        paused automatic refresh. Page imports and refreshes together are limited to 120
+        a minute per team (429).
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "POST",
+            "/v1/agent/knowledge-sources/{source_id}/refresh",
+            path_params={"source_id": source_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, KnowledgeSource)
 
     def list_agents(
         self,

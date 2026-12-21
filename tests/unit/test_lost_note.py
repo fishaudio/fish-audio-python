@@ -102,7 +102,7 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 76
+    assert len(sync) == 79
 
 
 def test_the_tags_match_the_tested_table() -> None:
@@ -112,9 +112,9 @@ def test_the_tags_match_the_tested_table() -> None:
         "billed": 3,
         "keyed": 2,
         "create": 7,
-        "update": 15,
+        "update": 16,
         "delete": 11,
-        "other": 38,
+        "other": 39,
     }
 
 
@@ -139,6 +139,17 @@ def test_the_campaign_and_do_not_call_tags() -> None:
         ("DELETE", "/v1/agent/do-not-call/{entry_id}"): "delete",
     }
     assert LOST[("POST", "/v1/agent/sessions/delete")].kind == "update"
+
+
+def test_the_data_retention_and_refresh_tags() -> None:
+    """Both sent twice against the live API. Repeating the data retention update
+    keeps the same setting, though ``rescheduled_sessions`` can differ: the first
+    call may shorten sessions, a repeat finds none left. Refresh is not safe to
+    repeat blindly: each one reads the page again, and a page that changed in
+    between becomes a new revision, which configs that follow the newest
+    revision pick up."""
+    assert LOST[("PUT", "/v1/agent/agents/{agent_id}/data-retention")].kind == "update"
+    assert LOST[("POST", "/v1/agent/knowledge-sources/{source_id}/refresh")] is OTHER
 
 
 def test_an_operation_without_a_tag_gets_other() -> None:

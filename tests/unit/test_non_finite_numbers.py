@@ -111,6 +111,28 @@ def test_a_retention_shaped_body_is_refused(is_async: bool) -> None:
     assert _refused(is_async, call_async if is_async else call_sync) == MESSAGE
 
 
+AGENT_CALLS = {
+    "sessions.create": lambda agents: agents.sessions.create(
+        agent_id="a", dynamic_variables={"x": NAN}
+    ),
+    "data_retention.update": lambda agents: agents.data_retention.update(
+        "a",
+        hours=NAN,  # type: ignore[arg-type]
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(AGENT_CALLS))
+def test_agents_json_calls_are_refused(is_async: bool, name: str) -> None:
+    async def call_async(client: AsyncFishAudio) -> None:
+        await AGENT_CALLS[name](client.agents)
+
+    def call_sync(client: FishAudio) -> None:
+        AGENT_CALLS[name](client.agents)
+
+    assert _refused(is_async, call_async if is_async else call_sync) == MESSAGE
+
+
 @pytest.mark.parametrize(("shown", "value"), VALUES)
 def test_nested_is_refused(is_async: bool, shown: str, value: float) -> None:
     body = {"tools": [{"name": "a"}, {"limits": {"scores": (1, value)}}]}
