@@ -15,7 +15,7 @@ class TestAgentsIntegration:
         try:
             retention = agents.data_retention.get(agent_id)
             assert retention.agent_id == agent_id
-            assert retention.hours is None
+            assert "hours" in retention.to_dict() and retention.hours is None
             policy = retention.policy
             assert policy.min_hours <= policy.max_hours
 
@@ -28,7 +28,7 @@ class TestAgentsIntegration:
                 agents.data_retention.update(agent_id, hours=policy.max_hours + 1)
 
             reset = agents.data_retention.update(agent_id, hours=None)
-            assert reset.hours is None
+            assert "hours" in reset.to_dict() and reset.hours is None
         finally:
             agents.delete(agent_id)
 
@@ -42,6 +42,7 @@ class TestAgentsIntegration:
 
             refreshed = sources.refresh(source.knowledge_source_id)
             assert refreshed.knowledge_source_id == source.knowledge_source_id
+            assert refreshed.last_fetched_at
             assert refreshed.last_fetched_at != source.last_fetched_at
         finally:
             sources.delete(source.knowledge_source_id)

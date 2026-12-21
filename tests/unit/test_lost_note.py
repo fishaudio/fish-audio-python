@@ -142,7 +142,9 @@ def test_the_campaign_and_do_not_call_tags() -> None:
 
 
 def test_the_data_retention_and_refresh_tags() -> None:
-    """Both sent twice against the live API: the second answer was the same."""
+    """Both sent twice against the live API. Repeating either is safe: the update
+    gives the same answer; each refresh reads the page again and moves
+    last_fetched_at."""
     assert LOST[("PUT", "/v1/agent/agents/{agent_id}/data-retention")].kind == "update"
     assert (
         LOST[("POST", "/v1/agent/knowledge-sources/{source_id}/refresh")].kind
