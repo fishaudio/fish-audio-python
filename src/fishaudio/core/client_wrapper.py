@@ -4,7 +4,6 @@ import codecs
 import contextlib
 import copy
 import json
-import math
 import os
 import platform
 import re
@@ -1132,13 +1131,9 @@ class BaseClientWrapper:
                 kwargs["content"] = f"--{boundary}--\r\n".encode()
 
         if _sends_json(kwargs):
-            # Encoded here as httpx encodes it, refusing NaN and Infinity.
-            kwargs["content"] = _encode_json(kwargs.pop("json"))
-            names = {
-                name.lower() for name in (*self.client.headers, *kwargs["headers"])
-            }
-            if "content-type" not in names:
-                kwargs["headers"]["Content-Type"] = "application/json"
+            # httpx 0.27 would send the tokens NaN and Infinity, which are not
+            # JSON; the body itself still goes to httpx as json=.
+            _check_finite(kwargs["json"])
 
     def _lost_note(
         self,
@@ -1274,108 +1269,22 @@ def _sends_json(kwargs: Mapping[str, Any]) -> bool:
     )
 
 
-# The arguments httpx passes to json.dumps: 0.28 writes compact UTF-8 JSON and
-# refuses NaN without naming the field; 0.27 writes json.dumps(body) and sends
-# the tokens NaN and Infinity, which are not JSON.
-_HTTPX_JSON: dict[str, Any] = (
-    {"ensure_ascii": False, "separators": (",", ":")}
-    if tuple(int(part) for part in httpx.__version__.split(".")[:2]) >= (0, 28)
-    else {}
-)
-
-
-def _encode_json(body: Any) -> bytes:
-    """The bytes httpx would send for ``json=body``, refusing NaN and Infinity
-    with an error that names the field, such as ``tools[1].limits``."""
+def _check_finite(body: Any) -> None:
+    """Refuse a JSON body that holds NaN or Infinity, before it is sent. Other
+    errors are left to httpx or a supplied client, as before: a supplied client
+    may encode a value json cannot, such as a date."""
     try:
-        text = json.dumps(body, **_HTTPX_JSON, allow_nan=False)
+        with contextlib.suppress(TypeError, RecursionError):
+            json.dumps(body, allow_nan=False)
     except ValueError as error:
-        if not str(error).startswith("Out of range float values"):
-            raise  # Such as "Circular reference detected", as before.
-        raise _non_finite(*_find_non_finite(body)) from None
-    return text.encode("utf-8")
+        if str(error).startswith("Out of range float values"):
+            raise ValueError(_NON_FINITE) from None
 
 
-# At most this many dicts, lists and tuples are searched for the field of a
-# refused number.
-_PATH_SEARCH_LIMIT = 100_000
-
-
-_Link = Optional[tuple[int, Any, bool]]  # parent id, key or index, is an index
-
-
-def _find_non_finite(body: Any) -> tuple[Optional[str], Optional[float]]:
-    """The subject and value of the first NaN or Infinity in ``body``, in the
-    order json writes it, searched only after json refused it: without
-    recursion, each container once, by the base types' own iteration so no
-    code of a subclass runs again. ``(None, None)`` when not found."""
-    parents: dict[int, _Link] = {}
-    work: list[tuple[Any, _Link, bool]] = [(body, None, False)]
-    while work and len(parents) <= _PATH_SEARCH_LIMIT:
-        value, link, is_key = work.pop()
-        if isinstance(value, float) and not math.isfinite(value):
-            if is_key:
-                assert link is not None
-                parent = _path(parents, link[0]) or "The body"
-                return f"{parent} has a key that is", value
-            return f"{_path(parents, None, link) or 'The body'} is", value
-        if is_key or not isinstance(value, (dict, list, tuple)) or id(value) in parents:
-            continue
-        parents[id(value)] = link
-        entries: list[tuple[Any, _Link, bool]] = []
-        if isinstance(value, dict):
-            for key, item in dict.items(value):
-                entries.append((key, (id(value), key, False), True))
-                entries.append((item, (id(value), key, False), False))
-        else:
-            items = (
-                list.__iter__(value)
-                if isinstance(value, list)
-                else tuple.__iter__(value)
-            )
-            entries = [
-                (item, (id(value), i, True), False) for i, item in enumerate(items)
-            ]
-        work.extend(reversed(entries))
-    return None, None
-
-
-def _path(parents: dict[int, _Link], node: Optional[int], link: _Link = None) -> str:
-    """The field path of ``link``, or of the container ``node``."""
-    if node is not None:
-        link = parents[node]
-    steps = []
-    while link is not None:
-        steps.append(link)
-        link = parents[link[0]]
-    path = ""
-    for _, step, index in reversed(steps):
-        path = f"{path}[{step}]" if index else _field_path(path, step)
-    return path
-
-
-def _non_finite(subject: Optional[str], value: Optional[float]) -> ValueError:
-    if subject is None or value is None:
-        return ValueError(
-            "A value in the body is not finite; a JSON body cannot hold NaN or "
-            "Infinity. This attempt was not sent."
-        )
-    shown = "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
-    # Checked for each attempt: an earlier attempt of this call may have been sent.
-    return ValueError(
-        f"{subject} {shown}; a JSON body cannot hold NaN or Infinity. "
-        "This attempt was not sent."
-    )
-
-
-def _field_path(parent: str, key: Any) -> str:
-    """``parent.key``; a key that is not a plain name is quoted, as in
-    ``parent["a.b"]``, and a key that is not a string is shown as JSON writes it."""
-    # A str Enum key is written as its value, other keys as JSON writes them.
-    key = str.__str__(key) if isinstance(key, str) else json.dumps(key)
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
-        return f"{parent}[{json.dumps(key, ensure_ascii=False)}]"
-    return f"{parent}.{key}" if parent else key
+_NON_FINITE = (
+    "The request body contains NaN or Infinity, which JSON cannot carry; "
+    "nothing was sent."
+)
 
 
 def _field_text(value: Any) -> Union[str, bytes]:
