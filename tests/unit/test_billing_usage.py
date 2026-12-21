@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 import pytest
 
-from fishaudio import AsyncFishAudio, FishAudio, ServerError
+from fishaudio import AsyncFishAudio, FishAudio, PermissionError, ServerError
 from fishaudio.core import RequestOptions
 from fishaudio.types import BillingUsage
 
@@ -111,7 +111,7 @@ REPORT: dict[str, Any] = {
                     "sku": None,
                     "unit": "bytes",
                     "pricing": "metered",
-                    "quantity": "80166935",
+                    "quantity": "80166935.123456789012345678",
                     "cost_usd": "12.024540266667",
                     "covered_by_credits_usd": "0.58822475",
                     "paid_from_balance_usd": "11.436315516667",
@@ -157,6 +157,58 @@ def test_sends_no_query_by_default(is_async: bool) -> None:
     assert request.method == "GET"
     assert request.url.path == "/v1/billing/usage"
     assert request.url.query == b""
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_sends_sku_and_include_empty_days_true(is_async: bool) -> None:
+    _, request = _call(is_async, REPORT, group_by="sku", include_empty_days=True)
+    assert dict(request.url.params) == {"group_by": "sku", "include_empty_days": "true"}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_returns_every_field_as_the_api_sent_it(is_async: bool) -> None:
+    usage, _ = _call(is_async, REPORT)
+    # Decimals serialize back to the same strings, so nothing was rounded,
+    # renamed or dropped.
+    assert usage.model_dump(mode="json", by_alias=True) == REPORT
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_keeps_values_this_version_does_not_know(is_async: bool) -> None:
+    ledger = REPORT["days"][2]
+    future = {
+        **REPORT,
+        "days": [
+            {
+                **ledger,
+                "source": "future_source",
+                "items": [{**ledger["items"][1], "pricing": "future_pricing"}],
+            }
+        ],
+    }
+    usage, _ = _call(is_async, future)
+    assert usage.days[0].source == "future_source"
+    assert usage.days[0].items[0].pricing == "future_pricing"
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_key_without_billing_read_raises_permission_error(is_async: bool) -> None:
+    error, sent = _replies(
+        is_async,
+        [
+            httpx.Response(
+                403,
+                json={
+                    "code": "api_key_scope_forbidden",
+                    "required_scope": "billing:read",
+                    "message": "This API key is missing required scope: billing:read.",
+                },
+            )
+        ],
+    )
+    assert isinstance(error, PermissionError)
+    assert error.status == 403
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -233,6 +285,15 @@ def test_fields_the_api_may_leave_out_have_defaults() -> None:
     )
     assert usage.days == []
     assert usage.pricing_basis is None
+    assert usage.summary.model_dump() == dict.fromkeys(
+        [
+            "cost_usd",
+            "covered_by_credits_usd",
+            "paid_from_balance_usd",
+            "overage_usd",
+            "net_of_credits_usd",
+        ]
+    )
     assert (usage.currency, usage.amount_unit, usage.timezone) == (
         "USD",
         "dollars",

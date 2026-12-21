@@ -139,7 +139,8 @@ class AccountClient:
             ```python
             client = FishAudio(api_key="...")  # a key with billing:read
             usage = client.account.get_billing_usage()  # 30 UTC days up to today
-            print(f"Total: ${usage.summary.cost_usd}")
+            if usage.summary.cost_usd is not None:
+                print(f"Total: ${usage.summary.cost_usd}")
             for day in usage.days:
                 print(day.date, day.cost_usd, len(day.items))
             ```
@@ -288,7 +289,8 @@ class AsyncAccountClient:
             ```python
             client = AsyncFishAudio(api_key="...")  # a key with billing:read
             usage = await client.account.get_billing_usage()  # 30 UTC days up to today
-            print(f"Total: ${usage.summary.cost_usd}")
+            if usage.summary.cost_usd is not None:
+                print(f"Total: ${usage.summary.cost_usd}")
             for day in usage.days:
                 print(day.date, day.cost_usd, len(day.items))
             ```

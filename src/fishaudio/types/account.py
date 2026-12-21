@@ -80,7 +80,7 @@ class BillingUsageSummary(BaseModel):
     """Totals of a billing usage report, in USD dollars.
 
     A field is ``None`` when no requested day has data; the four funding
-    fields are also ``None`` when a day in the range has no funding
+    fields are also ``None`` when an available day in the range has no funding
     breakdown (``source="legacy_stats"``).
 
     Attributes:
@@ -177,7 +177,8 @@ class BillingUsage(BaseModel):
         pricing_basis: How the amounts are valued. Optional
         as_of: When the report was made, ISO 8601
         summary: Totals over the requested days
-        days: One entry per UTC day
+        days: One entry per UTC day of the range; with
+            ``include_empty_days=False``, days with no usage are left out
     """
 
     model_config = ConfigDict(populate_by_name=True)
