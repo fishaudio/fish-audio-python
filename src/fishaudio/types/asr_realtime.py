@@ -8,6 +8,7 @@ from .asr import ASRTextFormat
 
 ASRSampleRate = Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]
 TurnDetectionMode = Literal["auto", "vad", "manual"]
+ASRDiarizationMode = Literal["standard", "pro"]
 
 
 # Session configuration
@@ -63,6 +64,23 @@ class ASRResults(BaseModel):
             session's config with an invalid_config error that ends the session
             (ASRRealtimeError); in a ``configure`` with a configured event whose
             ok is False
+        verbatim: ``transcribe-stream-2`` only. False removes fillers ("um",
+            "uh"), stutters, accidental repetitions and short false starts from
+            the text. Server default: True. Set it when the session starts.
+            ``transcribe-stream-1`` refuses the field: in the session's config
+            with an invalid_config error that ends the session
+            (ASRRealtimeError); in a ``configure`` with a configured event whose
+            ok is False
+        diarization_mode: ``transcribe-stream-2`` only. "standard" or "pro"
+            (enhanced separation of several speakers, only while diarize is
+            on). Pro is an add-on of +$0.06 per session hour, billed while it
+            is active; switching back to "standard" or turning diarize off
+            mid-session keeps the add-on for the rest of the session. Speaker numbers in drafts are provisional. Server default:
+            "standard". Can also be changed in a mid-session ``configure``.
+            ``transcribe-stream-1`` refuses the field: in the session's config
+            with an invalid_config error that ends the session
+            (ASRRealtimeError); in a ``configure`` with a configured event whose
+            ok is False
         vad_events: Send vad events (voice activity, up to 10 per second). Server default: False
         eot_events: Send eot_prob events (end-of-turn likelihood). Server default: False
     """
@@ -74,6 +92,8 @@ class ASRResults(BaseModel):
     speaker_turns: Optional[bool] = None
     text_format: Optional[ASRTextFormat] = None
     primary_speaker: Optional[bool] = None
+    verbatim: Optional[bool] = None
+    diarization_mode: Optional[ASRDiarizationMode] = None
     vad_events: Optional[bool] = None
     eot_events: Optional[bool] = None
 
