@@ -6,6 +6,7 @@ from typing import Optional
 import httpx
 from typing_extensions import Self
 
+from fishaudio.exceptions import TTSStreamError
 from fishaudio.types.shared import _set_response_headers
 from fishaudio.types.tts import (
     TTSAlignment,
@@ -367,12 +368,23 @@ class TTSTimestampStream:
 
         Raises:
             RuntimeError: If iteration has already started
+            TTSStreamError: ``kind`` "closed" if the stream was closed
+                (``close()``, or leaving its ``with`` block) before it was
+                read; "server_error", "malformed_event" or "incomplete" if the
+                stream fails while it is read. The audio read so far is dropped.
         """
         if self._started:
             raise RuntimeError(
                 "collect() must be called before iterating: events already "
                 "yielded are not kept, so the complete audio is no longer "
                 "available. Join event.audio yourself and read stream.segments."
+            )
+        if self._closed:
+            raise TTSStreamError(
+                "closed",
+                "collect() cannot return the whole result: the stream was "
+                "closed before its end.",
+                trace_id=self.headers.get("x-fish-trace-id"),
             )
         try:
             audio = b"".join(event.audio for event in self)
@@ -497,12 +509,23 @@ class AsyncTTSTimestampStream:
 
         Raises:
             RuntimeError: If iteration has already started
+            TTSStreamError: ``kind`` "closed" if the stream was closed
+                (``aclose()``, or leaving its ``async with`` block) before it was
+                read; "server_error", "malformed_event" or "incomplete" if the
+                stream fails while it is read. The audio read so far is dropped.
         """
         if self._started:
             raise RuntimeError(
                 "collect() must be called before iterating: events already "
                 "yielded are not kept, so the complete audio is no longer "
                 "available. Join event.audio yourself and read stream.segments."
+            )
+        if self._closed:
+            raise TTSStreamError(
+                "closed",
+                "collect() cannot return the whole result: the stream was "
+                "closed before its end.",
+                trace_id=self.headers.get("x-fish-trace-id"),
             )
         try:
             chunks = []

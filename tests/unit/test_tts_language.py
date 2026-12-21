@@ -52,7 +52,9 @@ def _check(body, expected):
 def _capture(seen, response_body):
     def handler(request):
         seen.append(request)
-        return httpx.Response(200, content=response_body)
+        sse = request.url.path.endswith("/with-timestamp")
+        headers = {"content-type": "text/event-stream"} if sse else {}
+        return httpx.Response(200, headers=headers, content=response_body)
 
     return handler
 

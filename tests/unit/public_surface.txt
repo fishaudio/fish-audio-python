@@ -312,6 +312,12 @@ class fishaudio.TTSConfig
   field condition_on_previous_chunks: bool = True
   field early_stop_threshold: float = 1.0
 
+class fishaudio.TTSStreamError
+  mro: fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
+  def __init__(self, kind: Literal['server_error', 'malformed_event', 'incomplete', 'closed'], message: str, *, trace_id: Optional[str] = None)
+  attribute error_code = None
+  attribute trace_id = None
+
 class fishaudio.TTSTimestampEvent
   field audio: bytes
   field content: str = ''
@@ -1000,6 +1006,8 @@ fishaudio.exceptions.PermissionError is fishaudio.PermissionError
 fishaudio.exceptions.RateLimitError is fishaudio.RateLimitError
 
 fishaudio.exceptions.ServerError is fishaudio.ServerError
+
+fishaudio.exceptions.TTSStreamError is fishaudio.TTSStreamError
 
 fishaudio.exceptions.UnprocessableEntityError is fishaudio.UnprocessableEntityError
 

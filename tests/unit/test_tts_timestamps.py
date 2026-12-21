@@ -22,7 +22,12 @@ from fishaudio import (
 )
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
-from fishaudio.exceptions import APIConnectionError, APIError, FishAudioError
+from fishaudio.exceptions import (
+    APIConnectionError,
+    APIError,
+    FishAudioError,
+    TTSStreamError,
+)
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 
 BASE_URL = "https://api.test.fish.audio"
@@ -145,6 +150,9 @@ def _async_tts(handler):
     return AsyncTTSClient(AsyncClientWrapper(api_key="test", httpx_client=http))
 
 
+_SSE = {"content-type": "text/event-stream"}
+
+
 def _ok(body):
     return lambda request: httpx.Response(
         200, headers={"content-type": "text/event-stream"}, stream=body
@@ -229,12 +237,28 @@ class TestSSEDecoder:
             (b"data: a\n", True),
             (b"dat", True),
             (b"event: message\n", True),
+            (b"event:\n", True),  # an empty event name still starts an event
+            (b"event\n", True),
+            (b"id: 4", True),
+            (b"id: 4\n", True),
+            (b"retry: 100\n", True),
+            (b"data: a\n\nid: 4\n\n", False),
+            (b"x-unknown: 1\n", False),  # not an SSE field
+            (b": keep-alive\n", False),  # a comment does not start an event
+            (b"\xef\xbb\xbf", False),  # a BOM alone
+            (b"\xef\xbb", False),  # the start of a BOM
+            (b"\xef\xbb\xbf: keep-alive", False),
+            (b"\xef\xbb\xbfdat", True),
+            (b"data: a\n\n \t", False),  # only spaces and tabs after the event
+            (b"data: a\n\n \t\n", False),
         ],
     )
     def test_in_event_tells_whether_the_bytes_end_inside_an_event(self, raw, in_event):
-        decoder = SSEDecoder()
-        decoder.feed(raw)
-        assert decoder.in_event is in_event
+        for size in (1, len(raw) or 1):
+            decoder = SSEDecoder()
+            for i in range(0, len(raw), size):
+                decoder.feed(raw[i : i + size])
+            assert decoder.in_event is in_event, size
 
 
 # A body that ends cleanly inside an event: the API has no final event, so
@@ -243,6 +267,23 @@ _CUT_BODIES = {
     "mid_data_line": [BODY[0], BODY[1][: len(BODY[1]) // 2]],
     "data_line_without_blank_line": [BODY[0], BODY[1][:-2]],
     "after_event_line": [BODY[0], b"event: message\r\n"],
+    "after_empty_event_name": [BODY[0], b"event:\n"],
+    "after_id_line": [BODY[0], b"id: 4\n"],
+    "after_retry_line": [BODY[0], b"retry: 100\n"],
+}
+# Bodies that end on an event boundary, as on 1.20.0: the audio of the
+# complete events, no error.
+_NORMAL_ENDS = {
+    "empty": ([], b""),
+    "bom_only": ([b"\xef\xbb\xbf"], b""),
+    "bom_and_keep_alive": ([b"\xef\xbb\xbf: keep-alive"], b""),
+    "spaces_after_last_event": ([BODY[0], b" \t"], b"aa"),
+    "comment_after_last_event": ([BODY[0], b": keep-al"], b"aa"),
+}
+_NOT_SSE = {
+    "html": ("text/html", b"<html>sign in</html>\n"),
+    "json": ("application/json", b'{"ok": true}'),
+    "none": (None, BODY[0]),
 }
 _TRACE = {"content-type": "text/event-stream", "x-fish-trace-id": "trace-cut"}
 _CUT_MESSAGE = "ended in the middle of an event; the audio is incomplete"
@@ -258,7 +299,7 @@ class TestSyncTimestamps:
 
         def handler(request):
             seen["request"] = request
-            return httpx.Response(200, stream=_SyncBody(BODY))
+            return httpx.Response(200, headers=_SSE, stream=_SyncBody(BODY))
 
         _sync_tts(handler).stream_with_timestamps(
             text="Hello world.",
@@ -434,17 +475,99 @@ class TestSyncTimestamps:
         body = _SyncBody(chunks)
         stream = _sync_tts(_ok_traced(body)).stream_with_timestamps(text="Hello")
         assert next(stream).audio == b"aa"
-        with pytest.raises(FishAudioError, match=_CUT_MESSAGE) as exc:
+        with pytest.raises(TTSStreamError, match=_CUT_MESSAGE) as exc:
             next(stream)
-        assert not isinstance(exc.value, APIError)
+        assert exc.value.kind == "incomplete"
         assert exc.value.trace_id == "trace-cut"
         assert body.closed
 
     @pytest.mark.parametrize("chunks", _CUT_BODIES.values(), ids=_CUT_BODIES.keys())
     def test_convert_of_a_body_cut_inside_an_event_raises(self, chunks):
         tts = _sync_tts(_ok_traced(_SyncBody(chunks)))
-        with pytest.raises(FishAudioError, match=_CUT_MESSAGE):
+        with pytest.raises(TTSStreamError, match=_CUT_MESSAGE) as exc:
             tts.convert_with_timestamps(text="Hello")
+        assert exc.value.kind == "incomplete"
+
+    @pytest.mark.parametrize("case", _NORMAL_ENDS.values(), ids=_NORMAL_ENDS.keys())
+    def test_body_that_ends_between_events_is_a_result(self, case):
+        chunks, audio = case
+        tts = _sync_tts(_ok(_SyncBody(chunks)))
+        assert tts.convert_with_timestamps(text="Hello").audio == audio
+        stream = _sync_tts(_ok(_SyncBody(chunks))).stream_with_timestamps(text="Hi")
+        assert b"".join(event.audio for event in stream) == audio
+
+    @pytest.mark.parametrize(
+        ("frame", "kind"),
+        [
+            (b"event: error\ndata: backend unavailable\n\n", "server_error"),
+            (b"data: not json\n\n", "malformed_event"),
+        ],
+    )
+    def test_stream_error_has_a_kind(self, frame, kind):
+        tts = _sync_tts(_ok_traced(_SyncBody([BODY[0], frame])))
+        with pytest.raises(TTSStreamError) as exc:
+            tts.convert_with_timestamps(text="Hello")
+        assert (exc.value.kind, exc.value.trace_id) == (kind, "trace-cut")
+        assert exc.value.error_code is None
+
+    @pytest.mark.parametrize(
+        "content_type",
+        [
+            "text/event-stream",
+            "Text/Event-Stream; charset=utf-8",
+            " text/event-stream ;x=1",
+        ],
+    )
+    def test_event_stream_content_type_is_matched_loosely(self, content_type):
+        tts = _sync_tts(
+            lambda request: httpx.Response(
+                200, headers={"content-type": content_type}, stream=_SyncBody(BODY)
+            )
+        )
+        assert tts.convert_with_timestamps(text="Hello").audio == b"aabbccdd"
+
+    @pytest.mark.parametrize("case", _NOT_SSE.values(), ids=_NOT_SSE.keys())
+    @pytest.mark.parametrize("call", ["stream", "convert"])
+    def test_2xx_that_is_not_an_event_stream_raises_at_call_time(self, call, case):
+        content_type, content = case
+        body = _SyncBody([content * 50])
+        headers = {"x-fish-trace-id": "t"}
+        if content_type:
+            headers["content-type"] = content_type
+        tts = _sync_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        with pytest.raises(APIError) as exc:
+            getattr(tts, f"{call}_with_timestamps")(text="Hello")
+        assert type(exc.value) is APIError
+        assert (exc.value.status, exc.value.trace_id) == (200, "t")
+        assert "not an event stream" in str(exc.value)
+        assert exc.value.body == (content * 50)[:200].decode()
+        assert body.closed
+
+    def test_collect_after_close_raises_closed(self):
+        stream = _sync_tts(_ok_traced(_SyncBody(BODY))).stream_with_timestamps(
+            text="Hi"
+        )
+        stream.close()
+        with pytest.raises(TTSStreamError) as exc:
+            stream.collect()
+        assert (exc.value.kind, exc.value.trace_id) == ("closed", "trace-cut")
+
+    def test_collect_after_leaving_the_with_block_raises_closed(self):
+        tts = _sync_tts(_ok(_SyncBody(BODY)))
+        with tts.stream_with_timestamps(text="Hi") as stream:
+            pass
+        with pytest.raises(TTSStreamError) as exc:
+            stream.collect()
+        assert exc.value.kind == "closed"
+
+    def test_collect_after_reading_and_closing_is_still_a_runtime_error(self):
+        stream = _sync_tts(_ok(_SyncBody(BODY))).stream_with_timestamps(text="Hi")
+        next(stream)
+        stream.close()
+        with pytest.raises(RuntimeError):
+            stream.collect()
 
     def test_body_with_no_events_is_an_empty_result(self):
         result = _sync_tts(_ok(_SyncBody([]))).convert_with_timestamps(text="Hello")
@@ -467,7 +590,7 @@ class TestSyncTimestamps:
 
         def handler(request):
             seen["timeout"] = request.extensions["timeout"]
-            return httpx.Response(200, stream=_SyncBody(BODY))
+            return httpx.Response(200, headers=_SSE, stream=_SyncBody(BODY))
 
         _sync_tts(handler).convert_with_timestamps(
             text="Hello", request_options=RequestOptions(timeout=12.5)
@@ -479,7 +602,7 @@ class TestSyncTimestamps:
 
         def handler(request):
             seen["request"] = request
-            return httpx.Response(200, stream=_SyncBody(BODY))
+            return httpx.Response(200, headers=_SSE, stream=_SyncBody(BODY))
 
         _sync_tts(handler).stream_with_timestamps(text="Hello world.").close()
 
@@ -492,7 +615,7 @@ class TestAsyncTimestamps:
 
         def handler(request):
             seen["request"] = request
-            return httpx.Response(200, stream=_AsyncBody(BODY))
+            return httpx.Response(200, headers=_SSE, stream=_AsyncBody(BODY))
 
         stream = await _async_tts(handler).stream_with_timestamps(
             text="Hello world.", format="wav", model="s2-pro"
@@ -510,7 +633,7 @@ class TestAsyncTimestamps:
 
         def handler(request):
             seen["request"] = request
-            return httpx.Response(200, stream=_AsyncBody(BODY))
+            return httpx.Response(200, headers=_SSE, stream=_AsyncBody(BODY))
 
         stream = await _async_tts(handler).stream_with_timestamps(text="Hello world.")
         await stream.aclose()
@@ -627,17 +750,84 @@ class TestAsyncTimestamps:
         tts = _async_tts(_ok_traced(body))
         stream = await tts.stream_with_timestamps(text="Hello")
         assert (await stream.__anext__()).audio == b"aa"
-        with pytest.raises(FishAudioError, match=_CUT_MESSAGE) as exc:
+        with pytest.raises(TTSStreamError, match=_CUT_MESSAGE) as exc:
             await stream.__anext__()
-        assert not isinstance(exc.value, APIError)
+        assert exc.value.kind == "incomplete"
         assert exc.value.trace_id == "trace-cut"
         assert body.closed
 
     @pytest.mark.parametrize("chunks", _CUT_BODIES.values(), ids=_CUT_BODIES.keys())
     async def test_convert_of_a_body_cut_inside_an_event_raises(self, chunks):
         tts = _async_tts(_ok_traced(_AsyncBody(chunks)))
-        with pytest.raises(FishAudioError, match=_CUT_MESSAGE):
+        with pytest.raises(TTSStreamError, match=_CUT_MESSAGE) as exc:
             await tts.convert_with_timestamps(text="Hello")
+        assert exc.value.kind == "incomplete"
+
+    @pytest.mark.parametrize("case", _NORMAL_ENDS.values(), ids=_NORMAL_ENDS.keys())
+    async def test_body_that_ends_between_events_is_a_result(self, case):
+        chunks, audio = case
+        tts = _async_tts(_ok(_AsyncBody(chunks)))
+        assert (await tts.convert_with_timestamps(text="Hello")).audio == audio
+        tts = _async_tts(_ok(_AsyncBody(chunks)))
+        stream = await tts.stream_with_timestamps(text="Hi")
+        assert b"".join([event.audio async for event in stream]) == audio
+
+    @pytest.mark.parametrize(
+        ("frame", "kind"),
+        [
+            (b"event: error\ndata: backend unavailable\n\n", "server_error"),
+            (b"data: not json\n\n", "malformed_event"),
+        ],
+    )
+    async def test_stream_error_has_a_kind(self, frame, kind):
+        tts = _async_tts(_ok_traced(_AsyncBody([BODY[0], frame])))
+        with pytest.raises(TTSStreamError) as exc:
+            await tts.convert_with_timestamps(text="Hello")
+        assert (exc.value.kind, exc.value.trace_id) == (kind, "trace-cut")
+
+    @pytest.mark.parametrize("case", _NOT_SSE.values(), ids=_NOT_SSE.keys())
+    @pytest.mark.parametrize("call", ["stream", "convert"])
+    async def test_2xx_that_is_not_an_event_stream_raises_at_call_time(
+        self, call, case
+    ):
+        content_type, content = case
+        body = _AsyncBody([content * 50])
+        headers = {"x-fish-trace-id": "t"}
+        if content_type:
+            headers["content-type"] = content_type
+        tts = _async_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        with pytest.raises(APIError) as exc:
+            await getattr(tts, f"{call}_with_timestamps")(text="Hello")
+        assert type(exc.value) is APIError
+        assert (exc.value.status, exc.value.trace_id) == (200, "t")
+        assert exc.value.body == (content * 50)[:200].decode()
+        assert body.closed
+
+    async def test_collect_after_close_raises_closed(self):
+        tts = _async_tts(_ok_traced(_AsyncBody(BODY)))
+        stream = await tts.stream_with_timestamps(text="Hi")
+        await stream.aclose()
+        with pytest.raises(TTSStreamError) as exc:
+            await stream.collect()
+        assert (exc.value.kind, exc.value.trace_id) == ("closed", "trace-cut")
+
+    async def test_collect_after_leaving_the_async_with_block_raises_closed(self):
+        tts = _async_tts(_ok(_AsyncBody(BODY)))
+        async with await tts.stream_with_timestamps(text="Hi") as stream:
+            pass
+        with pytest.raises(TTSStreamError) as exc:
+            await stream.collect()
+        assert exc.value.kind == "closed"
+
+    async def test_collect_after_reading_and_closing_is_still_a_runtime_error(self):
+        tts = _async_tts(_ok(_AsyncBody(BODY)))
+        stream = await tts.stream_with_timestamps(text="Hi")
+        await stream.__anext__()
+        await stream.aclose()
+        with pytest.raises(RuntimeError):
+            await stream.collect()
 
     async def test_body_with_no_events_is_an_empty_result(self):
         tts = _async_tts(_ok(_AsyncBody([])))
@@ -656,3 +846,17 @@ class TestAsyncTimestamps:
         with pytest.raises(APIConnectionError) as exc:
             await stream.__anext__()
         assert exc.value.trace_id == "trace-cut"
+
+
+def test_tts_stream_error_is_a_fish_audio_error_and_pickles():
+    import pickle
+
+    error = TTSStreamError("incomplete", "cut", trace_id="t")
+    assert isinstance(error, FishAudioError)
+    copy = pickle.loads(pickle.dumps(error))
+    assert (type(copy), copy.kind, str(copy), copy.trace_id) == (
+        TTSStreamError,
+        "incomplete",
+        "cut",
+        "t",
+    )

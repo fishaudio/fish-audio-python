@@ -21,20 +21,28 @@ class SSEDecoder:
     caller that the stream stopped inside one.
     """
 
+    _BOM = b"\xef\xbb\xbf"
+
     def __init__(self) -> None:
         self._buffer = b""
         self._skip_lf = False
         self._first_line = True
         self._event = ""
         self._data: list[str] = []
+        # A field line (data, event, id, retry) arrived since the last blank line.
+        self._fields = False
 
     @property
     def in_event(self) -> bool:
-        """True if the bytes so far end inside an event, before its blank line."""
-        partial = self._buffer
-        return bool(
-            self._event or self._data or (partial and not partial.startswith(b":"))
-        )
+        """True if the bytes so far end inside an event: after a field line
+        (``data``, ``event``, ``id`` or ``retry``) and before the blank line
+        that ends it, or inside a line that is not a comment. A leading BOM,
+        or a rest of only spaces and tabs, is not inside an event."""
+        rest = self._buffer
+        if self._first_line:
+            rest = b"" if self._BOM.startswith(rest) else rest.removeprefix(self._BOM)
+        rest = rest.strip(b" \t")
+        return self._fields or (bool(rest) and not rest.startswith(b":"))
 
     def feed(self, chunk: bytes) -> list[ServerSentEvent]:
         """Add bytes from the stream and return the events they complete."""
@@ -62,6 +70,7 @@ class SSEDecoder:
                     )
                 self._event = ""
                 self._data = []
+                self._fields = False
                 continue
             if line.startswith(b":"):
                 continue  # comment, used by servers as a keep-alive
@@ -72,4 +81,6 @@ class SSEDecoder:
                 self._data.append(value)
             elif name == "event":
                 self._event = value
+            if name in ("data", "event", "id", "retry"):
+                self._fields = True
         return events

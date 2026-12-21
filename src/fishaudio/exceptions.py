@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING, Any, Optional, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, Optional, TypeVar, cast
 
 import httpx
 
@@ -443,6 +443,37 @@ class DuplexError(WebSocketError):
         super().__init__(
             (f"{code}: " if code else "") + message + (f" ({suffix})" if suffix else "")
         )
+
+
+class TTSStreamError(FishAudioError):
+    """Raised when a text-to-speech stream with timestamps
+    (``tts.stream_with_timestamps()``, ``tts.convert_with_timestamps()``)
+    fails after its response headers arrived. Check ``kind``, not the message.
+
+    Attributes:
+        kind: Why the stream failed; stable, unlike the message. It is
+            ``"server_error"`` when the API reported an error inside the stream
+            (an ``error`` event), ``"malformed_event"`` when the API sent an
+            event the SDK cannot read, ``"incomplete"`` when the stream ended
+            in the middle of an event, so the audio is incomplete, and
+            ``"closed"`` when ``collect()`` cannot return the whole result,
+            because the stream was closed before its end.
+        trace_id: The ``x-fish-trace-id`` of the stream's response, or None
+    """
+
+    def __init__(
+        self,
+        kind: Literal["server_error", "malformed_event", "incomplete", "closed"],
+        message: str,
+        *,
+        trace_id: Optional[str] = None,
+    ):
+        self.kind = kind
+        self.trace_id = trace_id
+        super().__init__(message)
+
+    def __reduce__(self) -> Any:
+        return (type(self), (self.kind, str(self)), self.__dict__)
 
 
 class ValidationError(FishAudioError):

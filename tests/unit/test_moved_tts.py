@@ -2,9 +2,19 @@
 ``tts.convert_with_timestamps``, which now go through ``send(stream=True)``.
 Each sends on the wire what it sent through ``request()`` in release 1.14.1
 (``tts_before_move``), hands the caller the same chunks, events and errors,
-closes its response as before, and is never sent again. The one difference:
-a connection that breaks or times out after the request left says that the
-API may have processed it, as a voice write or ``asr.transcribe`` does."""
+closes its response as before, and is never sent again. The differences,
+each asserted on its own:
+
+- a connection that breaks or times out after the request left says that
+  the API may have processed it, as a voice write or ``asr.transcribe`` does;
+- the timestamps calls refuse a 2xx that is not ``text/event-stream`` with an
+  ``APIError``, where they returned no audio as success;
+- the timestamps calls raise ``TTSStreamError`` (kind "incomplete") when the
+  body ends in the middle of an event, where they returned the audio before
+  it as success;
+- an error inside a timestamps stream is a ``TTSStreamError`` with a
+  ``kind``, a subclass of the ``FishAudioError`` raised before, with the same
+  message and trace id."""
 
 from __future__ import annotations
 
@@ -34,6 +44,7 @@ from fishaudio import (
     ReferenceAudio,
     RequestOptions,
     TTSConfig,
+    TTSStreamError,
 )
 from fishaudio.types import Prosody
 
@@ -111,6 +122,12 @@ TRACE = {"x-fish-trace-id": "t-tts", "x-other": "o"}
 
 def _is_timestamps(request: httpx.Request) -> bool:
     return request.url.path.endswith("/with-timestamp")
+
+
+def _sse_type(request: httpx.Request) -> dict[str, str]:
+    """The content type of an event stream, on the answer of a timestamps
+    request: since this release the SDK refuses a 2xx without it."""
+    return {"content-type": "text/event-stream"} if _is_timestamps(request) else {}
 
 
 # A scenario answers each request with a new response.
@@ -382,8 +399,37 @@ async def test_a_moved_tts_call_sends_and_hands_out_what_it_did(
         assert sent[1].headers["content-type"] == "application/msgpack"
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS)
-@pytest.mark.parametrize("call", CALLS)
+_TIMESTAMPS = [call for call in CALLS if "timestamps" in call]
+# Answers the timestamps calls now refuse; see the test after this one.
+_NOT_EVENTS = ("a 2xx that is not JSON", "a 202 with JSON")
+
+
+def _as_before(outcome: Any) -> Any:
+    """``outcome`` with a ``TTSStreamError`` seen as the ``FishAudioError``
+    the calls raised before; ``test_an_error_in_a_timestamps_stream_has_a_kind``
+    asserts the new class."""
+
+    def old_class(error: Any) -> Any:
+        if error is not None and error[0] is TTSStreamError:
+            return (FishAudioError, *error[1:])
+        return error
+
+    if outcome[0] == "streamed":
+        return (outcome[0], outcome[1], old_class(outcome[2]), outcome[3])
+    if outcome[0] == "raised":
+        return ("raised", old_class(outcome[1]))
+    return outcome
+
+
+@pytest.mark.parametrize(
+    ("call", "scenario"),
+    [
+        (call, scenario)
+        for call in CALLS
+        for scenario in SCENARIOS
+        if not (call in _TIMESTAMPS and scenario in _NOT_EVENTS)
+    ],
+)
 async def test_a_moved_tts_call_reads_each_answer_as_before(
     call: str, scenario: str
 ) -> None:
@@ -393,30 +439,137 @@ async def test_a_moved_tts_call_reads_each_answer_as_before(
     for client in (sync, a):
         old = await _outcome(call, "old", client, {"text": "x"})
         new = await _outcome(call, "new", client, {"text": "x"})
-        if "timestamps" in call and scenario in _NOT_EVENTS:
-            old = _cut_off(old)
-        assert old == new
+        assert old == _as_before(new)
 
 
-# A 2xx whose body is not events ends inside what the decoder reads as an
-# event. The old calls returned no audio as success; the timestamps calls
-# now raise, as for any body that ends in the middle of an event.
-_NOT_EVENTS = ("a 2xx that is not JSON", "a 202 with JSON")
-_CUT = (
-    FishAudioError,
-    "Text-to-speech stream ended in the middle of an event; the audio is incomplete.",
-    "t-tts",
-    type(None),
-)
+_KINDS = {
+    "an event of an error": "server_error",
+    "an event that is not JSON": "malformed_event",
+    "an event without audio": "malformed_event",
+}
 
 
-def _cut_off(outcome: Any) -> Any:
-    """``outcome``, a success of an old call, as the cut-off error."""
-    if outcome[0] == "streamed":
-        assert outcome[2] is None
-        return (outcome[0], outcome[1], _CUT, outcome[3])
-    assert outcome[0] == "returned"
-    return ("raised", _CUT)
+@pytest.mark.parametrize("scenario", _KINDS)
+@pytest.mark.parametrize("call", _TIMESTAMPS)
+async def test_an_error_in_a_timestamps_stream_has_a_kind(
+    call: str, scenario: str
+) -> None:
+    _, sync, a = _clients(SCENARIOS[scenario])
+    for client in (sync, a):
+        with pytest.raises(TTSStreamError) as error:
+            result = await _start(call, "new", client, {"text": "x"})
+            if CALLS[call][3]:
+                await _read_raising(result)
+        assert error.value.kind == _KINDS[scenario]
+        assert error.value.trace_id == "t-tts"
+
+
+async def _read_raising(stream: Any) -> None:
+    if hasattr(stream, "__aiter__"):
+        async with stream:
+            async for _ in stream:
+                pass
+    else:
+        with stream:
+            for _ in stream:
+                pass
+
+
+# A 2xx that is not an event stream, with and without a final newline (on
+# 1.20.0 the newline decided between an error and empty success), and real
+# events without a content type.
+_NOT_AN_EVENT_STREAM = {
+    "html": (200, b"<html>sign in</html>", "text/html"),
+    "html, newline": (200, b"<html>sign in</html>\n", "text/html"),
+    "json 202": (202, b'{"ok": true}', "application/json"),
+    "json 202, newline": (202, b'{"ok": true}\n', "application/json; charset=utf-8"),
+    "events without a content type": (200, _sse(_payload(b"aa")), None),
+}
+
+
+@pytest.mark.parametrize("answer", _NOT_AN_EVENT_STREAM)
+@pytest.mark.parametrize("call", _TIMESTAMPS)
+async def test_a_timestamps_call_refuses_a_2xx_that_is_not_an_event_stream(
+    call: str, answer: str
+) -> None:
+    """Before: no error, the audio of whatever events the body held. Now:
+    ``APIError`` from the call, with the status, the content type, the trace
+    id and the start of the body; the response is closed."""
+    status, content, content_type = _NOT_AN_EVENT_STREAM[answer]
+    bodies: list[Body] = []
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        bodies.append(Body([content]))
+        headers = {**TRACE, **({"content-type": content_type} if content_type else {})}
+        return httpx.Response(status, headers=headers, stream=bodies[-1])
+
+    audio = b"aa" if content_type is None else b""
+    what = f"content type {content_type}" if content_type else "no content type"
+    _, sync, a = _clients(respond)
+    for client in (sync, a):
+        old = await _outcome(call, "old", client, {"text": "x"})
+        if old[0] == "streamed":
+            assert old[2] is None
+            assert b"".join(event.audio for event in old[1]) == audio
+        else:
+            assert old[0] == "returned" and old[1].audio == audio
+        new = await _outcome(call, "new", client, {"text": "x"})
+        assert new == (
+            "raised",
+            (
+                APIError,
+                (
+                    f"HTTP {status}: POST /v1/tts/stream/with-timestamp answered "
+                    f"{status} with {what}, not an event stream."
+                ),
+                "t-tts",
+                status,
+                content.decode(),
+                None,
+                {**TRACE, **({"content-type": content_type} if content_type else {})},
+                type(None),
+            ),
+        )
+        assert bodies[-1].closed
+
+
+# The body ends in the middle of the third event: inside its data line (no
+# final newline), or after that line, before the blank line that ends it.
+_LAST = _sse(_payload(b"cc"))
+_CUT_OFF = {
+    "inside a data line": _EVENTS + _LAST[: len(_LAST) // 2],
+    "before the blank line": _EVENTS + _LAST[:-2],
+}
+
+
+@pytest.mark.parametrize("cut", _CUT_OFF)
+@pytest.mark.parametrize("call", _TIMESTAMPS)
+async def test_a_timestamps_call_raises_when_the_body_ends_inside_an_event(
+    call: str, cut: str
+) -> None:
+    """Before: the audio of the complete events, as success. Now: the same
+    events, then ``TTSStreamError`` (kind "incomplete") with the trace id;
+    ``convert_with_timestamps`` raises it."""
+    _, sync, a = _clients(_streamed([], [_CUT_OFF[cut]]))
+    error = (
+        TTSStreamError,
+        (
+            "Text-to-speech stream ended in the middle of an event; "
+            "the audio is incomplete."
+        ),
+        "t-tts",
+        type(None),
+    )
+    for client in (sync, a):
+        old = await _outcome(call, "old", client, {"text": "x"})
+        new = await _outcome(call, "new", client, {"text": "x"})
+        if old[0] == "streamed":
+            assert [event.audio for event in old[1]] == [b"aa", b"bb"]
+            assert old[2] is None
+            assert new == (old[0], old[1], error, old[3])
+        else:
+            assert old[0] == "returned" and old[1].audio == b"aabb"
+            assert new == ("raised", error)
 
 
 def test_the_comparison_sees_each_chunk() -> None:
@@ -494,7 +647,9 @@ async def test_a_break_in_the_body_raises_as_before_and_says_it_may_have_been_pr
     def answer(request: httpx.Request) -> httpx.Response:
         first = _sse(_payload(b"aa")) if _is_timestamps(request) else b"aa"
         bodies.append(Body([first, MID_BODY[failure]()]))
-        return httpx.Response(200, headers=TRACE, stream=bodies[-1])
+        return httpx.Response(
+            200, headers={**TRACE, **_sse_type(request)}, stream=bodies[-1]
+        )
 
     sent, sync, a = _clients(answer)
     for client in (sync, a):
@@ -596,7 +751,7 @@ def _closing_answer(bodies: list[Body], fail: bool) -> Scenario:
             if fail:
                 items[1] = httpx.ReadError("gone")
         bodies.append(Body([*items, _sse(_payload(b"zz"))]))
-        return httpx.Response(200, stream=bodies[-1])
+        return httpx.Response(200, headers=_sse_type(request), stream=bodies[-1])
 
     return answer
 
@@ -773,7 +928,7 @@ async def test_the_first_chunk_reaches_the_caller_before_the_server_sends_the_se
                 bodies.append(GatedBody(_sse(_payload(b"1")), _sse(_payload(b"2"))))
             else:
                 bodies.append(GatedBody(b"first", b"second"))
-            return httpx.Response(200, stream=bodies[-1])
+            return httpx.Response(200, headers=_sse_type(request), stream=bodies[-1])
 
         _, sync, a = _clients(answer)
         started = time.monotonic()
@@ -948,7 +1103,7 @@ def test_the_docstring_says_when_each_error_comes(cls: str, name: str) -> None:
     assert "The SDK never sends it again itself" in flat
     assert "can still send it again below the SDK" in flat
     raises = flat.split("Raises:")[1].split("Example:")[0]
-    assert ("FishAudioError:" in raises) == ("timestamps" in name)
+    assert ("TTSStreamError:" in raises) == ("timestamps" in name)
     if name.startswith("stream"):
         assert "Raised by this call, before the stream is returned" in raises
         assert "while you iterate the stream" in raises
