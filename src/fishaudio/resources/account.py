@@ -138,9 +138,7 @@ class AccountClient:
         Example:
             ```python
             client = FishAudio(api_key="...")  # a key with billing:read
-            usage = client.account.get_billing_usage(
-                from_="2026-12-01", to="2026-12-16"
-            )
+            usage = client.account.get_billing_usage()  # 30 UTC days up to today
             print(f"Total: ${usage.summary.cost_usd}")
             for day in usage.days:
                 print(day.date, day.cost_usd, len(day.items))
@@ -289,9 +287,7 @@ class AsyncAccountClient:
         Example:
             ```python
             client = AsyncFishAudio(api_key="...")  # a key with billing:read
-            usage = await client.account.get_billing_usage(
-                from_="2026-12-01", to="2026-12-16"
-            )
+            usage = await client.account.get_billing_usage()  # 30 UTC days up to today
             print(f"Total: ${usage.summary.cost_usd}")
             for day in usage.days:
                 print(day.date, day.cost_usd, len(day.items))

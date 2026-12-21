@@ -7,7 +7,8 @@ from typing import Any
 import httpx
 import pytest
 
-from fishaudio import AsyncFishAudio, FishAudio
+from fishaudio import AsyncFishAudio, FishAudio, ServerError
+from fishaudio.core import RequestOptions
 from fishaudio.types import BillingUsage
 
 # The shape of a live response (2026-12-20): a ledger day, a legacy day with
@@ -102,7 +103,21 @@ REPORT: dict[str, Any] = {
                     "paid_from_balance_usd": "0",
                     "overage_usd": "0",
                     "net_of_credits_usd": "0",
-                }
+                },
+                {
+                    "product": "tts",
+                    "model": None,
+                    "category": None,
+                    "sku": None,
+                    "unit": "bytes",
+                    "pricing": "metered",
+                    "quantity": "80166935",
+                    "cost_usd": "12.024540266667",
+                    "covered_by_credits_usd": "0.58822475",
+                    "paid_from_balance_usd": "11.436315516667",
+                    "overage_usd": "0",
+                    "net_of_credits_usd": "11.436315516667",
+                },
             ],
         },
     ],
@@ -197,6 +212,7 @@ def test_parses_amounts_as_exact_decimals_and_keeps_nulls(is_async: bool) -> Non
     assert rolled_up.model is None
     assert rolled_up.sku is None
     assert rolled_up.cost_usd == Decimal(0)
+    assert sum(item.cost_usd for item in ledger.items) == ledger.cost_usd
 
 
 def test_fields_the_api_may_leave_out_have_defaults() -> None:
@@ -222,3 +238,76 @@ def test_fields_the_api_may_leave_out_have_defaults() -> None:
         "dollars",
         "UTC",
     )
+
+
+def _replies(
+    is_async: bool, replies: list[httpx.Response], **params: Any
+) -> tuple[Any, list[httpx.Request]]:
+    """Answer with ``replies`` in turn; return the result or the error raised."""
+    sent: list[httpx.Request] = []
+    queue = list(replies)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        reply = queue.pop(0)
+        return httpx.Response(
+            reply.status_code, headers=reply.headers, content=reply.content
+        )
+
+    transport = httpx.MockTransport(handler)
+
+    async def run_async() -> Any:
+        async with AsyncFishAudio(
+            api_key="sk-fish-test",
+            httpx_client=httpx.AsyncClient(
+                base_url="https://api.example", transport=transport
+            ),
+        ) as client:
+            return await client.account.get_billing_usage(**params)
+
+    def run_sync() -> Any:
+        with FishAudio(
+            api_key="sk-fish-test",
+            httpx_client=httpx.Client(
+                base_url="https://api.example", transport=transport
+            ),
+        ) as client:
+            return client.account.get_billing_usage(**params)
+
+    try:
+        result = asyncio.run(run_async()) if is_async else run_sync()
+    except Exception as error:  # noqa: BLE001 - the test looks at it
+        result = error
+    return result, sent
+
+
+AGAIN = {"Retry-After": "0"}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("status", [408, 429, 500, 503])
+def test_is_sent_again_after_a_retryable_status(is_async: bool, status: int) -> None:
+    usage, sent = _replies(
+        is_async,
+        [httpx.Response(status, headers=AGAIN), httpx.Response(200, json=REPORT)],
+    )
+    assert isinstance(usage, BillingUsage)
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_max_retries_limits_the_resends(is_async: bool) -> None:
+    error, sent = _replies(
+        is_async,
+        [httpx.Response(503, headers=AGAIN)] * 3,
+    )
+    assert isinstance(error, ServerError)
+    assert len(sent) == 3  # two resends by default
+
+    error, sent = _replies(
+        is_async,
+        [httpx.Response(503, headers=AGAIN)],
+        request_options=RequestOptions(max_retries=0),
+    )
+    assert isinstance(error, ServerError)
+    assert len(sent) == 1

@@ -1,5 +1,6 @@
 """Integration tests for Account functionality."""
 
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pydantic
@@ -36,14 +37,17 @@ class TestAccountIntegration:
 
     def test_get_billing_usage(self, client):
         """Test reading the team's billing usage (needs billing:read)."""
+        # The last 7 completed UTC days: the API reads at most 730 days back.
+        last = datetime.now(timezone.utc).date() - timedelta(days=1)
+        first = last - timedelta(days=6)
         usage = client.account.get_billing_usage(
-            from_="2026-12-10", to="2026-12-16", group_by="product"
+            from_=first.isoformat(), to=last.isoformat(), group_by="product"
         )
 
         assert isinstance(usage, BillingUsage)
-        assert (usage.from_, usage.to) == ("2026-12-10", "2026-12-16")
+        assert (usage.from_, usage.to) == (first.isoformat(), last.isoformat())
         assert usage.currency == "USD"
-        assert usage.days[0].date == "2026-12-10"
+        assert usage.days[0].date == first.isoformat()
         assert len(usage.days) == 7
         for day in usage.days:
             for item in day.items:
