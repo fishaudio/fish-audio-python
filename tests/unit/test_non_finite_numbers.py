@@ -195,7 +195,9 @@ def _nested(value: Any, depth: int) -> Any:
 
 
 def test_a_deep_body_is_sent_and_checked_as_before(is_async: bool) -> None:
-    body = _nested(1, 1100)
+    # Sent: deep enough to matter, within what json itself encodes on every
+    # Python (the pure-Python encoder that coverage uses on 3.10 recurses).
+    body = _nested(1, 200)
 
     async def call_async(client: AsyncFishAudio) -> None:
         await client.request("POST", "/v1/x", body=body)
@@ -204,9 +206,11 @@ def test_a_deep_body_is_sent_and_checked_as_before(is_async: bool) -> None:
         client.request("POST", "/v1/x", body=body)
 
     recorder = _run(is_async, call_async if is_async else call_sync)
-    assert recorder.bodies == [b"[" * 1100 + b"1" + b"]" * 1100]
-    message = _body_refused(is_async, _nested(NAN, 1100))
-    assert message == f"{'[0]' * 1100} is NaN{TAIL}"
+    assert recorder.bodies == [b"[" * 200 + b"1" + b"]" * 200]
+    # Checked without recursion: far deeper than the recursion limit, the
+    # NaN is found and refused before json is asked to encode anything.
+    message = _body_refused(is_async, _nested(NAN, 5000))
+    assert message == f"{'[0]' * 5000} is NaN{TAIL}"
 
 
 def test_a_cycle_is_refused_by_json_as_before(is_async: bool) -> None:
