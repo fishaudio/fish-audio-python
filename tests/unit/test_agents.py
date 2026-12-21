@@ -909,6 +909,38 @@ class TestDataRetention:
         assert result.hours == hours
 
 
+RETENTION_RESULT = {**RETENTION, "hours": 24, "rescheduled_sessions": 0}
+NEW_OPERATIONS = [
+    ("get", RETENTION, AgentDataRetention),
+    ("update", RETENTION_RESULT, AgentDataRetentionUpdateResult),
+    ("create_from_url", WEB_SOURCE, KnowledgeSource),
+    ("refresh", WEB_SOURCE, KnowledgeSource),
+]
+
+
+def _call_new_operation(client, operation):
+    if operation == "get":
+        return client.agents.data_retention.get("a")
+    if operation == "update":
+        return client.agents.data_retention.update("a", hours=24)
+    if operation == "create_from_url":
+        return client.agents.knowledge.sources.create_from_url(url="https://e.com")
+    return client.agents.knowledge.sources.refresh("s")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(("operation", "answer", "model"), NEW_OPERATIONS)
+async def test_each_new_operation_returns_its_own_model(
+    is_async, operation, answer, model
+):
+    api = API((200, answer))
+    client = api.async_client() if is_async else api.client()
+    result = _call_new_operation(client, operation)
+    if is_async:
+        result = await result
+    assert type(result) is model
+
+
 class TestAWebPageSource:
     def test_create_from_a_url_sends_a_multipart_form_without_a_file(self):
         api = API((201, WEB_SOURCE))

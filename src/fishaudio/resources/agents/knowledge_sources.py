@@ -146,7 +146,7 @@ class AgentsKnowledgeSourcesClient:
         request and its text becomes the source's content; `name` defaults to the page's
         title, and `source_url` keeps the address. Send `refresh_frequency` (`daily` or
         `weekly`) to have the page read again by itself; without it the source changes
-        only when Refresh Knowledge Source is called. Page imports and refreshes
+        only when agents.knowledge.sources.refresh is called. Page imports and refreshes
         together are limited to 120 a minute per team (429). To upload a file instead,
         use create.
 
@@ -256,8 +256,8 @@ class AgentsKnowledgeSourcesClient:
 
         A source imported from a web page (`source_url` is set) can be renamed and
         moved, but not given a file: sending `source` returns 400. Its content changes
-        through Refresh Knowledge Source, or by itself when `refresh_frequency` is
-        `daily` or `weekly`.
+        through agents.knowledge.sources.refresh, or by itself when `refresh_frequency`
+        is `daily` or `weekly`.
 
         Args:
             refresh_frequency: Change how often the web page is read again
@@ -495,7 +495,7 @@ class AsyncAgentsKnowledgeSourcesClient:
         request and its text becomes the source's content; `name` defaults to the page's
         title, and `source_url` keeps the address. Send `refresh_frequency` (`daily` or
         `weekly`) to have the page read again by itself; without it the source changes
-        only when Refresh Knowledge Source is called. Page imports and refreshes
+        only when agents.knowledge.sources.refresh is called. Page imports and refreshes
         together are limited to 120 a minute per team (429). To upload a file instead,
         use create.
 
@@ -605,8 +605,8 @@ class AsyncAgentsKnowledgeSourcesClient:
 
         A source imported from a web page (`source_url` is set) can be renamed and
         moved, but not given a file: sending `source` returns 400. Its content changes
-        through Refresh Knowledge Source, or by itself when `refresh_frequency` is
-        `daily` or `weekly`.
+        through agents.knowledge.sources.refresh, or by itself when `refresh_frequency`
+        is `daily` or `weekly`.
 
         Args:
             refresh_frequency: Change how often the web page is read again

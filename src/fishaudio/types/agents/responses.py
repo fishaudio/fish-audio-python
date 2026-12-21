@@ -5299,8 +5299,8 @@ class KnowledgeSource(APIModel):
     source_url: Optional[str] = None
     """
     The web page this source was imported from; null for a source made from an uploaded
-    file. Its text is what the page held when it was last read, and Refresh Knowledge
-    Source reads it again.
+    file. Its text is what the page held when it was last read, and
+    agents.knowledge.sources.refresh reads it again.
     """
     last_fetched_at: Optional[str] = None
     """
@@ -5310,8 +5310,8 @@ class KnowledgeSource(APIModel):
     refresh_frequency: Optional[Union[Literal["off", "daily", "weekly"], str]] = None
     """
     How often the web page at `source_url` is read again by itself. `off` (the default)
-    reads it only when Refresh Knowledge Source is called. While it is `daily` or
-    `weekly`, sessions use the source's newest text without the agent being
+    reads it only when agents.knowledge.sources.refresh is called. While it is `daily`
+    or `weekly`, sessions use the source's newest text without the agent being
     published again: see `knowledge_base.knowledge_sources[].follows_latest` on the
     agent config. Always `off` for a source made from a file.
     """
@@ -5354,8 +5354,8 @@ class KnowledgeSourceSummary(APIModel):
     source_url: Optional[str] = None
     """
     The web page this source was imported from; null for a source made from an uploaded
-    file. Its text is what the page held when it was last read, and Refresh Knowledge
-    Source reads it again.
+    file. Its text is what the page held when it was last read, and
+    agents.knowledge.sources.refresh reads it again.
     """
     last_fetched_at: Optional[str] = None
     """
@@ -5365,8 +5365,8 @@ class KnowledgeSourceSummary(APIModel):
     refresh_frequency: Optional[Union[Literal["off", "daily", "weekly"], str]] = None
     """
     How often the web page at `source_url` is read again by itself. `off` (the default)
-    reads it only when Refresh Knowledge Source is called. While it is `daily` or
-    `weekly`, sessions use the source's newest text without the agent being
+    reads it only when agents.knowledge.sources.refresh is called. While it is `daily`
+    or `weekly`, sessions use the source's newest text without the agent being
     published again: see `knowledge_base.knowledge_sources[].follows_latest` on the
     agent config. Always `off` for a source made from a file.
     """
