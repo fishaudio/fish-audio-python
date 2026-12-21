@@ -383,7 +383,9 @@ def test_nonfinite_retry_after_header_falls_back_to_body():
     assert error.retry_after == 5.0
 
 
-@pytest.mark.parametrize("body", ['{"retry_after": 1e999}', '{"retry_after": Infinity}'])
+@pytest.mark.parametrize(
+    "body", ['{"retry_after": 1e999}', '{"retry_after": Infinity}']
+)
 def test_nonfinite_retry_after_body_is_ignored(body):
     error = APIError(429, "Too Many Requests", body=body)
     assert error.retry_after is None
