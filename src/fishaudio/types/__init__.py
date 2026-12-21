@@ -1,6 +1,15 @@
 """Type definitions for the Fish Audio SDK."""
 
-from .account import Credits, Package
+from .account import (
+    BillingUsage,
+    BillingUsageDay,
+    BillingUsageGroupBy,
+    BillingUsageItem,
+    BillingUsagePricingBasis,
+    BillingUsageSummary,
+    Credits,
+    Package,
+)
 from .asr import ASRDiarize, ASRResponse, ASRSegment, ASRTextFormat, SpeakerTurn
 from .asr_realtime import (
     ASRAgentSpeakingEvent,
@@ -102,6 +111,12 @@ from .voices import Author, Sample, Voice
 
 __all__ = [  # noqa: RUF022 - grouped by topic
     # Account types
+    "BillingUsage",
+    "BillingUsageDay",
+    "BillingUsageGroupBy",
+    "BillingUsageItem",
+    "BillingUsagePricingBasis",
+    "BillingUsageSummary",
     "Credits",
     "Package",
     # Auth types

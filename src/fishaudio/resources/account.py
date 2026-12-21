@@ -9,7 +9,7 @@ from fishaudio.core import (
     RequestOptionsLike,
 )
 from fishaudio.core.models import json_object
-from fishaudio.types import Credits, Package
+from fishaudio.types import BillingUsage, BillingUsageGroupBy, Credits, Package
 
 
 class AccountClient:
@@ -97,6 +97,75 @@ class AccountClient:
         )
         return Package.model_validate(json_object(response))
 
+    def get_billing_usage(
+        self,
+        *,
+        from_: str = OMIT,
+        to: str = OMIT,
+        group_by: BillingUsageGroupBy = OMIT,
+        product: str = OMIT,
+        model: str = OMIT,
+        include_empty_days: bool = OMIT,
+        team_id: str = OMIT,
+        request_options: Optional[RequestOptionsLike] = None,
+    ) -> BillingUsage:
+        """
+        Get daily billing usage and cost of the whole team, across all API
+        keys.
+
+        Needs a key with the ``billing:read`` scope, or a Classic key of a team
+        owner, admin or billing member. Days are UTC; amounts are exact
+        ``Decimal`` values in USD dollars. Past days can be restated: re-read
+        the trailing 7 days and compare ``last_changed_at``.
+
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
+        Args:
+            from_: First UTC date, ``YYYY-MM-DD`` (``from`` on the wire). The
+                API's default is 29 days before ``to``
+            to: Last UTC date, ``YYYY-MM-DD``. The API's default is today.
+                At most 90 days in all, and 730 days back
+            group_by: ``sku`` (the API's default) or ``product``
+            product: Comma-separated product filter, such as ``tts,asr``
+            model: Comma-separated model filter, such as ``s3-pro,s2-pro``
+            include_empty_days: Whether a day with no usage is returned as a
+                zero-cost day. The API's default is ``True``
+            team_id: Optional team assertion. An API key always reads its own
+                team; passing a different ``team_id`` returns
+                ``403 team_mismatch``
+            request_options: Request-level overrides
+
+        Returns:
+            The usage report
+
+        Example:
+            ```python
+            client = FishAudio(api_key="...")  # a key with billing:read
+            usage = client.account.get_billing_usage()  # 30 UTC days up to today
+            if usage.summary.cost_usd is not None:
+                print(f"Total: ${usage.summary.cost_usd}")
+            for day in usage.days:
+                print(day.date, day.cost_usd, len(day.items))
+            ```
+        """
+        response = self._client.send(
+            "GET",
+            "/v1/billing/usage",
+            query={
+                "from": from_,
+                "to": to,
+                "group_by": group_by,
+                "product": product,
+                "model": model,
+                "include_empty_days": include_empty_days,
+                "team_id": team_id,
+            },
+            retry="read",
+            request_options=request_options,
+        )
+        return BillingUsage.model_validate(json_object(response))
+
 
 class AsyncAccountClient:
     """Asynchronous account operations."""
@@ -182,3 +251,72 @@ class AsyncAccountClient:
             request_options=request_options,
         )
         return Package.model_validate(json_object(response))
+
+    async def get_billing_usage(
+        self,
+        *,
+        from_: str = OMIT,
+        to: str = OMIT,
+        group_by: BillingUsageGroupBy = OMIT,
+        product: str = OMIT,
+        model: str = OMIT,
+        include_empty_days: bool = OMIT,
+        team_id: str = OMIT,
+        request_options: Optional[RequestOptionsLike] = None,
+    ) -> BillingUsage:
+        """
+        Get daily billing usage and cost of the whole team, across all API
+        keys (async).
+
+        Needs a key with the ``billing:read`` scope, or a Classic key of a team
+        owner, admin or billing member. Days are UTC; amounts are exact
+        ``Decimal`` values in USD dollars. Past days can be restated: re-read
+        the trailing 7 days and compare ``last_changed_at``.
+
+        Sent again after a lost connection, 408, 429 or 5xx, at most
+        ``request_options.max_retries`` times (2 by default).
+
+        Args:
+            from_: First UTC date, ``YYYY-MM-DD`` (``from`` on the wire). The
+                API's default is 29 days before ``to``
+            to: Last UTC date, ``YYYY-MM-DD``. The API's default is today.
+                At most 90 days in all, and 730 days back
+            group_by: ``sku`` (the API's default) or ``product``
+            product: Comma-separated product filter, such as ``tts,asr``
+            model: Comma-separated model filter, such as ``s3-pro,s2-pro``
+            include_empty_days: Whether a day with no usage is returned as a
+                zero-cost day. The API's default is ``True``
+            team_id: Optional team assertion. An API key always reads its own
+                team; passing a different ``team_id`` returns
+                ``403 team_mismatch``
+            request_options: Request-level overrides
+
+        Returns:
+            The usage report
+
+        Example:
+            ```python
+            client = AsyncFishAudio(api_key="...")  # a key with billing:read
+            usage = await client.account.get_billing_usage()  # 30 UTC days up to today
+            if usage.summary.cost_usd is not None:
+                print(f"Total: ${usage.summary.cost_usd}")
+            for day in usage.days:
+                print(day.date, day.cost_usd, len(day.items))
+            ```
+        """
+        response = await self._client.send(
+            "GET",
+            "/v1/billing/usage",
+            query={
+                "from": from_,
+                "to": to,
+                "group_by": group_by,
+                "product": product,
+                "model": model,
+                "include_empty_days": include_empty_days,
+                "team_id": team_id,
+            },
+            retry="read",
+            request_options=request_options,
+        )
+        return BillingUsage.model_validate(json_object(response))

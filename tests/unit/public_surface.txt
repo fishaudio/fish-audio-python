@@ -587,6 +587,62 @@ class fishaudio.types.Author
   field nickname: str
   field avatar: str
 
+class fishaudio.types.BillingUsage
+  field schema_version: str = '1'
+  field team_id: str
+  field from_: str (alias 'from')
+  field to: str
+  field timezone: str = 'UTC'
+  field invoice_timezone: str = 'UTC'
+  field currency: str = 'USD'
+  field amount_unit: str = 'dollars'
+  field pricing_basis: Optional[BillingUsagePricingBasis] = None
+  field as_of: str
+  field summary: BillingUsageSummary
+  field days: list[BillingUsageDay] = list()
+
+class fishaudio.types.BillingUsageDay
+  field date: str
+  field available: bool
+  field source: Optional[str] = None
+  field is_partial: bool
+  field last_changed_at: Optional[str] = None
+  field cost_usd: Optional[Decimal] = None
+  field covered_by_credits_usd: Optional[Decimal] = None
+  field paid_from_balance_usd: Optional[Decimal] = None
+  field overage_usd: Optional[Decimal] = None
+  field net_of_credits_usd: Optional[Decimal] = None
+  field items: list[BillingUsageItem] = list()
+
+fishaudio.types.BillingUsageGroupBy = Literal['sku', 'product']
+
+class fishaudio.types.BillingUsageItem
+  field product: str
+  field model: Optional[str] = None
+  field category: Optional[str] = None
+  field sku: Optional[str] = None
+  field unit: Optional[str] = None
+  field pricing: str
+  field quantity: Optional[Decimal] = None
+  field cost_usd: Decimal
+  field covered_by_credits_usd: Optional[Decimal] = None
+  field paid_from_balance_usd: Optional[Decimal] = None
+  field overage_usd: Optional[Decimal] = None
+  field net_of_credits_usd: Optional[Decimal] = None
+
+class fishaudio.types.BillingUsagePricingBasis
+  field discounts: str = 'after_discounts'
+  field credits: str = 'broken_out'
+  field invoice_authoritative: bool = True
+  field description: Optional[str] = None
+
+class fishaudio.types.BillingUsageSummary
+  field cost_usd: Optional[Decimal]
+  field covered_by_credits_usd: Optional[Decimal]
+  field paid_from_balance_usd: Optional[Decimal]
+  field overage_usd: Optional[Decimal]
+  field net_of_credits_usd: Optional[Decimal]
+
 class fishaudio.types.CloseEvent
   field event: Literal['stop'] = 'stop'
 
@@ -1008,6 +1064,7 @@ class fishaudio.resources.ASRClient
 
 class fishaudio.resources.AccountClient
   def __init__(self, client_wrapper: ClientWrapper)
+  def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, team_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
   def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Credits
   def get_package(self, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Package
 
@@ -1018,6 +1075,7 @@ class fishaudio.resources.AsyncASRClient
 
 class fishaudio.resources.AsyncAccountClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
+  async def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, team_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
   async def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Credits
   async def get_package(self, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Package
 
