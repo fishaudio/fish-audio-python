@@ -422,6 +422,8 @@ class fishaudio.types.ASRContextAddEvent
 
 fishaudio.types.ASRContextItem is fishaudio.ASRContextItem
 
+fishaudio.types.ASRDiarizationMode = Literal['standard', 'pro']
+
 fishaudio.types.ASRDiarize = Union[bool, Literal['auto']]
 
 class fishaudio.types.ASRDraftEvent

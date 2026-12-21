@@ -55,8 +55,17 @@ def test_diarization_mode_pro_tells_two_speakers_apart(client):
     print("pro:", started["results"].get("diarization_mode"), committed)
 
     assert started["results"]["diarization_mode"] == "pro"
-    speakers = set(re.findall(r"<\|speaker:(\d+)\|>", " ".join(committed)))
-    assert len(speakers) >= 2
+
+    def speaker_of(word):
+        turn = next(text for text in committed if word in text.lower())
+        return re.findall(r"<\|speaker:(\d+)\|>", turn)
+
+    # A's two lines share one label, B's two lines another; which number
+    # each voice gets is up to the server.
+    a, b = speaker_of("calling"), speaker_of("delivery")
+    assert len(a) == 1 and len(b) == 1 and a != b
+    assert speaker_of("new address") == a
+    assert speaker_of("oak") == b
 
 
 def test_verbatim_false_removes_fillers(client):
@@ -67,12 +76,14 @@ def test_verbatim_false_removes_fillers(client):
     audio = speech(client, text, SPEAKER_B) + silence(1.6)
     filler = re.compile(r"\b(um|uh)\b", re.IGNORECASE)
 
-    _, default = transcribe(client, audio)
+    default_started, default = transcribe(client, audio)
     started, clean = transcribe(client, audio, verbatim=False)
     print("default:", default)
     print("verbatim:", started["results"].get("verbatim"), clean)
 
+    assert default_started["results"]["verbatim"] is True
     assert filler.search(" ".join(default))
     assert started["results"]["verbatim"] is False
-    assert clean
+    assert "store" in " ".join(clean).lower()
+    assert "tomorrow" in " ".join(clean).lower()
     assert not filler.search(" ".join(clean))

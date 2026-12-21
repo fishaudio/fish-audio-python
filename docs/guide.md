@@ -300,6 +300,7 @@ def audio_chunks():
 
 client = FishAudio()
 # diarize=False gives plain text; by default it starts with a speaker tag: "<|speaker:0|> Hello."
+# A turn in which someone cuts in holds a tag for each speaker.
 for event in client.asr.stream_websocket(
     audio_chunks(),
     model="transcribe-stream-2",
@@ -318,8 +319,8 @@ The examples name `transcribe-stream-2`. It is this SDK's default since 1.12.0, 
 Four more options are `transcribe-stream-2` only:
 
 - `primary_speaker=True` transcribes the person speaking to your agent and leaves out other voices in the background. `transcribe-stream-1` refuses it.
-- `verbatim=False` removes fillers ("um", "uh"), stutters, repetitions and short false starts from the text. The default keeps them. `transcribe-stream-1` refuses it.
-- `diarization_mode="pro"` separates several speakers better than the default `"standard"`. It is an add-on of $0.06 per session hour, billed while it is active. `transcribe-stream-1` refuses it.
+- `verbatim=False` removes fillers ("um", "uh"), stutters, repetitions and short false starts from the text. The default keeps them. Set it when the session starts. `transcribe-stream-1` refuses it.
+- `diarization_mode="pro"` separates several speakers better than the default `"standard"`, only while `diarize` is on (the default; the example above turns it off). It is an add-on of $0.06 per session hour, billed from when it is active to the end of the session, even if you switch back to `"standard"` or turn `diarize` off. `transcribe-stream-1` refuses it.
 - `language_hints=["en"]` names the language you expect, so accented speech is transcribed in the right language. The server currently takes one language code; more than one, or a code it does not support, ends the session with an `invalid_config` error. `transcribe-stream-1` ignores it without an error.
 
 A field you do not pass is not sent. `session_started` shows the settings in effect, and its `config["model"]` is the model serving the session: the API serves a model name it does not know with `transcribe-stream-1`, without an error. When that happens, the SDK emits a `UserWarning` that names both.

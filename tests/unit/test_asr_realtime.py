@@ -1210,12 +1210,19 @@ class TestAsyncSession:
                 model="transcribe-stream-2",
                 text_format="spoken",
                 primary_speaker=True,
+                verbatim=False,
+                diarization_mode="pro",
                 language_hints=["en"],
             ):
                 pass
             conn = await astop(server)
         config = conn.received[0]
-        assert config["results"] == {"text_format": "spoken", "primary_speaker": True}
+        assert config["results"] == {
+            "text_format": "spoken",
+            "primary_speaker": True,
+            "verbatim": False,
+            "diarization_mode": "pro",
+        }
         assert config["language_hints"] == ["en"]
 
     async def test_fatal_error_event_raises(self):

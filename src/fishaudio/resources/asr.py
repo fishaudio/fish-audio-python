@@ -1,7 +1,7 @@
 """ASR (Automatic Speech Recognition) namespace client."""
 
 from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
-from typing import Any, Literal, Optional, Union
+from typing import Any, Optional, Union
 
 import httpx
 from httpx_ws import aconnect_ws, connect_ws
@@ -21,6 +21,7 @@ from fishaudio.core.request_options import as_request_options
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 from fishaudio.types import (
     ASRContext,
+    ASRDiarizationMode,
     ASRDiarize,
     ASRRealtimeConfig,
     ASRRealtimeControl,
@@ -133,7 +134,7 @@ def _transcribe_options(
 _TEXT_FORMAT = TypeAdapter(ASRTextFormat)
 _PRIMARY_SPEAKER = TypeAdapter(bool)
 _VERBATIM = TypeAdapter(bool)
-_DIARIZATION_MODE = TypeAdapter(Literal["standard", "pro"])
+_DIARIZATION_MODE = TypeAdapter(ASRDiarizationMode)
 _LANGUAGE_HINTS = TypeAdapter(list[str])
 
 
@@ -149,7 +150,7 @@ def _realtime_config(
     text_format: Optional[ASRTextFormat] = None,
     primary_speaker: Optional[bool] = None,
     verbatim: Optional[bool] = None,
-    diarization_mode: Optional[Literal["standard", "pro"]] = None,
+    diarization_mode: Optional[ASRDiarizationMode] = None,
     language_hints: Optional[list[str]] = None,
 ) -> ASRRealtimeConfig:
     """Apply direct parameters on top of config (they win when provided)."""
@@ -354,7 +355,7 @@ class ASRClient:
         text_format: Optional[ASRTextFormat] = None,
         primary_speaker: Optional[bool] = None,
         verbatim: Optional[bool] = None,
-        diarization_mode: Optional[Literal["standard", "pro"]] = None,
+        diarization_mode: Optional[ASRDiarizationMode] = None,
         language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-2",
@@ -411,8 +412,10 @@ class ASRClient:
                 (overrides config.results.verbatim if provided)
             diarization_mode: ``transcribe-stream-2`` only. "standard" (the
                 server default) or "pro" (enhanced separation of several
-                speakers, an add-on of +$0.06 per session hour, billed while
-                active). ``transcribe-stream-1`` refuses it with invalid_config.
+                speakers while diarize is on, an add-on of +$0.06 per session
+                hour, billed from when it is active to the end of the session,
+                even if you switch back or turn diarize off).
+                ``transcribe-stream-1`` refuses it with invalid_config.
                 None keeps the value in config; the field is sent only when it
                 ends up set (overrides config.results.diarization_mode if provided)
             language_hints: ``transcribe-stream-2`` only. The language you expect
@@ -683,7 +686,7 @@ class AsyncASRClient:
         text_format: Optional[ASRTextFormat] = None,
         primary_speaker: Optional[bool] = None,
         verbatim: Optional[bool] = None,
-        diarization_mode: Optional[Literal["standard", "pro"]] = None,
+        diarization_mode: Optional[ASRDiarizationMode] = None,
         language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-2",
@@ -740,8 +743,10 @@ class AsyncASRClient:
                 (overrides config.results.verbatim if provided)
             diarization_mode: ``transcribe-stream-2`` only. "standard" (the
                 server default) or "pro" (enhanced separation of several
-                speakers, an add-on of +$0.06 per session hour, billed while
-                active). ``transcribe-stream-1`` refuses it with invalid_config.
+                speakers while diarize is on, an add-on of +$0.06 per session
+                hour, billed from when it is active to the end of the session,
+                even if you switch back or turn diarize off).
+                ``transcribe-stream-1`` refuses it with invalid_config.
                 None keeps the value in config; the field is sent only when it
                 ends up set (overrides config.results.diarization_mode if provided)
             language_hints: ``transcribe-stream-2`` only. The language you expect
