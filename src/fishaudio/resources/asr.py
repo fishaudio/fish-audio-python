@@ -405,8 +405,8 @@ class ASRClient:
                 the field is sent only when it ends up set
                 (overrides config.results.primary_speaker if provided)
             verbatim: ``transcribe-stream-2`` only. False removes fillers
-                ("um", "uh"), stutters, repetitions and short false starts
-                (server default: True). ``transcribe-stream-1`` refuses it with
+                ("um", "uh"), stutters, accidental repetitions and short false
+                starts (server default: True). ``transcribe-stream-1`` refuses it with
                 invalid_config. None keeps the value in config; the field is
                 sent only when it ends up set
                 (overrides config.results.verbatim if provided)
@@ -736,8 +736,8 @@ class AsyncASRClient:
                 the field is sent only when it ends up set
                 (overrides config.results.primary_speaker if provided)
             verbatim: ``transcribe-stream-2`` only. False removes fillers
-                ("um", "uh"), stutters, repetitions and short false starts
-                (server default: True). ``transcribe-stream-1`` refuses it with
+                ("um", "uh"), stutters, accidental repetitions and short false
+                starts (server default: True). ``transcribe-stream-1`` refuses it with
                 invalid_config. None keeps the value in config; the field is
                 sent only when it ends up set
                 (overrides config.results.verbatim if provided)

@@ -62,9 +62,10 @@ class ASRResults(BaseModel):
             (ASRRealtimeError); in a ``configure`` with a configured event whose
             ok is False
         verbatim: ``transcribe-stream-2`` only. False removes fillers ("um",
-            "uh"), stutters, repetitions and short false starts from the text.
-            Server default: True. Set it when the session starts. ``transcribe-stream-1`` refuses the field: in the
-            session's config with an invalid_config error that ends the session
+            "uh"), stutters, accidental repetitions and short false starts from
+            the text. Server default: True. Set it when the session starts.
+            ``transcribe-stream-1`` refuses the field: in the session's config
+            with an invalid_config error that ends the session
             (ASRRealtimeError); in a ``configure`` with a configured event whose
             ok is False
         diarization_mode: ``transcribe-stream-2`` only. "standard" or "pro"
