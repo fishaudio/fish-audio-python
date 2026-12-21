@@ -877,42 +877,56 @@ class TestSyncSession:
 
     def test_configure_language_hints_and_the_configured_echo(self):
         release = threading.Event()
+        plan = [["ja-JP"], ["zz"], []]
 
         def audio():
             yield CHUNK
             release.wait(5)
 
         def script(conn):
+            # Answers as the API does: "ja-JP" is normalized to "ja", an
+            # unsupported code is refused and the hint stays, [] clears it
+            # and the echo then has no language_hints.
             conn.recv()
             conn.send(SESSION_STARTED)
-            configure = conn.recv_until("configure")[-1]
-            conn.send(
-                {
-                    "type": "configured",
-                    "seq": 1,
-                    "ok": True,
-                    "config": {"language_hints": configure["language_hints"]},
-                }
-            )
+            hints = None
+            for seq in range(1, len(plan) + 1):
+                sent = conn.recv_until("configure")[-1]["language_hints"]
+                ok = sent != ["zz"]
+                if ok:
+                    hints = [h.split("-")[0] for h in sent] or None
+                reply = {"type": "configured", "seq": seq, "ok": ok, "config": {}}
+                if hints is not None:
+                    reply["config"]["language_hints"] = hints
+                if not ok:
+                    reply["message"] = 'unsupported language_hints value "zz"'
+                conn.send(reply)
             conn.recv_until("audio_done")
             conn.send(SESSION_DONE)
             conn.close(1000, "done")
 
         with serving(script) as (server, client):
             stream = client.asr.stream_websocket(audio())
-            configured = None
+            configured = []
             for event in stream:
                 if event.type == "session_started":
-                    stream.configure(language_hints=["ja"])
+                    stream.configure(language_hints=plan[0])
                 elif event.type == "configured":
-                    configured = event
-                    release.set()
+                    configured.append(event)
+                    if len(configured) < len(plan):
+                        stream.configure(language_hints=plan[len(configured)])
+                    else:
+                        release.set()
         conn = server.stop()
 
-        assert {"type": "configure", "language_hints": ["ja"]} in conn.received
-        assert isinstance(configured, ASRConfiguredEvent)
-        assert configured.ok is True
-        assert configured.config["language_hints"] == ["ja"]
+        sent = [m for m in conn.received if m["type"] == "configure"]
+        assert sent == [{"type": "configure", "language_hints": h} for h in plan]
+        assert all(isinstance(e, ASRConfiguredEvent) for e in configured)
+        assert [e.ok for e in configured] == [True, False, True]
+        assert configured[0].config["language_hints"] == ["ja"]
+        assert configured[1].config["language_hints"] == ["ja"]
+        assert configured[1].message == 'unsupported language_hints value "zz"'
+        assert "language_hints" not in configured[2].config
 
     def test_unknown_messages_are_skipped(self):
         def script(conn):

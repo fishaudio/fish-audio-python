@@ -642,7 +642,9 @@ class ASRRealtimeStream(_SyncSessionStream[ASRRealtimeEvent]):
 
         ``language_hints`` (``transcribe-stream-2`` only) sets the language you
         expect from now on, such as ``["en"]``; ``[]`` clears it. It applies to
-        turns that open after the configured event.
+        turns that open after the configured event, whose config shows the hint
+        in effect ("ja-JP" comes back as "ja"). An invalid hint gets ok False,
+        and the previous hint stays.
 
         ``results.verbatim`` is set when the session starts: changing it here has
         no effect on the output and may be rejected.
@@ -1117,7 +1119,9 @@ class AsyncASRRealtimeStream(_AsyncSessionStream[ASRRealtimeEvent]):
 
         ``language_hints`` (``transcribe-stream-2`` only) sets the language you
         expect from now on, such as ``["en"]``; ``[]`` clears it. It applies to
-        turns that open after the configured event.
+        turns that open after the configured event, whose config shows the hint
+        in effect ("ja-JP" comes back as "ja"). An invalid hint gets ok False,
+        and the previous hint stays.
 
         ``results.verbatim`` is set when the session starts: changing it here has
         no effect on the output and may be rejected.

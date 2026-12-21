@@ -213,7 +213,9 @@ class ASRConfigureEvent(BaseModel):
             from now on, such as ``["en"]``; ``[]`` clears the hint and returns
             to automatic detection, None keeps the current hint. It applies to
             turns that open after the configured event. An invalid hint is a
-            configured event whose ok is False, and nothing is applied
+            configured event whose ok is False, and the previous hint stays.
+            The configured event's config shows the hint in effect ("ja-JP"
+            comes back as "ja")
     """
 
     type: Literal["configure"] = "configure"
