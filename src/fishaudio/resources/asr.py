@@ -1,7 +1,7 @@
 """ASR (Automatic Speech Recognition) namespace client."""
 
 from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 import httpx
 from httpx_ws import aconnect_ws, connect_ws
@@ -132,6 +132,8 @@ def _transcribe_options(
 # type fails before the connection opens.
 _TEXT_FORMAT = TypeAdapter(ASRTextFormat)
 _PRIMARY_SPEAKER = TypeAdapter(bool)
+_VERBATIM = TypeAdapter(bool)
+_DIARIZATION_MODE = TypeAdapter(Literal["standard", "pro"])
 _LANGUAGE_HINTS = TypeAdapter(list[str])
 
 
@@ -146,6 +148,8 @@ def _realtime_config(
     terms: Optional[list[str]],
     text_format: Optional[ASRTextFormat] = None,
     primary_speaker: Optional[bool] = None,
+    verbatim: Optional[bool] = None,
+    diarization_mode: Optional[Literal["standard", "pro"]] = None,
     language_hints: Optional[list[str]] = None,
 ) -> ASRRealtimeConfig:
     """Apply direct parameters on top of config (they win when provided)."""
@@ -158,7 +162,17 @@ def _realtime_config(
             config.turn_detection.mode = turn_detection
         if eager is not None:
             config.turn_detection.eager = eager
-    if any(v is not None for v in (drafts, diarize, text_format, primary_speaker)):
+    if any(
+        v is not None
+        for v in (
+            drafts,
+            diarize,
+            text_format,
+            primary_speaker,
+            verbatim,
+            diarization_mode,
+        )
+    ):
         config.results = config.results or ASRResults()
         if drafts is not None:
             config.results.drafts = drafts
@@ -169,6 +183,12 @@ def _realtime_config(
         if primary_speaker is not None:
             config.results.primary_speaker = _PRIMARY_SPEAKER.validate_python(
                 primary_speaker
+            )
+        if verbatim is not None:
+            config.results.verbatim = _VERBATIM.validate_python(verbatim)
+        if diarization_mode is not None:
+            config.results.diarization_mode = _DIARIZATION_MODE.validate_python(
+                diarization_mode
             )
     if language_hints is not None:
         config.language_hints = _LANGUAGE_HINTS.validate_python(language_hints)
@@ -333,6 +353,8 @@ class ASRClient:
         terms: Optional[list[str]] = None,
         text_format: Optional[ASRTextFormat] = None,
         primary_speaker: Optional[bool] = None,
+        verbatim: Optional[bool] = None,
+        diarization_mode: Optional[Literal["standard", "pro"]] = None,
         language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-2",
@@ -381,6 +403,18 @@ class ASRClient:
                 refuses it with invalid_config. None keeps the value in config;
                 the field is sent only when it ends up set
                 (overrides config.results.primary_speaker if provided)
+            verbatim: ``transcribe-stream-2`` only. False removes fillers
+                ("um", "uh"), stutters, repetitions and short false starts
+                (server default: True). ``transcribe-stream-1`` refuses it with
+                invalid_config. None keeps the value in config; the field is
+                sent only when it ends up set
+                (overrides config.results.verbatim if provided)
+            diarization_mode: ``transcribe-stream-2`` only. "standard" (the
+                server default) or "pro" (enhanced separation of several
+                speakers, an add-on of +$0.06 per session hour, billed while
+                active). ``transcribe-stream-1`` refuses it with invalid_config.
+                None keeps the value in config; the field is sent only when it
+                ends up set (overrides config.results.diarization_mode if provided)
             language_hints: ``transcribe-stream-2`` only. The language you expect
                 in the session, as a language code such as ``["en"]``, so accented
                 speech is transcribed in the right language. The server currently
@@ -484,6 +518,8 @@ class ASRClient:
                 terms=terms,
                 text_format=text_format,
                 primary_speaker=primary_speaker,
+                verbatim=verbatim,
+                diarization_mode=diarization_mode,
                 language_hints=language_hints,
             ),
             audio_stream,
@@ -646,6 +682,8 @@ class AsyncASRClient:
         terms: Optional[list[str]] = None,
         text_format: Optional[ASRTextFormat] = None,
         primary_speaker: Optional[bool] = None,
+        verbatim: Optional[bool] = None,
+        diarization_mode: Optional[Literal["standard", "pro"]] = None,
         language_hints: Optional[list[str]] = None,
         config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-2",
@@ -694,6 +732,18 @@ class AsyncASRClient:
                 refuses it with invalid_config. None keeps the value in config;
                 the field is sent only when it ends up set
                 (overrides config.results.primary_speaker if provided)
+            verbatim: ``transcribe-stream-2`` only. False removes fillers
+                ("um", "uh"), stutters, repetitions and short false starts
+                (server default: True). ``transcribe-stream-1`` refuses it with
+                invalid_config. None keeps the value in config; the field is
+                sent only when it ends up set
+                (overrides config.results.verbatim if provided)
+            diarization_mode: ``transcribe-stream-2`` only. "standard" (the
+                server default) or "pro" (enhanced separation of several
+                speakers, an add-on of +$0.06 per session hour, billed while
+                active). ``transcribe-stream-1`` refuses it with invalid_config.
+                None keeps the value in config; the field is sent only when it
+                ends up set (overrides config.results.diarization_mode if provided)
             language_hints: ``transcribe-stream-2`` only. The language you expect
                 in the session, as a language code such as ``["en"]``, so accented
                 speech is transcribed in the right language. The server currently
@@ -797,6 +847,8 @@ class AsyncASRClient:
                 terms=terms,
                 text_format=text_format,
                 primary_speaker=primary_speaker,
+                verbatim=verbatim,
+                diarization_mode=diarization_mode,
                 language_hints=language_hints,
             ),
             audio_stream,

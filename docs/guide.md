@@ -315,9 +315,11 @@ for event in client.asr.stream_websocket(
 
 The examples name `transcribe-stream-2`. It is this SDK's default since 1.12.0, but the API itself serves a session that names no model with `transcribe-stream-1`, so naming it keeps copied code on the same model everywhere. Pass `model="transcribe-stream-1"` for the earlier model. `transcribe-stream-2` also takes `text_format`, the style for numbers, amounts and times: `"written"` (the default, "$25 at 3:30 PM") or `"spoken"` ("twenty-five dollars at three thirty PM"). `transcribe-stream-1` refuses `text_format`.
 
-Two more options are `transcribe-stream-2` only:
+Four more options are `transcribe-stream-2` only:
 
 - `primary_speaker=True` transcribes the person speaking to your agent and leaves out other voices in the background. `transcribe-stream-1` refuses it.
+- `verbatim=False` removes fillers ("um", "uh"), stutters, repetitions and short false starts from the text. The default keeps them. `transcribe-stream-1` refuses it.
+- `diarization_mode="pro"` separates several speakers better than the default `"standard"`. It is an add-on of $0.06 per session hour, billed while it is active. `transcribe-stream-1` refuses it.
 - `language_hints=["en"]` names the language you expect, so accented speech is transcribed in the right language. The server currently takes one language code; more than one, or a code it does not support, ends the session with an `invalid_config` error. `transcribe-stream-1` ignores it without an error.
 
 A field you do not pass is not sent. `session_started` shows the settings in effect, and its `config["model"]` is the model serving the session: the API serves a model name it does not know with `transcribe-stream-1`, without an error. When that happens, the SDK emits a `UserWarning` that names both.

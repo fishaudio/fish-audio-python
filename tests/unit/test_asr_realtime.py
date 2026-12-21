@@ -364,6 +364,59 @@ class TestEncoding:
                 **kw,
             )
 
+    def test_verbatim_and_diarization_mode_are_sent_only_when_set(self):
+        def results_sent(config=None, **kw):
+            merged = _realtime_config(
+                config or ASRRealtimeConfig(),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                **kw,
+            )
+            return ormsgpack.unpackb(encode_config(merged)).get("results")
+
+        # transcribe-stream-1 refuses both fields with any value, so None
+        # leaves them off the wire, and a value that is set is always sent.
+        assert results_sent(verbatim=None, diarization_mode=None) is None
+        assert results_sent(verbatim=False) == {"verbatim": False}
+        assert results_sent(verbatim=True) == {"verbatim": True}
+        assert results_sent(diarization_mode="standard") == {
+            "diarization_mode": "standard"
+        }
+
+        nested = ASRRealtimeConfig(
+            results=ASRResults(verbatim=True, diarization_mode="standard")
+        )
+        before = nested.model_copy(deep=True)
+        assert results_sent(nested) == {
+            "verbatim": True,
+            "diarization_mode": "standard",
+        }
+        assert results_sent(nested, verbatim=False, diarization_mode="pro") == {
+            "verbatim": False,
+            "diarization_mode": "pro",
+        }
+        assert nested == before
+
+    @pytest.mark.parametrize("kw", [{"diarization_mode": "Pro"}, {"verbatim": "maybe"}])
+    def test_invalid_verbatim_or_diarization_mode_fails_before_connecting(self, kw):
+        # Nothing listens on this address: the error comes before a connection.
+        client = FishAudio(api_key="test-key", base_url="http://127.0.0.1:9")
+        with pytest.raises(ValueError):
+            client.asr.stream_websocket(iter([CHUNK]), **kw)
+
+    def test_configure_sends_verbatim_and_diarization_mode(self):
+        event = ASRConfigureEvent(
+            results=ASRResults(verbatim=False, diarization_mode="pro")
+        )
+        assert ormsgpack.unpackb(encode_message(event)) == {
+            "type": "configure",
+            "results": {"verbatim": False, "diarization_mode": "pro"},
+        }
+
     def test_audio_is_packed_as_msgpack_bin(self):
         packed = encode_message(b"\x01\x02\x03")
         assert ormsgpack.unpackb(packed) == {"type": "audio", "data": b"\x01\x02\x03"}
