@@ -625,10 +625,19 @@ class TestDecoding:
             "confidence": 0.753,
             "new": False,
         }
+        # With the word it covers: seconds here, milliseconds on the word.
+        word = {"text": "Hello.", "start_ms": 1125, "end_ms": 1875}
         event = decode_event(
-            ormsgpack.packb({**COMMITTED_SPEAKERS, "speaker_turns": [timed]})
+            ormsgpack.packb(
+                {**COMMITTED_SPEAKERS, "speaker_turns": [timed], "words": [word]}
+            )
         )
         assert [t.model_dump(exclude_none=True) for t in event.speaker_turns] == [timed]
+        turn, decoded_word = event.speaker_turns[0], event.words[0]
+        assert (turn.start * 1000, turn.end * 1000) == (
+            decoded_word.start_ms,
+            decoded_word.end_ms,
+        )
         # What the server leaves out stays unknown, not 0.
         second = committed.speaker_turns[1]
         assert (second.start, second.end, second.confidence) == (None, None, None)
@@ -816,6 +825,9 @@ class TestSyncSession:
                         results=ASRResults(speaker_turns=False),
                         terms=["Fish Audio"],
                     )
+                    # Left out, the setting is not sent; set, it is.
+                    stream.configure(results=ASRResults(drafts=True))
+                    stream.configure(results=ASRResults(speaker_turns=True))
                     stream.finalize()
                     stream.keepalive()
                     release.set()
@@ -837,11 +849,14 @@ class TestSyncSession:
                 "results": {"speaker_turns": False},
                 "context": {"terms": ["Fish Audio"]},
             },
+            {"type": "configure", "results": {"drafts": True}},
+            {"type": "configure", "results": {"speaker_turns": True}},
             {"type": "finalize"},
             {"type": "keepalive"},
             {"type": "audio_done"},
         ]
         assert control[2]["results"]["speaker_turns"] is False
+        assert control[4]["results"]["speaker_turns"] is True
 
     def test_unknown_messages_are_skipped(self):
         def script(conn):
@@ -1381,6 +1396,7 @@ class TestAsyncSession:
                     # Left out, the setting is not sent; set, it is.
                     await stream.configure(results=ASRResults(drafts=True))
                     await stream.configure(results=ASRResults(speaker_turns=True))
+                    await stream.configure(results=ASRResults(speaker_turns=False))
                     await stream.finalize()
                     await stream.keepalive()
                     release.set()
@@ -1398,11 +1414,13 @@ class TestAsyncSession:
             },
             {"type": "configure", "results": {"drafts": True}},
             {"type": "configure", "results": {"speaker_turns": True}},
+            {"type": "configure", "results": {"speaker_turns": False}},
             {"type": "finalize"},
             {"type": "keepalive"},
             {"type": "audio_done"},
         ]
         assert control[3]["results"]["speaker_turns"] is True
+        assert control[4]["results"]["speaker_turns"] is False
 
     async def test_recoverable_error_is_an_event_and_the_session_continues(self):
         def script(conn):
