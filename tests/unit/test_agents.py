@@ -16,6 +16,7 @@ from fishaudio import (
     APIError,
     APITimeoutError,
     AsyncFishAudio,
+    BadRequestError,
     BatchTimeoutError,
     ConflictError,
     FishAudio,
@@ -798,6 +799,109 @@ class TestReceiving:
         )
         assert caught.value.data == body
         assert caught.value.reason is None
+
+
+POLICY = {
+    "zero_data_retention": False,
+    "default_hours": None,
+    "min_hours": 0,
+    "max_hours": 8784,
+}
+RETENTION = {"agent_id": "a", "hours": None, "effective_hours": None, "policy": POLICY}
+WEB_SOURCE = {
+    "knowledge_source_id": "s",
+    "source_url": "https://example.com",
+    "last_fetched_at": "2026-12-21T03:10:14.786008Z",
+    "refresh_frequency": "daily",
+    "next_refresh_at": None,
+    "refresh_error": None,
+}
+
+
+class TestDataRetention:
+    def test_get_is_a_read_and_keeps_unset_hours_as_none(self):
+        api = API(503, (200, RETENTION))
+        retention = api.client().agents.data_retention.get("a")
+        assert [(r.method, r.url.path) for r in api.requests] == [
+            ("GET", "/v1/agent/agents/a/data-retention")
+        ] * 2
+        assert retention.hours is None
+        assert retention.effective_hours is None
+        assert retention.policy.default_hours is None
+        assert retention.policy.max_hours == 8784
+
+    @pytest.mark.parametrize("hours", [None, 0, 24])
+    def test_update_sends_hours_even_when_none(self, hours):
+        api = API((200, {**RETENTION, "hours": hours, "rescheduled_sessions": 0}))
+        result = api.client().agents.data_retention.update("a", hours=hours)
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "PUT",
+            "/v1/agent/agents/a/data-retention",
+        )
+        assert json.loads(request.content) == {"hours": hours}
+        assert result.hours == hours
+        assert result.rescheduled_sessions == 0
+
+    def test_update_is_sent_once(self):
+        api = API(503)
+        with pytest.raises(ServerError):
+            api.client().agents.data_retention.update(
+                "a", hours=24, request_options=RequestOptions(max_retries=5)
+            )
+        assert len(api.requests) == 1
+
+    def test_hours_outside_the_policy_is_a_422(self):
+        body = {
+            "status": 422,
+            "message": "Data retention must be between 0 and 8784 hours",
+        }
+        with pytest.raises(UnprocessableEntityError, match="between 0 and 8784"):
+            API((422, body)).client().agents.data_retention.update("a", hours=10**9)
+
+    async def test_async(self):
+        api = API((200, RETENTION))
+        retention = await api.async_client().agents.data_retention.get("a")
+        assert retention.agent_id == "a"
+
+
+class TestAWebPageSource:
+    def test_create_from_a_url_sends_a_multipart_form_without_a_file(self):
+        api = API((201, WEB_SOURCE))
+        source = api.client().agents.knowledge.sources.create(
+            url="https://example.com", refresh_frequency="daily"
+        )
+        request = api.requests[0]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="url"\r\n\r\nhttps://example.com' in request.content
+        assert b'name="refresh_frequency"\r\n\r\ndaily' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
+        assert source.source_url == "https://example.com"
+        assert source.refresh_frequency == "daily"
+        assert source.next_refresh_at is None
+
+    def test_refresh_posts_nothing_and_is_sent_once(self):
+        api = API((200, WEB_SOURCE), 503)
+        sources = api.client().agents.knowledge.sources
+        assert sources.refresh("s").last_fetched_at == WEB_SOURCE["last_fetched_at"]
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "POST",
+            "/v1/agent/knowledge-sources/s/refresh",
+        )
+        assert request.content == b""
+        with pytest.raises(ServerError):
+            sources.refresh("s", request_options=RequestOptions(max_retries=5))
+        assert len(api.requests) == 2
+
+    def test_refreshing_a_file_source_is_a_400(self):
+        body = {
+            "status": 400,
+            "message": "Only a knowledge source imported from a web page can be refreshed.",
+        }
+        with pytest.raises(BadRequestError, match="imported from a web page"):
+            API((400, body)).client().agents.knowledge.sources.refresh("s")
 
 
 def page(*ids, after=None):

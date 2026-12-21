@@ -32,6 +32,7 @@ from .background_sounds import (
 from .calls import AgentsCallsClient, AsyncAgentsCallsClient
 from .campaigns import AgentsCampaignsClient, AsyncAgentsCampaignsClient
 from .config import AgentsConfigClient, AsyncAgentsConfigClient
+from .data_retention import AgentsDataRetentionClient, AsyncAgentsDataRetentionClient
 from .deployments import AgentsDeploymentsClient, AsyncAgentsDeploymentsClient
 from .disclosure_clips import (
     AgentsDisclosureClipsClient,
@@ -59,6 +60,7 @@ class AgentsClient:
     def __init__(self, client_wrapper: ClientWrapper):
         self._client = client_wrapper
         self.config = AgentsConfigClient(client_wrapper)
+        self.data_retention = AgentsDataRetentionClient(client_wrapper)
         self.versions = AgentsVersionsClient(client_wrapper)
         self.deployments = AgentsDeploymentsClient(client_wrapper)
         self.tools = AgentsToolsClient(client_wrapper)
@@ -516,6 +518,7 @@ class AsyncAgentsClient:
     def __init__(self, client_wrapper: AsyncClientWrapper):
         self._client = client_wrapper
         self.config = AsyncAgentsConfigClient(client_wrapper)
+        self.data_retention = AsyncAgentsDataRetentionClient(client_wrapper)
         self.versions = AsyncAgentsVersionsClient(client_wrapper)
         self.deployments = AsyncAgentsDeploymentsClient(client_wrapper)
         self.tools = AsyncAgentsToolsClient(client_wrapper)

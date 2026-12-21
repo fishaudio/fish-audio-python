@@ -119,7 +119,9 @@ class AgentDisclosureConfig(APIModel):
     clones by id, or one of the live3 speech model's own voices by its lowercase name
     (clara, nora, owen, marco, milo, jonah, harper, patricia, maddie, ethan, tyler,
     brianna), whatever `voice.engine` is: the notice is then said in that voice's Voice
-    Library counterpart. `null` (default): the agent's voice.
+    Library counterpart. `null` (default): the agent's voice. An id your workspace
+    cannot use is rejected with 422, as `voice.voice_id` is, when the notice starts to
+    use it.
     """
     speed: Optional[float] = None
     """
@@ -218,7 +220,10 @@ class AgentVoiceConfig(APIModel):
     marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler,
     brianna). A name is rejected while the engine is fish_tts. When a session of an
     agent on one of the names runs on Fish TTS (a language other than English, or the
-    speech model unavailable), it speaks a Voice Library counterpart of that voice.
+    speech model unavailable), it speaks a Voice Library counterpart of that voice. An
+    id your workspace cannot use is rejected with 422 when it is set: one that is not in
+    the Voice Library, is private to another workspace, was taken down, or is not a
+    trained text-to-speech voice.
     """
     speaking_language: Optional[
         Union[
@@ -975,6 +980,15 @@ class AgentKnowledgeSourceSnapshot(APIModel):
     """
     chunk_count: Optional[int] = None
     size_bytes: Optional[int] = None
+    follows_latest: Optional[bool] = None
+    """
+    True for a source imported from a web page whose `refresh_frequency` was `daily` or
+    `weekly` when this config was saved. Sessions of this config then use the source's
+    newest revision, not `revision_number`: a page that was refreshed needs no publish.
+    A session keeps the revision it started with. Turning the automatic refresh on or
+    off is a change to the draft like any other, and reaches live sessions with the next
+    publish.
+    """
 
 
 class AgentKnowledgeBaseConfig(APIModel):
@@ -1241,8 +1255,8 @@ class AgentConfig(APIModel):
     """
     What runs the agent's voice calls. pipeline, the default, chains the agent's speech
     recognition (asr), language model (llm) and speech model (voice.engine). realtime
-    (preview) puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One
-    model listens, takes turns, writes the replies and speaks them in the agent's voice
+    puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One model
+    listens, takes turns, writes the replies and speaks them in the agent's voice
     (voice.voice_id), with the agent's prompt and tools. Under realtime the agent keeps
     its llm, asr, voice.engine, voice.tts_model and turn-taking settings. They do not
     act on a realtime call and run the agent's text conversations, its tests and the
@@ -1329,6 +1343,70 @@ class AgentCustomLLMTestResult(APIModel):
     address Fish does not call) or `unknown`. For `invalid_response`: `not_event_stream`
     (the reply was not a stream), `empty_reply` (no text and no tool call) or `unknown`
     (the stream carried an error). Null otherwise.
+    """
+
+
+class AgentDataRetentionPolicy(APIModel):
+    """The team policy bounding how long an agent may keep session content."""
+
+    zero_data_retention: bool
+    """Whether the team has Zero Data Retention enabled."""
+    default_hours: Optional[int]
+    """
+    The team's default retention in hours when an agent leaves `hours` as null. Null
+    means content is kept indefinitely.
+    """
+    min_hours: int
+    """
+    Shortest retention in hours an agent may choose. 0 deletes session content right
+    after each call.
+    """
+    max_hours: int
+    """
+    Longest retention in hours an agent may choose under the team's current policy.
+    """
+
+
+class AgentDataRetention(APIModel):
+    """
+    An agent's data retention setting together with the team policy that bounds it.
+    """
+
+    agent_id: str
+    """The agent ID."""
+    hours: Optional[int]
+    """
+    The agent's configured retention in hours. Null follows the team default. 0 deletes
+    session content right after each call.
+    """
+    effective_hours: Optional[int]
+    """
+    The retention in hours applied to new sessions after enforcing the team policy. Null
+    means content is kept indefinitely.
+    """
+    policy: AgentDataRetentionPolicy
+    """The team policy that determines defaults and allowed bounds."""
+
+
+class AgentDataRetentionUpdateResult(APIModel):
+    agent_id: str
+    """The agent ID."""
+    hours: Optional[int]
+    """
+    The agent's configured retention in hours. Null follows the team default. 0 deletes
+    session content right after each call.
+    """
+    effective_hours: Optional[int]
+    """
+    The retention in hours applied to new sessions after enforcing the team policy. Null
+    means content is kept indefinitely.
+    """
+    policy: AgentDataRetentionPolicy
+    """The team policy that determines defaults and allowed bounds."""
+    rescheduled_sessions: Optional[int] = None
+    """
+    Number of existing unpurged sessions whose retention this change shortened. Their
+    content is deleted once the new period has passed since each call ended.
     """
 
 
@@ -2459,7 +2537,9 @@ class AgentDisclosurePatch(APIModel):
     clones by id, or one of the live3 speech model's own voices by its lowercase name
     (clara, nora, owen, marco, milo, jonah, harper, patricia, maddie, ethan, tyler,
     brianna), whatever `voice.engine` is: the notice is then said in that voice's Voice
-    Library counterpart. `null` (default): the agent's voice.
+    Library counterpart. `null` (default): the agent's voice. An id your workspace
+    cannot use is rejected with 422, as `voice.voice_id` is, when the notice starts to
+    use it.
     """
     speed: Optional[float] = None
     """
@@ -2558,7 +2638,10 @@ class AgentVoicePatch(APIModel):
     marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler,
     brianna). A name is rejected while the engine is fish_tts. When a session of an
     agent on one of the names runs on Fish TTS (a language other than English, or the
-    speech model unavailable), it speaks a Voice Library counterpart of that voice.
+    speech model unavailable), it speaks a Voice Library counterpart of that voice. An
+    id your workspace cannot use is rejected with 422 when it is set: one that is not in
+    the Voice Library, is private to another workspace, was taken down, or is not a
+    trained text-to-speech voice.
     """
     speaking_language: Optional[
         Union[
@@ -3591,8 +3674,8 @@ class TemplateConfig(APIModel):
     """
     What runs the agent's voice calls. pipeline, the default, chains the agent's speech
     recognition (asr), language model (llm) and speech model (voice.engine). realtime
-    (preview) puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One
-    model listens, takes turns, writes the replies and speaks them in the agent's voice
+    puts Fish Audio's realtime voice model, realtime-1-mini, on the call. One model
+    listens, takes turns, writes the replies and speaks them in the agent's voice
     (voice.voice_id), with the agent's prompt and tools. Under realtime the agent keeps
     its llm, asr, voice.engine, voice.tts_model and turn-taking settings. They do not
     act on a realtime call and run the agent's text conversations, its tests and the
@@ -4920,6 +5003,12 @@ class CampaignNextCall(APIModel):
     """The earliest instant of the call, moved into the calling hours."""
     callback: bool
     """The contact asked to be called back."""
+    reason: Optional[
+        Union[Literal["calling_hours", "redial", "callback", "scheduled"], str]
+    ] = None
+    """Why the next call waits: `calling_hours`, `redial`, `callback` or `scheduled`."""
+    timezone: Optional[str] = None
+    """The IANA time zone(s) that govern the next call's calling hours."""
 
 
 class Campaign(APIModel):
@@ -4949,9 +5038,8 @@ class Campaign(APIModel):
     counts: CampaignCounts
     next_call: Optional[CampaignNextCall] = None
     """
-    Running with no call under way: the call the campaign waits for, the earliest one of
-    the contacts still to call. Null when a contact is due now. Only the list and the
-    read of one campaign work it out.
+    Running with no call under way (or draft with contacts on read and update): the
+    earliest call the campaign waits for. Null when a contact is due now.
     """
     started_at: Optional[str]
     finished_at: Optional[str]
@@ -4986,6 +5074,8 @@ class CampaignContact(APIModel):
     dynamic_variables: dict[str, Union[str, int, float, bool]]
     metadata: dict[str, Any]
     timezone: Optional[str]
+    resolved_timezone: Optional[str] = None
+    """The IANA time zone(s) this contact's calling hours are read on."""
     start_at: Optional[str]
     status: Union[
         Literal[
@@ -5020,6 +5110,8 @@ class CampaignContactSummary(APIModel):
     dynamic_variables: dict[str, Union[str, int, float, bool]]
     metadata: dict[str, Any]
     timezone: Optional[str]
+    resolved_timezone: Optional[str] = None
+    """The IANA time zone(s) this contact's calling hours are read on."""
     start_at: Optional[str]
     status: Union[
         Literal[
@@ -5205,6 +5297,37 @@ class KnowledgeSource(APIModel):
     Increments every time the content is replaced. Drafts always use the newest
     revision; published versions pin the revision current at publish time.
     """
+    source_url: Optional[str] = None
+    """
+    The web page this source was imported from; null for a source made from an uploaded
+    file. Its text is what the page held when it was last read, and Refresh Knowledge
+    Source reads it again.
+    """
+    last_fetched_at: Optional[str] = None
+    """
+    When the web page at `source_url` was last read, whether or not its text had
+    changed. Null for a source made from a file.
+    """
+    refresh_frequency: Optional[Union[Literal["off", "daily", "weekly"], str]] = None
+    """
+    How often the web page at `source_url` is read again by itself. `off` (the default)
+    reads it only when Refresh Knowledge Source is called. While it is `daily` or
+    `weekly`, sessions use the source's newest text without the agent being
+    published again: see `knowledge_base.knowledge_sources[].follows_latest` on the
+    agent config. Always `off` for a source made from a file.
+    """
+    next_refresh_at: Optional[str] = None
+    """
+    When the page is read next by the automatic refresh. Null while `refresh_frequency`
+    is `off`, and while the refresh is paused after five failed reads in a row
+    (`refresh_error` then says why). Refreshing by hand, or setting `refresh_frequency`
+    again, resumes it.
+    """
+    refresh_error: Optional[str] = None
+    """
+    Why the last automatic read of the page did not replace the source's text, which
+    stays what it was. Null after a read that worked.
+    """
     created_at: str
     updated_at: str
     content: str
@@ -5228,6 +5351,37 @@ class KnowledgeSourceSummary(APIModel):
     """
     Increments every time the content is replaced. Drafts always use the newest
     revision; published versions pin the revision current at publish time.
+    """
+    source_url: Optional[str] = None
+    """
+    The web page this source was imported from; null for a source made from an uploaded
+    file. Its text is what the page held when it was last read, and Refresh Knowledge
+    Source reads it again.
+    """
+    last_fetched_at: Optional[str] = None
+    """
+    When the web page at `source_url` was last read, whether or not its text had
+    changed. Null for a source made from a file.
+    """
+    refresh_frequency: Optional[Union[Literal["off", "daily", "weekly"], str]] = None
+    """
+    How often the web page at `source_url` is read again by itself. `off` (the default)
+    reads it only when Refresh Knowledge Source is called. While it is `daily` or
+    `weekly`, sessions use the source's newest text without the agent being
+    published again: see `knowledge_base.knowledge_sources[].follows_latest` on the
+    agent config. Always `off` for a source made from a file.
+    """
+    next_refresh_at: Optional[str] = None
+    """
+    When the page is read next by the automatic refresh. Null while `refresh_frequency`
+    is `off`, and while the refresh is paused after five failed reads in a row
+    (`refresh_error` then says why). Refreshing by hand, or setting `refresh_frequency`
+    again, resumes it.
+    """
+    refresh_error: Optional[str] = None
+    """
+    Why the last automatic read of the page did not replace the source's text, which
+    stays what it was. Null after a read that worked.
     """
     created_at: str
     updated_at: str

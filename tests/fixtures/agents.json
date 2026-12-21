@@ -501,6 +501,64 @@
     }
   },
   {
+    "name": "agents.data_retention.get",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/data-retention",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "hours": 7,
+        "effective_hours": 7,
+        "policy": {
+          "zero_data_retention": true,
+          "default_hours": 7,
+          "min_hours": 7,
+          "max_hours": 7
+        }
+      }
+    }
+  },
+  {
+    "name": "agents.data_retention.update",
+    "path_params": [
+      "agent_id /?&é"
+    ],
+    "arguments": {
+      "hours": 7
+    },
+    "request": {
+      "method": "PUT",
+      "path": "/v1/agent/agents/agent_id%20%2F%3F%26%C3%A9/data-retention",
+      "query": {},
+      "json": {
+        "hours": 7
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "agent_id": "agent_id /?&é",
+        "hours": 7,
+        "effective_hours": 7,
+        "policy": {
+          "zero_data_retention": true,
+          "default_hours": 7,
+          "min_hours": 7,
+          "max_hours": 7
+        },
+        "rescheduled_sessions": 7
+      }
+    }
+  },
+  {
     "name": "agents.versions.list",
     "path_params": [
       "agent_id /?&é"
@@ -1244,6 +1302,8 @@
     "path_params": [],
     "arguments": {
       "source": "content of source",
+      "url": "url /?&é",
+      "refresh_frequency": "refresh_frequency /?&é",
       "name": "name /?&é",
       "description": "description /?&é",
       "folder_id": "folder_id /?&é",
@@ -1255,6 +1315,8 @@
       "query": {},
       "form": {
         "source": "content of source",
+        "url": "url /?&é",
+        "refresh_frequency": "refresh_frequency /?&é",
         "name": "name /?&é",
         "description": "description /?&é",
         "folder_id": "folder_id /?&é",
@@ -1273,6 +1335,11 @@
         "size_bytes": 7,
         "chunk_count": 7,
         "revision_number": 7,
+        "source_url": "source_url /?&é",
+        "last_fetched_at": "last_fetched_at /?&é",
+        "refresh_frequency": "off",
+        "next_refresh_at": "next_refresh_at /?&é",
+        "refresh_error": "refresh_error /?&é",
         "created_at": "created_at /?&é",
         "updated_at": "updated_at /?&é",
         "content": "content /?&é"
@@ -1302,6 +1369,11 @@
         "size_bytes": 7,
         "chunk_count": 7,
         "revision_number": 7,
+        "source_url": "source_url /?&é",
+        "last_fetched_at": "last_fetched_at /?&é",
+        "refresh_frequency": "off",
+        "next_refresh_at": "next_refresh_at /?&é",
+        "refresh_error": "refresh_error /?&é",
         "created_at": "created_at /?&é",
         "updated_at": "updated_at /?&é",
         "content": "content /?&é"
@@ -1317,6 +1389,7 @@
       "source": "content of source",
       "name": "name /?&é",
       "description": "description /?&é",
+      "refresh_frequency": "refresh_frequency /?&é",
       "folder_id": "folder_id /?&é"
     },
     "request": {
@@ -1327,6 +1400,7 @@
         "source": "content of source",
         "name": "name /?&é",
         "description": "description /?&é",
+        "refresh_frequency": "refresh_frequency /?&é",
         "folder_id": "folder_id /?&é"
       }
     },
@@ -1342,6 +1416,11 @@
         "size_bytes": 7,
         "chunk_count": 7,
         "revision_number": 7,
+        "source_url": "source_url /?&é",
+        "last_fetched_at": "last_fetched_at /?&é",
+        "refresh_frequency": "off",
+        "next_refresh_at": "next_refresh_at /?&é",
+        "refresh_error": "refresh_error /?&é",
         "created_at": "created_at /?&é",
         "updated_at": "updated_at /?&é",
         "content": "content /?&é"
@@ -1361,6 +1440,40 @@
     },
     "response": {
       "status": 204
+    }
+  },
+  {
+    "name": "agents.knowledge.sources.refresh",
+    "path_params": [
+      "source_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/knowledge-sources/source_id%20%2F%3F%26%C3%A9/refresh",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "knowledge_source_id": "knowledge_source_id /?&é",
+        "workspace_id": "workspace_id /?&é",
+        "name": "name /?&é",
+        "description": "description /?&é",
+        "folder_id": "folder_id /?&é",
+        "file_name": "file_name /?&é",
+        "size_bytes": 7,
+        "chunk_count": 7,
+        "revision_number": 7,
+        "source_url": "source_url /?&é",
+        "last_fetched_at": "last_fetched_at /?&é",
+        "refresh_frequency": "off",
+        "next_refresh_at": "next_refresh_at /?&é",
+        "refresh_error": "refresh_error /?&é",
+        "created_at": "created_at /?&é",
+        "updated_at": "updated_at /?&é",
+        "content": "content /?&é"
+      }
     }
   },
   {
@@ -4695,6 +4808,7 @@
           "key": null
         },
         "timezone": "timezone /?&é",
+        "resolved_timezone": "resolved_timezone /?&é",
         "start_at": "start_at /?&é",
         "status": "pending",
         "attempt_count": 7,

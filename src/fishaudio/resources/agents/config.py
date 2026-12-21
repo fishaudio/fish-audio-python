@@ -175,16 +175,16 @@ class AgentsConfigClient:
         Args:
             mode: What runs the agent's voice calls. pipeline, the default, chains
                 the agent's speech recognition (asr), language model (llm) and speech
-                model (voice.engine). realtime (preview) puts Fish Audio's realtime
-                voice model, realtime-1-mini, on the call. One model listens, takes
-                turns, writes the replies and speaks them in the agent's voice
-                (voice.voice_id), with the agent's prompt and tools. Under realtime the
-                agent keeps its llm, asr, voice.engine, voice.tts_model and turn-taking
-                settings. They do not act on a realtime call and run the agent's text
-                conversations, its tests and the calls the realtime model does not take.
-                It runs sessions in every language. A call it cannot take runs as
-                pipeline with the agent's text-to-speech model. Knowledge base documents
-                are not used on realtime calls.
+                model (voice.engine). realtime puts Fish Audio's realtime voice model,
+                realtime-1-mini, on the call. One model listens, takes turns, writes the
+                replies and speaks them in the agent's voice (voice.voice_id), with the
+                agent's prompt and tools. Under realtime the agent keeps its llm, asr,
+                voice.engine, voice.tts_model and turn-taking settings. They do not act
+                on a realtime call and run the agent's text conversations, its tests and
+                the calls the realtime model does not take. It runs sessions in every
+                language. A call it cannot take runs as pipeline with the agent's
+                text-to-speech model. Knowledge base documents are not used on realtime
+                calls.
             variables: Default values for the {{placeholders}} in the configured
                 text, used when the session supplies none (the map replaces as a whole),
                 and on_missing for a placeholder with neither: keep leaves it as written
@@ -364,16 +364,16 @@ class AsyncAgentsConfigClient:
         Args:
             mode: What runs the agent's voice calls. pipeline, the default, chains
                 the agent's speech recognition (asr), language model (llm) and speech
-                model (voice.engine). realtime (preview) puts Fish Audio's realtime
-                voice model, realtime-1-mini, on the call. One model listens, takes
-                turns, writes the replies and speaks them in the agent's voice
-                (voice.voice_id), with the agent's prompt and tools. Under realtime the
-                agent keeps its llm, asr, voice.engine, voice.tts_model and turn-taking
-                settings. They do not act on a realtime call and run the agent's text
-                conversations, its tests and the calls the realtime model does not take.
-                It runs sessions in every language. A call it cannot take runs as
-                pipeline with the agent's text-to-speech model. Knowledge base documents
-                are not used on realtime calls.
+                model (voice.engine). realtime puts Fish Audio's realtime voice model,
+                realtime-1-mini, on the call. One model listens, takes turns, writes the
+                replies and speaks them in the agent's voice (voice.voice_id), with the
+                agent's prompt and tools. Under realtime the agent keeps its llm, asr,
+                voice.engine, voice.tts_model and turn-taking settings. They do not act
+                on a realtime call and run the agent's text conversations, its tests and
+                the calls the realtime model does not take. It runs sessions in every
+                language. A call it cannot take runs as pipeline with the agent's
+                text-to-speech model. Knowledge base documents are not used on realtime
+                calls.
             variables: Default values for the {{placeholders}} in the configured
                 text, used when the session supplies none (the map replaces as a whole),
                 and on_missing for a placeholder with neither: keep leaves it as written

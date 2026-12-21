@@ -102,7 +102,7 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 76
+    assert len(sync) == 78
 
 
 def test_the_tags_match_the_tested_table() -> None:
@@ -112,7 +112,7 @@ def test_the_tags_match_the_tested_table() -> None:
         "billed": 3,
         "keyed": 2,
         "create": 7,
-        "update": 15,
+        "update": 17,
         "delete": 11,
         "other": 38,
     }
@@ -139,6 +139,15 @@ def test_the_campaign_and_do_not_call_tags() -> None:
         ("DELETE", "/v1/agent/do-not-call/{entry_id}"): "delete",
     }
     assert LOST[("POST", "/v1/agent/sessions/delete")].kind == "update"
+
+
+def test_the_data_retention_and_refresh_tags() -> None:
+    """Both sent twice against the live API: the second answer was the same."""
+    assert LOST[("PUT", "/v1/agent/agents/{agent_id}/data-retention")].kind == "update"
+    assert (
+        LOST[("POST", "/v1/agent/knowledge-sources/{source_id}/refresh")].kind
+        == "update"
+    )
 
 
 def test_an_operation_without_a_tag_gets_other() -> None:
