@@ -1283,7 +1283,7 @@ def _check_finite(body: Any) -> None:
 
 _NON_FINITE = (
     "The request body contains NaN or Infinity, which JSON cannot carry; "
-    "nothing was sent."
+    "this attempt was not sent."
 )
 
 

@@ -28,7 +28,7 @@ INF = float("inf")
 VALUES = [("NaN", NAN), ("Infinity", INF), ("-Infinity", -INF)]
 MESSAGE = (
     "The request body contains NaN or Infinity, which JSON cannot carry; "
-    "nothing was sent."
+    "this attempt was not sent."
 )
 
 
@@ -237,7 +237,7 @@ def test_json_that_httpx_does_not_send_is_not_checked(other: dict[str, Any]) -> 
 
 def test_a_retry_names_only_its_own_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
     """A value changed to NaN after the first attempt was sent: the second
-    attempt is refused before it is sent."""
+    attempt is refused, and the message does not say that nothing was sent."""
     monkeypatch.setattr(client_wrapper.time, "sleep", lambda _: None)
     variables = {"v": 1.0}
     bodies: list[bytes] = []
@@ -264,6 +264,7 @@ def test_a_retry_names_only_its_own_attempt(monkeypatch: pytest.MonkeyPatch) -> 
         )
     assert len(bodies) == 1
     assert str(info.value) == MESSAGE
+    assert "nothing was sent" not in str(info.value)
 
 
 # The body goes to httpx as json=, so the bytes sent are httpx's own for every
