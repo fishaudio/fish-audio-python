@@ -462,9 +462,15 @@ class _OwnEncoderClient(httpx.Client):
 def test_a_body_too_deep_for_json_is_left_to_httpx_or_the_supplied_client(
     is_async: bool,
 ) -> None:
-    """Too deep for json: httpx raises its own RecursionError, as on main, and
-    a supplied client that encodes the body itself still gets the call."""
-    body = _nested(1, 100_000)
+    """Too deep for json (how deep depends on the Python build): the SDK adds
+    no error of its own. The default client does what httpx does with the body,
+    as on main, and a supplied client that encodes the body itself still gets
+    the call."""
+    body = _nested(1, 1_000_000)
+    try:
+        expected: Any = httpx.Request("POST", "https://api.example", json=body).content
+    except RecursionError as error:
+        expected = type(error)
 
     async def call_async(client: AsyncFishAudio) -> None:
         await client.request("POST", "/v1/x", body=body)
@@ -472,14 +478,18 @@ def test_a_body_too_deep_for_json_is_left_to_httpx_or_the_supplied_client(
     def call_sync(client: FishAudio) -> None:
         client.request("POST", "/v1/x", body=body)
 
-    recorder = Recorder()
-    sync_client, async_client = _clients(recorder)
-    with pytest.raises(RecursionError):
-        if is_async:
-            asyncio.run(call_async(async_client))
-        else:
-            call_sync(sync_client)
-    assert recorder.bodies == []
+    if isinstance(expected, bytes):
+        sent = _run(is_async, call_async if is_async else call_sync).bodies
+        assert sent == [expected]
+    else:
+        recorder = Recorder()
+        sync_client, async_client = _clients(recorder)
+        with pytest.raises(expected):
+            if is_async:
+                asyncio.run(call_async(async_client))
+            else:
+                call_sync(sync_client)
+        assert recorder.bodies == []
 
     own = Recorder()
     FishAudio(
