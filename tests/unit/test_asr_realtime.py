@@ -1378,9 +1378,9 @@ class TestAsyncSession:
                     await stream.add_context(
                         [ASRContextItem(role="assistant", text="Hi.")]
                     )
-                    await stream.configure(
-                        results=ASRResults(drafts=True, speaker_turns=True)
-                    )
+                    # Left out, the setting is not sent; set, it is.
+                    await stream.configure(results=ASRResults(drafts=True))
+                    await stream.configure(results=ASRResults(speaker_turns=True))
                     await stream.finalize()
                     await stream.keepalive()
                     release.set()
@@ -1396,12 +1396,13 @@ class TestAsyncSession:
                 "items": [{"role": "assistant", "text": "Hi."}],
                 "reset_history": False,
             },
-            {"type": "configure", "results": {"drafts": True, "speaker_turns": True}},
+            {"type": "configure", "results": {"drafts": True}},
+            {"type": "configure", "results": {"speaker_turns": True}},
             {"type": "finalize"},
             {"type": "keepalive"},
             {"type": "audio_done"},
         ]
-        assert control[2]["results"]["speaker_turns"] is True
+        assert control[3]["results"]["speaker_turns"] is True
 
     async def test_recoverable_error_is_an_event_and_the_session_continues(self):
         def script(conn):
