@@ -567,6 +567,24 @@ class TestSyncTimestamps:
         assert (exc.value.status, exc.value.trace_id) == (200, "trace")
         assert (body.produced, body.closed) == (0, True)
 
+    def test_not_an_event_stream_whose_close_fails_still_raises_the_api_error(self):
+        class _CloseFails(_SyncBody):
+            def close(self):
+                super().close()
+                raise httpx.CloseError("close failed")
+
+        body = _CloseFails([b"<html>"])
+        headers = {"content-type": "text/html", "x-fish-trace-id": "trace"}
+        tts = _sync_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        for call in (tts.stream_with_timestamps, tts.convert_with_timestamps):
+            with pytest.raises(APIError) as exc:
+                call(text="Hello")
+            assert (type(exc.value), exc.value.status) == (APIError, 200)
+            assert exc.value.trace_id == "trace"
+            assert body.closed
+
     def test_not_an_event_stream_whose_body_cannot_be_decoded(self):
         body = _SyncBody([b"<html>login</html>"])
         headers = {
@@ -864,6 +882,26 @@ class TestAsyncTimestamps:
         assert time.monotonic() - started < 1
         assert (exc.value.status, exc.value.trace_id) == (200, "trace")
         assert (body.produced, body.closed) == (0, True)
+
+    async def test_not_an_event_stream_whose_close_fails_still_raises_the_api_error(
+        self,
+    ):
+        class _CloseFails(_AsyncBody):
+            async def aclose(self):
+                await super().aclose()
+                raise httpx.CloseError("close failed")
+
+        body = _CloseFails([b"<html>"])
+        headers = {"content-type": "text/html", "x-fish-trace-id": "trace"}
+        tts = _async_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        for call in (tts.stream_with_timestamps, tts.convert_with_timestamps):
+            with pytest.raises(APIError) as exc:
+                await call(text="Hello")
+            assert (type(exc.value), exc.value.status) == (APIError, 200)
+            assert exc.value.trace_id == "trace"
+            assert body.closed
 
     async def test_not_an_event_stream_whose_body_cannot_be_decoded(self):
         body = _AsyncBody([b"<html>login</html>"])

@@ -260,13 +260,17 @@ def _not_event_stream(response: httpx.Response) -> APIError:
 
 def _refuse_non_event_stream(response: httpx.Response) -> None:
     if not _is_event_stream(response):
-        response.close()
+        # A failed close must not replace the error.
+        with contextlib.suppress(Exception):
+            response.close()
         raise _not_event_stream(response)
 
 
 async def _arefuse_non_event_stream(response: httpx.Response) -> None:
     if not _is_event_stream(response):
-        await response.aclose()
+        # A failed close must not replace the error.
+        with contextlib.suppress(Exception):
+            await response.aclose()
         raise _not_event_stream(response)
 
 
