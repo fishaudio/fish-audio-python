@@ -860,7 +860,9 @@ class TestDataRetention:
             "PUT",
             "/v1/agent/agents/a/data-retention",
         )
-        assert json.loads(request.content) == {"hours": hours}
+        sent = json.loads(request.content)
+        assert sent == {"hours": hours}
+        assert type(sent["hours"]) is type(hours)
         assert result.hours == hours
         assert result.rescheduled_sessions == 0
 
@@ -889,7 +891,9 @@ class TestDataRetention:
     async def test_async_update_sends_none_and_zero_as_they_are(self, hours):
         api = API((200, {**RETENTION, "hours": hours, "rescheduled_sessions": 0}))
         result = await api.async_client().agents.data_retention.update("a", hours=hours)
-        assert json.loads(api.requests[0].content) == {"hours": hours}
+        sent = json.loads(api.requests[0].content)
+        assert sent == {"hours": hours}
+        assert type(sent["hours"]) is type(hours)
         assert type(result) is AgentDataRetentionUpdateResult
         assert result.hours == hours
 
@@ -981,56 +985,11 @@ class TestAWebPageSource:
                 TypeError,
                 "takes no file in name",
             ),
-            # (3) additional body fields refuse, remove or blank the URL
-            (
-                {"url": "https://example.com", "extra": {"source": b"hello"}},
-                TypeError,
-                "create_from_url takes no source; to upload a file use create",
-            ),
-            (
-                {"url": "https://example.com", "extra": {"source": "hello"}},
-                TypeError,
-                "create_from_url takes no source",
-            ),
-            (
-                {"url": "https://example.com", "extra": {"url": None}},
-                ValueError,
-                "url is required",
-            ),
-            (
-                {"url": "https://example.com", "extra": {"url": OMIT}},
-                ValueError,
-                "url is required",
-            ),
-            (
-                {"url": "https://example.com", "extra": {"url": "  "}},
-                ValueError,
-                "url is required",
-            ),
-            (
-                {"url": "https://example.com", "extra": {"url": ("a.md", b"x")}},
-                TypeError,
-                "takes no file in url",
-            ),
-            (
-                {"url": "https://example.com", "extra": {"x": io.BytesIO(b"x")}},
-                TypeError,
-                "takes no file in x",
-            ),
-            (
-                {"url": "https://example.com", "extra": {"x": [b"a", b"b"]}},
-                TypeError,
-                "takes no file in x",
-            ),
         ],
     )
     async def test_create_from_a_url_refuses_before_sending(
         self, is_async, arguments, error, message
     ):
-        arguments = dict(arguments)
-        extra = arguments.pop("extra", None)
-        if extra is not None:
-            arguments["request_options"] = RequestOptions(additional_body_params=extra)
         api = API((201, WEB_SOURCE))
         with pytest.raises(error, match=message):
             if is_async:
@@ -1039,6 +998,21 @@ class TestAWebPageSource:
             else:
                 api.client().agents.knowledge.sources.create_from_url(**arguments)
         assert api.requests == []
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_create_from_a_url_sends_additional_body_fields_as_given(
+        self, is_async
+    ):
+        # As on every other method: a caller who overrides fields owns the result.
+        api = API((201, WEB_SOURCE))
+        client = api.async_client() if is_async else api.client()
+        options = RequestOptions(additional_body_params={"url": " ", "source": "x"})
+        call = client.agents.knowledge.sources.create_from_url(
+            url="https://example.com", request_options=options
+        )
+        if is_async:
+            await call
+        assert _form_fields(api.requests[0]) == {"url": " ", "source": "x"}
 
     @pytest.mark.parametrize("is_async", [False, True])
     @pytest.mark.parametrize(
@@ -1121,6 +1095,17 @@ class TestAWebPageSource:
         with pytest.raises(ServerError):
             sources.refresh("s", request_options=RequestOptions(max_retries=5))
         assert len(api.requests) == 2
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_refresh_is_not_sent_again_after_a_503(self, is_async):
+        api = API(503, (200, WEB_SOURCE))
+        client = api.async_client() if is_async else api.client()
+        options = RequestOptions(max_retries=5)
+        with pytest.raises(ServerError):
+            call = client.agents.knowledge.sources.refresh("s", request_options=options)
+            if is_async:
+                await call
+        assert len(api.requests) == 1
 
     def test_refreshing_a_file_source_is_a_400(self):
         body = {

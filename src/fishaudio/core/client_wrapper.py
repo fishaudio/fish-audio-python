@@ -1282,14 +1282,15 @@ def _check_only(
     only: Only,
     form: Optional[Mapping[str, Any]],
     files: Optional[Mapping[str, Any]],
-    request_options: Optional[RequestOptions],
 ) -> None:
-    """Refuse, before any attempt, a call of a method with ``only`` whose
-    fields, with the additional body fields of ``request_options`` over them,
-    leave out a required field, send a refused one or send a file."""
+    """Refuse, before any attempt, a call of a method with ``only`` whose typed
+    fields leave out a required field, send a refused one or send a file.
+
+    Only the method's own arguments are checked. The additional body fields
+    of ``RequestOptions`` are sent as on every other method: a caller who
+    overrides fields owns the result."""
     name, instead = _ONLY_CALLS.get((method.upper(), operation), ("This call", ""))
-    extra = request_options.additional_body_params if request_options else None
-    fields = _given({**(form or {}), **(files or {}), **(extra or {})}, none=False)
+    fields = _given({**(form or {}), **(files or {})}, none=False)
     for field in only.get("require", ()):
         value = fields.get(field)
         if value is None or (isinstance(value, str) and not value.strip()):
@@ -1684,8 +1685,9 @@ class ClientWrapper(BaseClientWrapper):
                 24 hours. If the SDK generated the key for that call, or the
                 write is unknown, it says to check before retrying.
                 Other writes keep their tag's advice regardless of the key.
-            only: For one method of a shared endpoint (``Only``): checked
-                with the additional body fields, before any attempt
+            only: For one method of a shared endpoint (``Only``): its own
+                fields are checked before any attempt; additional body
+                fields are not
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1694,7 +1696,7 @@ class ClientWrapper(BaseClientWrapper):
         options = as_request_options(request_options)
         operation = path
         if only is not None:
-            _check_only(method, operation, only, form, files, options)
+            _check_only(method, operation, only, form, files)
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
@@ -1925,8 +1927,9 @@ class AsyncClientWrapper(BaseClientWrapper):
                 24 hours. If the SDK generated the key for that call, or the
                 write is unknown, it says to check before retrying.
                 Other writes keep their tag's advice regardless of the key.
-            only: For one method of a shared endpoint (``Only``): checked
-                with the additional body fields, before any attempt
+            only: For one method of a shared endpoint (``Only``): its own
+                fields are checked before any attempt; additional body
+                fields are not
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1935,7 +1938,7 @@ class AsyncClientWrapper(BaseClientWrapper):
         options = as_request_options(request_options)
         operation = path
         if only is not None:
-            _check_only(method, operation, only, form, files, options)
+            _check_only(method, operation, only, form, files)
         path, kwargs = self._prepare_send(
             path,
             path_params=path_params,
