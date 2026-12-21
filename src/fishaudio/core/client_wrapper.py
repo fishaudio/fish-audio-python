@@ -3,6 +3,7 @@
 import codecs
 import contextlib
 import copy
+import math
 import os
 import platform
 import re
@@ -1107,6 +1108,9 @@ class BaseClientWrapper:
                 elif isinstance(files, list):
                     kwargs["files"] = [f for f in files if f[0] not in extra]
 
+        if "json" in kwargs:
+            _check_finite(kwargs["json"], "")
+
         if kwargs.get("files") in ({}, []):
             # Without a file httpx would send the form urlencoded, so its fields
             # become parts without a file name, which is the same multipart form.
@@ -1249,6 +1253,27 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
         for name, value in (values or {}).items()
         if value is not OMIT and (none or value is not None)
     }
+
+
+def _check_finite(value: Any, path: str) -> None:
+    """Refuse NaN and Infinity anywhere in a JSON body, before it is sent.
+
+    httpx 0.28 refuses them without naming the field; httpx 0.27 sends the
+    tokens NaN and Infinity, which are not JSON. ``path`` names the field, such
+    as ``tools[1].limits``; "" is the whole body.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        shown = "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
+        raise ValueError(
+            f"{path or 'The body'} is {shown}; a JSON body cannot hold NaN or "
+            "Infinity. Nothing was sent."
+        )
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            _check_finite(item, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _check_finite(item, f"{path}[{index}]")
 
 
 def _field_text(value: Any) -> Union[str, bytes]:
