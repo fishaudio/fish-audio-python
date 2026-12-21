@@ -34,7 +34,7 @@ class TestAgentsIntegration:
 
     def test_a_web_page_source_is_refreshed(self, client):
         sources = client.agents.knowledge.sources
-        source = sources.create(url="https://example.com")
+        source = sources.create_from_url(url="https://example.com")
         try:
             assert source.source_url == "https://example.com"
             assert source.refresh_frequency == "off"

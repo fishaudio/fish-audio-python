@@ -30,6 +30,8 @@ from fishaudio.core.client_wrapper import _shown_location
 from fishaudio.core.models import json_object
 from fishaudio.types.agents import (
     AgentBackgroundSoundPreview,
+    AgentDataRetention,
+    AgentDataRetentionPolicy,
     AgentDataRetentionUpdateResult,
     AgentDisclosureClip,
     AgentKnowledgeSourceSnapshot,
@@ -883,7 +885,7 @@ class TestDataRetention:
 class TestAWebPageSource:
     def test_create_from_a_url_sends_a_multipart_form_without_a_file(self):
         api = API((201, WEB_SOURCE))
-        source = api.client().agents.knowledge.sources.create(
+        source = api.client().agents.knowledge.sources.create_from_url(
             url="https://example.com", refresh_frequency="daily"
         )
         request = api.requests[0]
@@ -898,7 +900,7 @@ class TestAWebPageSource:
 
     async def test_async_create_from_a_url_sends_no_file(self):
         api = API((201, WEB_SOURCE))
-        source = await api.async_client().agents.knowledge.sources.create(
+        source = await api.async_client().agents.knowledge.sources.create_from_url(
             url="https://example.com", refresh_frequency="daily"
         )
         request = api.requests[0]
@@ -909,6 +911,45 @@ class TestAWebPageSource:
         assert b'name="source"' not in request.content
         assert type(source) is KnowledgeSource
         assert source.source_url == "https://example.com"
+
+    def test_create_still_needs_a_file(self):
+        api = API((201, WEB_SOURCE))
+        with pytest.raises(TypeError, match="'source'"):
+            api.client().agents.knowledge.sources.create(name="n")  # type: ignore[call-arg]
+        assert api.requests == []
+
+    async def test_async_create_still_needs_a_file(self):
+        api = API((201, WEB_SOURCE))
+        with pytest.raises(TypeError, match="'source'"):
+            await api.async_client().agents.knowledge.sources.create(name="n")  # type: ignore[call-arg]
+        assert api.requests == []
+
+    def test_update_sets_the_refresh_frequency_without_a_file(self):
+        api = API((200, WEB_SOURCE))
+        api.client().agents.knowledge.sources.update("s", refresh_frequency="weekly")
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "PATCH",
+            "/v1/agent/knowledge-sources/s",
+        )
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="refresh_frequency"\r\n\r\nweekly' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
+
+    async def test_async_update_sets_the_refresh_frequency_without_a_file(self):
+        api = API((200, WEB_SOURCE))
+        sources = api.async_client().agents.knowledge.sources
+        await sources.update("s", refresh_frequency="weekly")
+        request = api.requests[0]
+        assert (request.method, request.url.path) == (
+            "PATCH",
+            "/v1/agent/knowledge-sources/s",
+        )
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="refresh_frequency"\r\n\r\nweekly' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
 
     def test_refresh_posts_nothing_and_is_sent_once(self):
         api = API((200, WEB_SOURCE), 503)
@@ -940,6 +981,25 @@ class TestAWebPageSource:
         (CampaignContact, {"resolved_timezone"}),
         (CampaignContactSummary, {"resolved_timezone"}),
         (AgentKnowledgeSourceSnapshot, {"follows_latest"}),
+        (
+            KnowledgeSource,
+            {
+                "source_url",
+                "last_fetched_at",
+                "refresh_frequency",
+                "next_refresh_at",
+                "refresh_error",
+            },
+        ),
+        (
+            AgentDataRetentionPolicy,
+            {"zero_data_retention", "default_hours", "min_hours", "max_hours"},
+        ),
+        (AgentDataRetention, {"agent_id", "hours", "effective_hours", "policy"}),
+        (
+            AgentDataRetentionUpdateResult,
+            {"agent_id", "hours", "effective_hours", "policy", "rescheduled_sessions"},
+        ),
         (
             KnowledgeSourceSummary,
             {

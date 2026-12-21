@@ -527,8 +527,8 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | Create, rename, copy or delete an agent | `create`, `update`, `clone`, `delete`; `templates` to start from a ready one |
 | Change its prompt, voice, model or other settings | `config.update` (the draft), `llm_models.list`, `background_sounds`, `disclosure_clips` |
 | Put the draft live, see what is live, go back | `publish`, `versions`, `deployments.list` |
-| Give it documents to answer from | `knowledge.sources`, `knowledge.folders` |
-| Give it a web page to answer from, read again on demand or daily or weekly | `knowledge.sources.create(url=..., refresh_frequency=...)`, `knowledge.sources.refresh` |
+| Give it documents to answer from | `knowledge.sources.create(source=...)` for a file, `knowledge.folders` |
+| Give it a web page to answer from, read again on demand or daily or weekly | `knowledge.sources.create_from_url(url=..., refresh_frequency=...)`, `knowledge.sources.refresh` |
 | Set how long its conversations are kept | `data_retention.get`, `data_retention.update(agent_id, hours=...)` (`0` deletes after each call, `None` follows the team default) |
 | Let it call your server or another service | `tools`, `integrations` |
 | Test it | `tests`, `tests.batches`, `tests.runs`, `tests.folders`, `tests.settings`, `tests.tools` |

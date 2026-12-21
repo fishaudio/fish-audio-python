@@ -102,7 +102,7 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 78
+    assert len(sync) == 79
 
 
 def test_the_tags_match_the_tested_table() -> None:
