@@ -840,9 +840,13 @@ def _form_fields(request: httpx.Request) -> dict[str, str]:
 
 
 class TestDataRetention:
-    def test_get_is_a_read_and_keeps_unset_hours_as_none(self):
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_get_is_a_read_and_keeps_unset_hours_as_none(self, is_async):
         api = API(503, (200, RETENTION))
-        retention = api.client().agents.data_retention.get("a")
+        client = api.async_client() if is_async else api.client()
+        retention = client.agents.data_retention.get("a")
+        if is_async:
+            retention = await retention
         assert [(r.method, r.url.path) for r in api.requests] == [
             ("GET", "/v1/agent/agents/a/data-retention")
         ] * 2
@@ -866,13 +870,20 @@ class TestDataRetention:
         assert result.hours == hours
         assert result.rescheduled_sessions == 0
 
-    def test_update_is_sent_once(self):
-        api = API(503)
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_update_is_sent_once(self, is_async):
+        api = API(503, (200, {**RETENTION, "hours": 24, "rescheduled_sessions": 0}))
+        client = api.async_client() if is_async else api.client()
+        options = RequestOptions(max_retries=5)
         with pytest.raises(ServerError):
-            api.client().agents.data_retention.update(
-                "a", hours=24, request_options=RequestOptions(max_retries=5)
+            call = client.agents.data_retention.update(
+                "a", hours=24, request_options=options
             )
-        assert len(api.requests) == 1
+            if is_async:
+                await call
+        assert [(r.method, r.url.path) for r in api.requests] == [
+            ("PUT", "/v1/agent/agents/a/data-retention")
+        ]
 
     def test_hours_outside_the_policy_is_a_422(self):
         body = {
