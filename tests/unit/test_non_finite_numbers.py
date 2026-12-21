@@ -225,6 +225,11 @@ def test_a_non_finite_key_is_refused(is_async: bool, shown: str, key: float) -> 
     assert message == f"rates has a key that is {shown}{TAIL}"
 
 
+class _Key:
+    def __str__(self) -> str:
+        return "a key"
+
+
 @pytest.mark.parametrize(
     ("body", "path"),
     [
@@ -233,6 +238,8 @@ def test_a_non_finite_key_is_refused(is_async: bool, shown: str, key: float) -> 
         ({"": NAN}, '[""]'),
         ({"a": {"x y": [NAN]}}, 'a["x y"][0]'),
         ({1: NAN}, '["1"]'),
+        # A key json cannot write is shown as text.
+        ({_Key(): NAN}, '["a key"]'),
     ],
 )
 def test_a_key_that_is_not_a_plain_name_is_quoted(
