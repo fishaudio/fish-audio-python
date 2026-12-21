@@ -107,7 +107,7 @@ EAGER_SPEAKERS = {
     "turn_index": 1,
     "text": SPEAKER_TEXT,
     "speaker_turns": [
-        {"speaker": "speaker:0", "text": "Hi.", "confidence": 0.91, "new": False},
+        {"speaker": "speaker:0", "text": "Hi.", "confidence": 0.0, "new": False},
         {"speaker": "speaker:1", "text": "Hello.", "new": False},
     ],
 }
@@ -189,7 +189,7 @@ def assert_speaker_turn_events(events):
     first = committed.speaker_turns[0]
     assert (first.start, first.end, first.confidence) == (0.0, 0.62, 0.0)
     assert first.start is not None and first.confidence is not None
-    assert eager.speaker_turns[0].confidence == 0.91
+    assert eager.speaker_turns[0].confidence == 0.0
 
 
 def open_ended_script(conn):
@@ -588,7 +588,7 @@ class TestDecoding:
         ]
         assert eager.speaker_turns == [
             ASREagerSpeakerTurn(
-                speaker="speaker:0", text="Hi.", confidence=0.91, new=False
+                speaker="speaker:0", text="Hi.", confidence=0.0, new=False
             ),
             ASREagerSpeakerTurn(speaker="speaker:1", text="Hello.", new=False),
         ]
@@ -647,8 +647,42 @@ class TestDecoding:
         ):
             assert decode_event(ormsgpack.packb(message)).speaker_turns is None
         # Text without speaker tags gives an empty list, which is not None.
-        event = decode_event(ormsgpack.packb({**COMMITTED, "speaker_turns": []}))
-        assert event.speaker_turns == []
+        for message in (DRAFT, EAGER_SPEAKERS, COMMITTED):
+            event = decode_event(ormsgpack.packb({**message, "speaker_turns": []}))
+            assert event.speaker_turns == []
+
+    @pytest.mark.parametrize(
+        "message, entry",
+        [
+            (DRAFT_SPEAKERS, {"speaker": "speaker:2", "confidence": 0.42, "new": True}),
+            (
+                EAGER_SPEAKERS,
+                {
+                    "speaker": "speaker:2",
+                    "text": "Bye.",
+                    "confidence": 0.42,
+                    "new": True,
+                },
+            ),
+            (
+                COMMITTED_SPEAKERS,
+                {
+                    "speaker": "speaker:2",
+                    "text": "Bye.",
+                    "start": 2.5,
+                    "end": 2.75,
+                    "confidence": 0.42,
+                    "new": True,
+                },
+            ),
+        ],
+        ids=lambda value: value["type"] if "type" in value else "",
+    )
+    def test_a_first_appearance_arrives_as_sent(self, message, entry):
+        # new=True and a nonzero confidence on each of the three events.
+        event = decode_event(ormsgpack.packb({**message, "speaker_turns": [entry]}))
+        assert [t.model_dump(exclude_none=True) for t in event.speaker_turns] == [entry]
+        assert event.speaker_turns[0].new is True
 
     def test_speaker_turns_setting_is_sent_only_when_set(self):
         def results_sent(results):
@@ -656,8 +690,9 @@ class TestDecoding:
             return ormsgpack.unpackb(encode_config(config)).get("results")
 
         assert results_sent(ASRResults()) == {}
-        assert results_sent(ASRResults(speaker_turns=True)) == {"speaker_turns": True}
-        assert results_sent(ASRResults(speaker_turns=False)) == {"speaker_turns": False}
+        # `is`, since 1 == True: the wire value must be a boolean.
+        assert results_sent(ASRResults(speaker_turns=True))["speaker_turns"] is True
+        assert results_sent(ASRResults(speaker_turns=False))["speaker_turns"] is False
 
     @pytest.mark.parametrize(
         "message",
@@ -806,6 +841,7 @@ class TestSyncSession:
             {"type": "keepalive"},
             {"type": "audio_done"},
         ]
+        assert control[2]["results"]["speaker_turns"] is False
 
     def test_unknown_messages_are_skipped(self):
         def script(conn):
@@ -1112,6 +1148,7 @@ class TestSyncSession:
             )
         conn = server.stop()
         assert conn.received[0]["results"] == {"speaker_turns": True}
+        assert conn.received[0]["results"]["speaker_turns"] is True
         assert_speaker_turn_events(events)
 
     def test_early_exit_stops_the_sender_and_closes_the_audio_generator(self):
@@ -1364,6 +1401,7 @@ class TestAsyncSession:
             {"type": "keepalive"},
             {"type": "audio_done"},
         ]
+        assert control[2]["results"]["speaker_turns"] is True
 
     async def test_recoverable_error_is_an_event_and_the_session_continues(self):
         def script(conn):
@@ -1544,6 +1582,7 @@ class TestAsyncSession:
             ]
             conn = await astop(server)
         assert conn.received[0]["results"] == {"speaker_turns": True}
+        assert conn.received[0]["results"]["speaker_turns"] is True
         assert_speaker_turn_events(events)
 
     async def test_closing_closes_the_audio_generator(self):

@@ -325,7 +325,7 @@ Four more options are `transcribe-stream-2` only:
 
 A field you do not pass is not sent. `session_started` shows the settings in effect, and its `config["model"]` is the model serving the session: the API serves a model name it does not know with `transcribe-stream-1`, without an error. When that happens, the SDK emits a `UserWarning` that names both.
 
-On both models, `config=ASRRealtimeConfig(results=ASRResults(speaker_turns=True))` adds a `speaker_turns` list to `draft`, `eager_end_of_turn` and `committed` events: one entry per speaker tag in the text, in order, with `speaker` (such as `"speaker:0"`), `new` (the first time that speaker appears in the session) and `confidence` when scored. On `eager_end_of_turn` and `committed` each entry also has that speaker's `text`, and on `committed` with `ASRResults(ignore_timestamps=False)` its `start` and `end` in seconds when words fall in that part. The list is left out when `diarize=False` and on a degraded `committed`.
+On both models, `config=ASRRealtimeConfig(results=ASRResults(speaker_turns=True))` adds a `speaker_turns` list to `draft`, `eager_end_of_turn` and `committed` events: one entry per speaker tag in the text, in order, with `speaker` (such as `"speaker:0"`), `new` (the first time that speaker appears in the session) and `confidence` when scored. On `eager_end_of_turn` and `committed` each entry also has that speaker's `text`, and on `committed`, with `ASRResults(speaker_turns=True, ignore_timestamps=False)`, its `start` and `end` in seconds when words fall in that part. The list is left out when `diarize=False` and on a degraded `committed`.
 
 <!-- example: continues -->
 ```python
