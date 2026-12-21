@@ -3,6 +3,7 @@
 import codecs
 import contextlib
 import copy
+import json
 import math
 import os
 import platform
@@ -1108,9 +1109,6 @@ class BaseClientWrapper:
                 elif isinstance(files, list):
                     kwargs["files"] = [f for f in files if f[0] not in extra]
 
-        if "json" in kwargs:
-            _check_finite(kwargs["json"], "")
-
         if kwargs.get("files") in ({}, []):
             # Without a file httpx would send the form urlencoded, so its fields
             # become parts without a file name, which is the same multipart form.
@@ -1132,6 +1130,9 @@ class BaseClientWrapper:
                 del kwargs["files"]
                 kwargs.pop("data", None)
                 kwargs["content"] = f"--{boundary}--\r\n".encode()
+
+        if _sends_json(kwargs):
+            _check_finite(kwargs["json"])
 
     def _lost_note(
         self,
@@ -1255,25 +1256,70 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
     }
 
 
-def _check_finite(value: Any, path: str) -> None:
+def _sends_json(kwargs: Mapping[str, Any]) -> bool:
+    """Whether httpx sends ``kwargs["json"]``: it does only without content,
+    files and form fields."""
+    data = kwargs.get("data")
+    return (
+        kwargs.get("json") is not None
+        and kwargs.get("content") is None
+        and not kwargs.get("files")
+        and (data is None or (isinstance(data, Mapping) and not data))
+    )
+
+
+def _check_finite(body: Any) -> None:
     """Refuse NaN and Infinity anywhere in a JSON body, before it is sent.
 
     httpx 0.28 refuses them without naming the field; httpx 0.27 sends the
-    tokens NaN and Infinity, which are not JSON. ``path`` names the field, such
-    as ``tools[1].limits``; "" is the whole body.
+    tokens NaN and Infinity, which are not JSON. Walked as ``json.dumps`` walks
+    it, without recursion; a cycle is left to ``json.dumps``, which refuses it
+    as before. The error names the field, such as ``tools[1].limits``.
     """
-    if isinstance(value, float) and not math.isfinite(value):
-        shown = "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
-        raise ValueError(
-            f"{path or 'The body'} is {shown}; a JSON body cannot hold NaN or "
-            "Infinity. Nothing was sent."
-        )
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            _check_finite(item, f"{path}.{key}" if path else str(key))
-    elif isinstance(value, (list, tuple)):
-        for index, item in enumerate(value):
-            _check_finite(item, f"{path}[{index}]")
+    work: list[tuple[Any, Optional[str]]] = [(body, "")]
+    active: set[int] = set()
+    while work:
+        value, path = work.pop()
+        if path is None:
+            active.discard(value)
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
+            raise _non_finite(f"{path or 'The body'} is", value)
+        if not isinstance(value, (dict, list, tuple)) or id(value) in active:
+            continue
+        active.add(id(value))
+        work.append((id(value), None))
+        if isinstance(value, dict):
+            children = []
+            for key, item in value.items():
+                if isinstance(key, float) and not math.isfinite(key):
+                    raise _non_finite(f"{path or 'The body'} has a key that is", key)
+                children.append((item, _field_path(path, key)))
+        else:
+            children = [(item, f"{path}[{i}]") for i, item in enumerate(value)]
+        work.extend(reversed(children))
+
+
+def _non_finite(subject: str, value: float) -> ValueError:
+    shown = "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
+    # Checked for each attempt: an earlier attempt of this call may have been sent.
+    return ValueError(
+        f"{subject} {shown}; a JSON body cannot hold NaN or Infinity. "
+        "This attempt was not sent."
+    )
+
+
+def _field_path(parent: str, key: Any) -> str:
+    """``parent.key``; a key that is not a plain name is quoted, as in
+    ``parent["a.b"]``, and a key that is not a string is shown as JSON sends it."""
+    if not isinstance(key, str):
+        try:
+            key = json.dumps(key)
+        except (TypeError, ValueError):
+            key = str(key)
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        return f"{parent}[{json.dumps(key, ensure_ascii=False)}]"
+    return f"{parent}.{key}" if parent else key
 
 
 def _field_text(value: Any) -> Union[str, bytes]:

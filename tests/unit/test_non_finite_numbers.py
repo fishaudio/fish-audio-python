@@ -2,8 +2,8 @@
 
 httpx 0.27 sends the tokens NaN and Infinity, which are not JSON; httpx 0.28
 raises a ValueError that does not name the field. The SDK refuses such a body
-with a ValueError that names the field, on any httpx version, and sends
-nothing. An explicit None is still sent as null.
+with a ValueError that names the field, on any httpx version, and does not
+send that attempt. An explicit None is still sent as null.
 """
 
 from __future__ import annotations
@@ -16,11 +16,12 @@ import httpx
 import pytest
 
 from fishaudio import AsyncFishAudio, FishAudio, RequestOptions
+from fishaudio.core import client_wrapper
 
 NAN = float("nan")
 INF = float("inf")
 VALUES = [("NaN", NAN), ("Infinity", INF), ("-Infinity", -INF)]
-TAIL = "; a JSON body cannot hold NaN or Infinity. Nothing was sent."
+TAIL = "; a JSON body cannot hold NaN or Infinity. This attempt was not sent."
 
 
 class Recorder:
@@ -175,3 +176,108 @@ def test_normal_numbers_are_sent_unchanged(is_async: bool) -> None:
 
     recorder = _run(is_async, call_async if is_async else call_sync)
     assert [json.loads(b) for b in recorder.bodies] == [{"max_concurrency": 3}, body]
+
+
+def _body_refused(is_async: bool, body: Any) -> str:
+    async def call_async(client: AsyncFishAudio) -> None:
+        await client.request("POST", "/v1/x", body=body)
+
+    def call_sync(client: FishAudio) -> None:
+        client.request("POST", "/v1/x", body=body)
+
+    return _refused(is_async, call_async if is_async else call_sync)
+
+
+def _nested(value: Any, depth: int) -> Any:
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_a_deep_body_is_sent_and_checked_as_before(is_async: bool) -> None:
+    body = _nested(1, 1100)
+
+    async def call_async(client: AsyncFishAudio) -> None:
+        await client.request("POST", "/v1/x", body=body)
+
+    def call_sync(client: FishAudio) -> None:
+        client.request("POST", "/v1/x", body=body)
+
+    recorder = _run(is_async, call_async if is_async else call_sync)
+    assert recorder.bodies == [b"[" * 1100 + b"1" + b"]" * 1100]
+    message = _body_refused(is_async, _nested(NAN, 1100))
+    assert message == f"{'[0]' * 1100} is NaN{TAIL}"
+
+
+def test_a_cycle_is_refused_by_json_as_before(is_async: bool) -> None:
+    body: list[Any] = [1]
+    body.append(body)
+    assert _body_refused(is_async, {"a": body}) == "Circular reference detected"
+
+
+@pytest.mark.parametrize(("shown", "key"), VALUES)
+def test_a_non_finite_key_is_refused(is_async: bool, shown: str, key: float) -> None:
+    message = _body_refused(is_async, {"rates": {key: 1}})
+    assert message == f"rates has a key that is {shown}{TAIL}"
+
+
+@pytest.mark.parametrize(
+    ("body", "path"),
+    [
+        ({"a.b": NAN}, '["a.b"]'),
+        ({"a": {"b": NAN}}, "a.b"),
+        ({"": NAN}, '[""]'),
+        ({"a": {"x y": [NAN]}}, 'a["x y"][0]'),
+        ({1: NAN}, '["1"]'),
+    ],
+)
+def test_a_key_that_is_not_a_plain_name_is_quoted(
+    is_async: bool, body: Any, path: str
+) -> None:
+    assert _body_refused(is_async, body) == f"{path} is NaN{TAIL}"
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"data": {"a": "yes"}}, {"content": b"raw"}, {"files": {"f": b"x"}}],
+    ids=["data", "content", "files"],
+)
+def test_json_that_httpx_does_not_send_is_not_checked(other: dict[str, Any]) -> None:
+    """``ClientWrapper.request`` passes httpx arguments on; with a form or
+    content httpx leaves ``json`` out, so it is not checked."""
+    recorder = Recorder()
+    sync_client, _ = _clients(recorder)
+    sync_client._client_wrapper.request("POST", "/v1/x", json={"n": INF}, **other)
+    assert len(recorder.bodies) == 1
+    assert b"Infinity" not in recorder.bodies[0]
+
+
+def test_a_retry_names_only_its_own_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A value changed to NaN after the first attempt was sent: the second
+    attempt is refused, and the message does not say that nothing was sent."""
+    monkeypatch.setattr(client_wrapper.time, "sleep", lambda _: None)
+    variables = {"v": 1.0}
+    bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        variables["v"] = NAN
+        return httpx.Response(503, json={"detail": "busy"})
+
+    client = FishAudio(
+        api_key="k",
+        httpx_client=httpx.Client(
+            base_url="https://api.example", transport=httpx.MockTransport(handler)
+        ),
+    )
+    with pytest.raises(ValueError) as info:
+        client.agents.campaigns.create(
+            name="n",
+            agent_id="a",
+            phone_number_ids=["p"],
+            calling_hours={},  # type: ignore[typeddict-item]
+            default_dynamic_variables=variables,
+            request_options=RequestOptions(max_retries=1),
+        )
+    assert len(bodies) == 1
+    assert str(info.value) == f"default_dynamic_variables.v is NaN{TAIL}"
