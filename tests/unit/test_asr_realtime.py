@@ -86,34 +86,35 @@ COMMITTED = {
     "turn_kind": "user",
 }
 # A two-speaker turn with results.speaker_turns, as the docs give each message.
-# speaker:0 spoke in an earlier turn (new is False), speaker:1 is new; speaker:0
-# starts at 0.0 and its confidence on eager and committed is 0.0.
+# speaker:0 spoke in turn 0, so new is False; speaker:1 first appears in this
+# draft (new is True) and is not new on the eager and committed after it.
+# speaker:0 starts at 0.0; zero and nonzero confidences are mixed.
 SPEAKER_TEXT = "<|speaker:0|> Hi. <|speaker:1|> Hello."
 DRAFT_SPEAKERS = {
     "type": "draft",
     "seq": 2,
-    "turn_index": 0,
+    "turn_index": 1,
     "text": SPEAKER_TEXT,
     "settled_text": "",
     "speaker_turns": [
-        {"speaker": "speaker:0", "confidence": 0.91, "new": False},
+        {"speaker": "speaker:0", "confidence": 0.0, "new": False},
         {"speaker": "speaker:1", "new": True},
     ],
 }
 EAGER_SPEAKERS = {
     "type": "eager_end_of_turn",
     "seq": 3,
-    "turn_index": 0,
+    "turn_index": 1,
     "text": SPEAKER_TEXT,
     "speaker_turns": [
-        {"speaker": "speaker:0", "text": "Hi.", "confidence": 0.0, "new": False},
-        {"speaker": "speaker:1", "text": "Hello.", "new": True},
+        {"speaker": "speaker:0", "text": "Hi.", "confidence": 0.91, "new": False},
+        {"speaker": "speaker:1", "text": "Hello.", "new": False},
     ],
 }
 COMMITTED_SPEAKERS = {
     "type": "committed",
     "seq": 4,
-    "turn_index": 0,
+    "turn_index": 1,
     "text": SPEAKER_TEXT,
     "speaker_turns": [
         {
@@ -124,7 +125,7 @@ COMMITTED_SPEAKERS = {
             "confidence": 0.0,
             "new": False,
         },
-        {"speaker": "speaker:1", "text": "Hello.", "new": True},
+        {"speaker": "speaker:1", "text": "Hello.", "new": False},
     ],
 }
 SESSION_DONE = {
@@ -163,7 +164,12 @@ def speaker_turns_script(conn):
     conn.recv()
     conn.send(SESSION_STARTED)
     conn.recv_until("audio_done")
-    for message in (DRAFT_SPEAKERS, EAGER_SPEAKERS, COMMITTED_SPEAKERS, SESSION_DONE):
+    for message in (
+        DRAFT_SPEAKERS,
+        EAGER_SPEAKERS,
+        COMMITTED_SPEAKERS,
+        {**SESSION_DONE, "seq": 5},
+    ):
         conn.send(message)
     conn.close(1000, "done")
 
@@ -178,12 +184,12 @@ def assert_speaker_turn_events(events):
     assert [type(t) for t in draft.speaker_turns] == [ASRDraftSpeakerTurn] * 2
     assert [t.text for t in eager.speaker_turns] == ["Hi.", "Hello."]
     assert isinstance(committed.speaker_turns[0], ASRCommittedSpeakerTurn)
-    for event in (draft, eager, committed):
-        assert [t.new for t in event.speaker_turns] == [False, True]
+    assert [t.new for t in draft.speaker_turns] == [False, True]
+    assert [t.new for t in committed.speaker_turns] == [False, False]
     first = committed.speaker_turns[0]
     assert (first.start, first.end, first.confidence) == (0.0, 0.62, 0.0)
     assert first.start is not None and first.confidence is not None
-    assert eager.speaker_turns[0].confidence == 0.0
+    assert eager.speaker_turns[0].confidence == 0.91
 
 
 def open_ended_script(conn):
@@ -577,14 +583,14 @@ class TestDecoding:
         committed = decode_event(ormsgpack.packb(COMMITTED_SPEAKERS))
 
         assert draft.speaker_turns == [
-            ASRDraftSpeakerTurn(speaker="speaker:0", confidence=0.91, new=False),
+            ASRDraftSpeakerTurn(speaker="speaker:0", confidence=0.0, new=False),
             ASRDraftSpeakerTurn(speaker="speaker:1", new=True),
         ]
         assert eager.speaker_turns == [
             ASREagerSpeakerTurn(
-                speaker="speaker:0", text="Hi.", confidence=0.0, new=False
+                speaker="speaker:0", text="Hi.", confidence=0.91, new=False
             ),
-            ASREagerSpeakerTurn(speaker="speaker:1", text="Hello.", new=True),
+            ASREagerSpeakerTurn(speaker="speaker:1", text="Hello.", new=False),
         ]
         assert committed.speaker_turns == [
             ASRCommittedSpeakerTurn(
@@ -595,16 +601,34 @@ class TestDecoding:
                 confidence=0.0,
                 new=False,
             ),
-            ASRCommittedSpeakerTurn(speaker="speaker:1", text="Hello.", new=True),
+            ASRCommittedSpeakerTurn(speaker="speaker:1", text="Hello.", new=False),
         ]
-        # The values themselves, not only equal models: a returning speaker's
-        # new is False, and a zero start or confidence stays 0.0.
-        for event in (draft, eager, committed):
-            assert [t.new for t in event.speaker_turns] == [False, True]
+        # The values as sent, not only equal models (a model-level change
+        # would change both sides): nothing renamed, dropped or rescaled; a
+        # zero start or confidence stays 0.0; new is kept as sent.
+        for event, message in (
+            (draft, DRAFT_SPEAKERS),
+            (eager, EAGER_SPEAKERS),
+            (committed, COMMITTED_SPEAKERS),
+        ):
+            sent = [t.model_dump(exclude_none=True) for t in event.speaker_turns]
+            assert sent == message["speaker_turns"]
+        assert [t.new for t in draft.speaker_turns] == [False, True]
         first = committed.speaker_turns[0]
-        assert (first.start, first.confidence) == (0.0, 0.0)
         assert first.start is not None and first.confidence is not None
-        assert draft.speaker_turns[0].confidence == 0.91
+        # Nonzero, distinct timings and confidence arrive as sent.
+        timed = {
+            "speaker": "speaker:1",
+            "text": "Hello.",
+            "start": 1.125,
+            "end": 1.875,
+            "confidence": 0.753,
+            "new": False,
+        }
+        event = decode_event(
+            ormsgpack.packb({**COMMITTED_SPEAKERS, "speaker_turns": [timed]})
+        )
+        assert [t.model_dump(exclude_none=True) for t in event.speaker_turns] == [timed]
         # What the server leaves out stays unknown, not 0.
         second = committed.speaker_turns[1]
         assert (second.start, second.end, second.confidence) == (None, None, None)
@@ -754,6 +778,7 @@ class TestSyncSession:
                     stream.add_context([ASRContextItem(role="assistant", text="Hi.")])
                     stream.configure(
                         turn_detection=ASRTurnDetection(mode="vad"),
+                        results=ASRResults(speaker_turns=False),
                         terms=["Fish Audio"],
                     )
                     stream.finalize()
@@ -774,6 +799,7 @@ class TestSyncSession:
             {
                 "type": "configure",
                 "turn_detection": {"mode": "vad"},
+                "results": {"speaker_turns": False},
                 "context": {"terms": ["Fish Audio"]},
             },
             {"type": "finalize"},
@@ -1315,7 +1341,9 @@ class TestAsyncSession:
                     await stream.add_context(
                         [ASRContextItem(role="assistant", text="Hi.")]
                     )
-                    await stream.configure(results=ASRResults(drafts=True))
+                    await stream.configure(
+                        results=ASRResults(drafts=True, speaker_turns=True)
+                    )
                     await stream.finalize()
                     await stream.keepalive()
                     release.set()
@@ -1331,7 +1359,7 @@ class TestAsyncSession:
                 "items": [{"role": "assistant", "text": "Hi."}],
                 "reset_history": False,
             },
-            {"type": "configure", "results": {"drafts": True}},
+            {"type": "configure", "results": {"drafts": True, "speaker_turns": True}},
             {"type": "finalize"},
             {"type": "keepalive"},
             {"type": "audio_done"},

@@ -48,7 +48,8 @@ class ASRResults(BaseModel):
         tag_audio_events: Sound tags such as ``[laughter]`` in the text. Server default: True
         speaker_turns: True adds a speaker_turns list to draft, eager_end_of_turn
             and committed events: one entry per speaker tag in the text, in
-            order. Sent only while diarize is not False. Server default: False
+            order. The server includes the list only when diarize is not
+            False. Server default: False
         text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
             and times: "written" (digits and symbols, "$25 at 3:30 pm") or "spoken"
             (words, "twenty five dollars at three thirty pm"). Server default:
