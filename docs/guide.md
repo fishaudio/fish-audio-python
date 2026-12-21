@@ -300,7 +300,7 @@ def audio_chunks():
 
 client = FishAudio()
 # diarize=False gives plain text; by default it starts with a speaker tag: "<|speaker:0|> Hello."
-# A turn in which someone cuts in holds a tag for each speaker.
+# With tags on, a turn in which someone cuts in can hold several.
 for event in client.asr.stream_websocket(
     audio_chunks(),
     model="transcribe-stream-2",

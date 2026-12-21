@@ -56,14 +56,15 @@ def test_diarization_mode_pro_tells_two_speakers_apart(client):
 
     assert started["results"]["diarization_mode"] == "pro"
 
+    segments = re.findall(r"<\|speaker:(\d+)\|>([^<]*)", " ".join(committed))
+
     def speaker_of(word):
-        turn = next(text for text in committed if word in text.lower())
-        return re.findall(r"<\|speaker:(\d+)\|>", turn)
+        return next((n for n, text in segments if word in text.lower()), None)
 
     # A's two lines share one label, B's two lines another; which number
     # each voice gets is up to the server.
     a, b = speaker_of("calling"), speaker_of("delivery")
-    assert len(a) == 1 and len(b) == 1 and a != b
+    assert a is not None and b is not None and a != b
     assert speaker_of("new address") == a
     assert speaker_of("oak") == b
 
