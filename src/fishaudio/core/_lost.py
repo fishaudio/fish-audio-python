@@ -109,9 +109,10 @@ LOST: Mapping[tuple[str, str], Lost] = {
     ),
     ("PATCH", "/v1/agent/knowledge-sources/{source_id}"): UPDATE,
     ("DELETE", "/v1/agent/knowledge-sources/{source_id}"): DELETE,
-    # Refresh is safe to repeat, though not the same answer: each refresh reads
-    # the page again and moves last_fetched_at; a changed page is a new revision.
-    ("POST", "/v1/agent/knowledge-sources/{source_id}/refresh"): UPDATE,
+    # Refresh is not safe to repeat blindly: each one reads the page again, and a
+    # page that changed in between becomes a new revision, which configs that
+    # follow the newest revision pick up.
+    ("POST", "/v1/agent/knowledge-sources/{source_id}/refresh"): OTHER,
     ("POST", "/v1/agent/tools"): create("tool", "tools"),
     ("PATCH", "/v1/agent/tools/{tool_id}"): UPDATE,
     ("DELETE", "/v1/agent/tools/{tool_id}"): DELETE,

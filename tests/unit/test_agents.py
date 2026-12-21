@@ -30,8 +30,15 @@ from fishaudio.core.client_wrapper import _shown_location
 from fishaudio.core.models import json_object
 from fishaudio.types.agents import (
     AgentBackgroundSoundPreview,
+    AgentDataRetentionUpdateResult,
     AgentDisclosureClip,
+    AgentKnowledgeSourceSnapshot,
     AgentSessionMessageItem,
+    CampaignContact,
+    CampaignContactSummary,
+    CampaignNextCall,
+    KnowledgeSource,
+    KnowledgeSourceSummary,
 )
 
 
@@ -864,6 +871,14 @@ class TestDataRetention:
         retention = await api.async_client().agents.data_retention.get("a")
         assert retention.agent_id == "a"
 
+    @pytest.mark.parametrize("hours", [None, 0])
+    async def test_async_update_sends_none_and_zero_as_they_are(self, hours):
+        api = API((200, {**RETENTION, "hours": hours, "rescheduled_sessions": 0}))
+        result = await api.async_client().agents.data_retention.update("a", hours=hours)
+        assert json.loads(api.requests[0].content) == {"hours": hours}
+        assert type(result) is AgentDataRetentionUpdateResult
+        assert result.hours == hours
+
 
 class TestAWebPageSource:
     def test_create_from_a_url_sends_a_multipart_form_without_a_file(self):
@@ -880,6 +895,20 @@ class TestAWebPageSource:
         assert source.source_url == "https://example.com"
         assert source.refresh_frequency == "daily"
         assert source.next_refresh_at is None
+
+    async def test_async_create_from_a_url_sends_no_file(self):
+        api = API((201, WEB_SOURCE))
+        source = await api.async_client().agents.knowledge.sources.create(
+            url="https://example.com", refresh_frequency="daily"
+        )
+        request = api.requests[0]
+        assert request.headers["Content-Type"].startswith("multipart/form-data")
+        assert b'name="url"\r\n\r\nhttps://example.com' in request.content
+        assert b'name="refresh_frequency"\r\n\r\ndaily' in request.content
+        assert b"filename=" not in request.content
+        assert b'name="source"' not in request.content
+        assert type(source) is KnowledgeSource
+        assert source.source_url == "https://example.com"
 
     def test_refresh_posts_nothing_and_is_sent_once(self):
         api = API((200, WEB_SOURCE), 503)
@@ -902,6 +931,31 @@ class TestAWebPageSource:
         }
         with pytest.raises(BadRequestError, match="imported from a web page"):
             API((400, body)).client().agents.knowledge.sources.refresh("s")
+
+
+@pytest.mark.parametrize(
+    ("model", "fields"),
+    [
+        (CampaignNextCall, {"reason", "timezone"}),
+        (CampaignContact, {"resolved_timezone"}),
+        (CampaignContactSummary, {"resolved_timezone"}),
+        (AgentKnowledgeSourceSnapshot, {"follows_latest"}),
+        (
+            KnowledgeSourceSummary,
+            {
+                "source_url",
+                "last_fetched_at",
+                "refresh_frequency",
+                "next_refresh_at",
+                "refresh_error",
+            },
+        ),
+    ],
+)
+def test_the_new_response_fields_are_typed(model, fields):
+    """``to_dict()`` keeps fields a model does not declare, so the fixtures alone
+    would not notice one going missing."""
+    assert fields <= set(model.model_fields)
 
 
 def page(*ids, after=None):
