@@ -69,6 +69,7 @@ class fishaudio.ASRResults
   field ignore_timestamps: Optional[bool] = None
   field diarize: Optional[bool] = None
   field tag_audio_events: Optional[bool] = None
+  field speaker_turns: Optional[bool] = None
   field text_format: Optional[Literal['written', 'spoken']] = None
   field primary_speaker: Optional[bool] = None
   field vad_events: Optional[bool] = None
@@ -386,6 +387,7 @@ class fishaudio.types.ASRCommittedEvent
   field turn_index: int
   field text: str
   field words: Optional[list[ASRWord]] = None
+  field speaker_turns: Optional[list[ASRCommittedSpeakerTurn]] = None
   field language: Optional[str] = None
   field language_code: Optional[str] = None
   field audio_start_ms: Optional[int] = None
@@ -397,6 +399,14 @@ class fishaudio.types.ASRCommittedEvent
   field audio_received_ms: Optional[int] = None
   field audio_processed_ms: Optional[int] = None
   field audio_committed_ms: Optional[int] = None
+
+class fishaudio.types.ASRCommittedSpeakerTurn
+  field speaker: str
+  field text: str
+  field start: Optional[float] = None
+  field end: Optional[float] = None
+  field confidence: Optional[float] = None
+  field new: bool
 
 class fishaudio.types.ASRConfigureEvent
   field type: Literal['configure'] = 'configure'
@@ -428,6 +438,7 @@ class fishaudio.types.ASRDraftEvent
   field turn_index: int
   field text: str
   field settled_text: str = ''
+  field speaker_turns: Optional[list[ASRDraftSpeakerTurn]] = None
   field language: Optional[str] = None
   field language_code: Optional[str] = None
   field audio_ms: Optional[int] = None
@@ -435,14 +446,26 @@ class fishaudio.types.ASRDraftEvent
   field audio_processed_ms: Optional[int] = None
   field audio_committed_ms: Optional[int] = None
 
+class fishaudio.types.ASRDraftSpeakerTurn
+  field speaker: str
+  field confidence: Optional[float] = None
+  field new: bool
+
 class fishaudio.types.ASREagerEndOfTurnEvent
   field seq: Optional[int] = None
   field type: Literal['eager_end_of_turn'] = 'eager_end_of_turn'
   field turn_index: int
   field text: str
+  field speaker_turns: Optional[list[ASREagerSpeakerTurn]] = None
   field language: Optional[str] = None
   field language_code: Optional[str] = None
   field audio_ms: Optional[int] = None
+
+class fishaudio.types.ASREagerSpeakerTurn
+  field speaker: str
+  field text: str
+  field confidence: Optional[float] = None
+  field new: bool
 
 class fishaudio.types.ASREotProbEvent
   field seq: Optional[int] = None
