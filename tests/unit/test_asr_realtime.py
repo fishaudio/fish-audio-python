@@ -676,7 +676,7 @@ class TestDecoding:
                 },
             ),
         ],
-        ids=lambda value: value["type"] if "type" in value else "",
+        ids=lambda value: value.get("type", ""),
     )
     def test_a_first_appearance_arrives_as_sent(self, message, entry):
         # new=True and a nonzero confidence on each of the three events.
