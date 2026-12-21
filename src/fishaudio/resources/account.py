@@ -106,6 +106,7 @@ class AccountClient:
         product: str = OMIT,
         model: str = OMIT,
         include_empty_days: bool = OMIT,
+        team_id: str = OMIT,
         request_options: Optional[RequestOptionsLike] = None,
     ) -> BillingUsage:
         """
@@ -130,6 +131,9 @@ class AccountClient:
             model: Comma-separated model filter, such as ``s3-pro,s2-pro``
             include_empty_days: Whether a day with no usage is returned as a
                 zero-cost day. The API's default is ``True``
+            team_id: Optional team assertion. An API key always reads its own
+                team; passing a different ``team_id`` returns
+                ``403 team_mismatch``
             request_options: Request-level overrides
 
         Returns:
@@ -155,6 +159,7 @@ class AccountClient:
                 "product": product,
                 "model": model,
                 "include_empty_days": include_empty_days,
+                "team_id": team_id,
             },
             retry="read",
             request_options=request_options,
@@ -256,6 +261,7 @@ class AsyncAccountClient:
         product: str = OMIT,
         model: str = OMIT,
         include_empty_days: bool = OMIT,
+        team_id: str = OMIT,
         request_options: Optional[RequestOptionsLike] = None,
     ) -> BillingUsage:
         """
@@ -280,6 +286,9 @@ class AsyncAccountClient:
             model: Comma-separated model filter, such as ``s3-pro,s2-pro``
             include_empty_days: Whether a day with no usage is returned as a
                 zero-cost day. The API's default is ``True``
+            team_id: Optional team assertion. An API key always reads its own
+                team; passing a different ``team_id`` returns
+                ``403 team_mismatch``
             request_options: Request-level overrides
 
         Returns:
@@ -305,6 +314,7 @@ class AsyncAccountClient:
                 "product": product,
                 "model": model,
                 "include_empty_days": include_empty_days,
+                "team_id": team_id,
             },
             retry="read",
             request_options=request_options,

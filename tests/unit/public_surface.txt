@@ -1041,7 +1041,7 @@ class fishaudio.resources.ASRClient
 
 class fishaudio.resources.AccountClient
   def __init__(self, client_wrapper: ClientWrapper)
-  def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
+  def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, team_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
   def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Credits
   def get_package(self, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Package
 
@@ -1052,7 +1052,7 @@ class fishaudio.resources.AsyncASRClient
 
 class fishaudio.resources.AsyncAccountClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
-  async def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
+  async def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, team_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
   async def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Credits
   async def get_package(self, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Package
 

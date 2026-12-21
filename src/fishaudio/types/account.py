@@ -166,6 +166,9 @@ class BillingUsage(BaseModel):
     """Daily billing usage of the whole team, across all API keys.
 
     Amounts are exact decimals in USD dollars. Invoices are authoritative.
+    A field the API leaves out gets the schema's default; to keep only the
+    fields the API sent, use ``model_dump(mode="json", by_alias=True,
+    exclude_unset=True)``.
 
     Attributes:
         schema_version: Response schema version, ``"1"``

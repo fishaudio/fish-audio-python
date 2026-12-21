@@ -170,13 +170,19 @@ def test_sends_no_query_by_default(is_async: bool) -> None:
         ({"include_empty_days": False}, {"include_empty_days": "false"}),
         ({"product": "asr"}, {"product": "asr"}),
         ({"model": "transcribe-2"}, {"model": "transcribe-2"}),
+        ({"from_": "2026-11-02"}, {"from": "2026-11-02"}),
+        ({"to": "2026-11-03"}, {"to": "2026-11-03"}),
+        ({"group_by": "product"}, {"group_by": "product"}),
+        ({"include_empty_days": True}, {"include_empty_days": "true"}),
+        ({"team_id": "team_1"}, {"team_id": "team_1"}),
     ],
 )
 def test_sends_each_filter_alone(
     is_async: bool, params: dict[str, Any], query: dict[str, str]
 ) -> None:
     _, request = _call(is_async, REPORT, **params)
-    assert dict(request.url.params) == query
+    # multi_items, so a parameter sent twice fails too.
+    assert sorted(request.url.params.multi_items()) == sorted(query.items())
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -237,6 +243,7 @@ def test_sends_every_parameter_by_its_wire_name(is_async: bool) -> None:
         product="tts,asr",
         model="s3-pro,s2-pro",
         include_empty_days=False,
+        team_id="team_1",
     )
     assert dict(request.url.params) == {
         "from": "2026-12-01",
@@ -245,6 +252,7 @@ def test_sends_every_parameter_by_its_wire_name(is_async: bool) -> None:
         "product": "tts,asr",
         "model": "s3-pro,s2-pro",
         "include_empty_days": "false",
+        "team_id": "team_1",
     }
 
 
@@ -279,7 +287,7 @@ OTHER_REPORT: dict[str, Any] = {
             "available": True,
             "source": "ledger",
             "is_partial": False,
-            "last_changed_at": "2026-12-16T23:00:00Z",
+            "last_changed_at": "2026-12-16T23:00:00.123456789Z",
             "cost_usd": "123456.789012345678000003",
             "covered_by_credits_usd": "1.000000000000000001",
             "paid_from_balance_usd": "123455.539012345678000001",
@@ -409,8 +417,10 @@ def test_parses_amounts_as_exact_decimals_and_keeps_nulls(is_async: bool) -> Non
     assert sum(item.cost_usd for item in ledger.items) == ledger.cost_usd
 
 
-def test_fields_the_api_may_leave_out_have_defaults() -> None:
-    usage = BillingUsage.model_validate(
+@pytest.mark.parametrize("is_async", [False, True])
+def test_fields_the_api_may_leave_out_have_defaults(is_async: bool) -> None:
+    usage, _ = _call(
+        is_async,
         {
             "team_id": "team_1",
             "from": "2026-12-16",
@@ -423,9 +433,10 @@ def test_fields_the_api_may_leave_out_have_defaults() -> None:
                 "overage_usd": None,
                 "net_of_credits_usd": None,
             },
-        }
+        },
     )
     assert usage.days == []
+    assert (usage.schema_version, usage.invoice_timezone) == ("1", "UTC")
     assert usage.pricing_basis is None
     assert usage.summary.model_dump() == dict.fromkeys(
         [

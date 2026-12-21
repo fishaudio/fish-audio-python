@@ -6,7 +6,7 @@ from decimal import Decimal
 import pydantic
 import pytest
 
-from fishaudio.exceptions import APIError
+from fishaudio.exceptions import APIError, PermissionError
 from fishaudio.types import BillingUsage, Credits, Package
 
 
@@ -53,6 +53,18 @@ class TestAccountIntegration:
             for item in day.items:
                 assert item.sku is None
                 assert isinstance(item.cost_usd, Decimal)
+
+        # team_id asserts the key's own team; another team is refused.
+        today = datetime.now(timezone.utc).date().isoformat()
+        own = client.account.get_billing_usage(
+            from_=today, to=today, team_id=usage.team_id
+        )
+        assert own.team_id == usage.team_id
+        with pytest.raises(PermissionError) as refused:
+            client.account.get_billing_usage(
+                from_=today, to=today, team_id=usage.team_id + "-other"
+            )
+        assert refused.value.reason == "team_mismatch"
 
 
 class TestAsyncAccountIntegration:
