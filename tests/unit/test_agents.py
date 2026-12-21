@@ -827,6 +827,18 @@ WEB_SOURCE = {
 }
 
 
+def _form_fields(request: httpx.Request) -> dict[str, str]:
+    """The fields of a multipart form, by name; a file part fails."""
+    boundary = request.headers["Content-Type"].split("boundary=")[1].encode()
+    fields = {}
+    for part in request.content.split(b"--" + boundary)[1:-1]:
+        head, _, value = part.strip(b"\r\n").partition(b"\r\n\r\n")
+        assert b"filename=" not in head
+        name = head.split(b'name="')[1].split(b'"')[0].decode()
+        fields[name] = value.decode()
+    return fields
+
+
 class TestDataRetention:
     def test_get_is_a_read_and_keeps_unset_hours_as_none(self):
         api = API(503, (200, RETENTION))
@@ -911,6 +923,151 @@ class TestAWebPageSource:
         assert b'name="source"' not in request.content
         assert type(source) is KnowledgeSource
         assert source.source_url == "https://example.com"
+
+    def test_create_from_a_url_sends_only_its_fields(self):
+        api = API((201, WEB_SOURCE))
+        api.client().agents.knowledge.sources.create_from_url(
+            url="https://example.com", refresh_frequency="daily"
+        )
+        assert _form_fields(api.requests[0]) == {
+            "url": "https://example.com",
+            "refresh_frequency": "daily",
+        }
+
+    def test_create_from_a_url_is_sent_once(self):
+        api = API(503)
+        with pytest.raises(ServerError):
+            api.client().agents.knowledge.sources.create_from_url(
+                url="https://example.com",
+                request_options=RequestOptions(max_retries=5),
+            )
+        assert len(api.requests) == 1
+
+    async def test_async_create_from_a_url_is_sent_once(self):
+        api = API(503)
+        with pytest.raises(ServerError):
+            await api.async_client().agents.knowledge.sources.create_from_url(
+                url="https://example.com",
+                request_options=RequestOptions(max_retries=5),
+            )
+        assert len(api.requests) == 1
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize(
+        ("arguments", "error", "message"),
+        [
+            # (1) the URL is missing, empty or blank
+            ({"url": OMIT}, ValueError, "url is required and cannot be blank"),
+            ({"url": ""}, ValueError, "url is required and cannot be blank"),
+            ({"url": " \t\n"}, ValueError, "url is required and cannot be blank"),
+            # (2) a file in a field of the URL method
+            (
+                {"url": b"https://example.com"},
+                TypeError,
+                "create_from_url takes no file in url; to upload a file use create",
+            ),
+            (
+                {"url": "https://example.com", "name": io.BytesIO(b"x")},
+                TypeError,
+                "takes no file in name",
+            ),
+            (
+                {"url": "https://example.com", "description": ("a.md", b"x")},
+                TypeError,
+                "takes no file in description",
+            ),
+            (
+                {"url": "https://example.com", "name": Path("faq.md")},
+                TypeError,
+                "takes no file in name",
+            ),
+            # (3) additional body fields refuse, remove or blank the URL
+            (
+                {"url": "https://example.com", "extra": {"source": b"hello"}},
+                TypeError,
+                "create_from_url takes no source; to upload a file use create",
+            ),
+            (
+                {"url": "https://example.com", "extra": {"source": "hello"}},
+                TypeError,
+                "create_from_url takes no source",
+            ),
+            (
+                {"url": "https://example.com", "extra": {"url": None}},
+                ValueError,
+                "url is required",
+            ),
+            (
+                {"url": "https://example.com", "extra": {"url": OMIT}},
+                ValueError,
+                "url is required",
+            ),
+            (
+                {"url": "https://example.com", "extra": {"url": "  "}},
+                ValueError,
+                "url is required",
+            ),
+            (
+                {"url": "https://example.com", "extra": {"url": ("a.md", b"x")}},
+                TypeError,
+                "takes no file in url",
+            ),
+            (
+                {"url": "https://example.com", "extra": {"x": io.BytesIO(b"x")}},
+                TypeError,
+                "takes no file in x",
+            ),
+            (
+                {"url": "https://example.com", "extra": {"x": [b"a", b"b"]}},
+                TypeError,
+                "takes no file in x",
+            ),
+        ],
+    )
+    async def test_create_from_a_url_refuses_before_sending(
+        self, is_async, arguments, error, message
+    ):
+        arguments = dict(arguments)
+        extra = arguments.pop("extra", None)
+        if extra is not None:
+            arguments["request_options"] = RequestOptions(additional_body_params=extra)
+        api = API((201, WEB_SOURCE))
+        with pytest.raises(error, match=message):
+            if is_async:
+                sources = api.async_client().agents.knowledge.sources
+                await sources.create_from_url(**arguments)
+            else:
+                api.client().agents.knowledge.sources.create_from_url(**arguments)
+        assert api.requests == []
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize(
+        ("method", "arguments", "missing"),
+        [
+            ("create_from_url", {}, "'url'"),
+            ("create_from_url", {"url": "u", "source": b"x"}, "'source'"),
+        ],
+    )
+    async def test_create_from_a_url_signature(
+        self, is_async, method, arguments, missing
+    ):
+        api = API((201, WEB_SOURCE))
+        client = api.async_client() if is_async else api.client()
+        with pytest.raises(TypeError, match=missing):
+            call = getattr(client.agents.knowledge.sources, method)(**arguments)
+            if is_async:
+                await call
+        assert api.requests == []
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_retention_update_needs_hours(self, is_async):
+        api = API((200, RETENTION))
+        client = api.async_client() if is_async else api.client()
+        with pytest.raises(TypeError, match="'hours'"):
+            call = client.agents.data_retention.update("a")  # type: ignore[call-arg]
+            if is_async:
+                await call
+        assert api.requests == []
 
     def test_create_still_needs_a_file(self):
         api = API((201, WEB_SOURCE))

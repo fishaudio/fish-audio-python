@@ -84,18 +84,9 @@ class AgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source.
-        Send `multipart/form-data` with the file in `source`; `name` defaults to the
-        file name.
-
-        Or import a public web page: send its address in `url` instead of a file. The
-        page is fetched during the request and its text becomes the source's content;
-        `name` defaults to the page's title, and `source_url` keeps the address. Send
-        `refresh_frequency` (`daily` or `weekly`) to have the page read again by itself;
-        without it the source changes only when Refresh Knowledge Source is called. Page
-        imports and refreshes together are limited to 120 a minute per team (429).
-
-        To import a whole website, call this once per page, a second or so apart.
+        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source;
+        `name` defaults to the file name. To import a public web page instead, use
+        create_from_url.
 
         Without `agent_id` it creates a shared knowledge source: send `folder_id` to put
         it in a knowledge folder (otherwise it is created outside any folder;
@@ -109,7 +100,6 @@ class AgentsKnowledgeSourcesClient:
 
         Args:
             source: The file to import: plain text or Markdown, UTF-8, up to 1 MB.
-                Send this or `url`, not both (422).
             folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
                 `folder_id`, pass `root`, or pass an empty string to leave the source
                 outside any folder. For a shared source, you can pass a folder ID from
@@ -152,16 +142,13 @@ class AgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source.
-        Send `multipart/form-data` with the file in `source`; `name` defaults to the
-        file name.
-
-        Or import a public web page: send its address in `url` instead of a file. The
-        page is fetched during the request and its text becomes the source's content;
-        `name` defaults to the page's title, and `source_url` keeps the address. Send
-        `refresh_frequency` (`daily` or `weekly`) to have the page read again by itself;
-        without it the source changes only when Refresh Knowledge Source is called. Page
-        imports and refreshes together are limited to 120 a minute per team (429).
+        Import a public web page as a knowledge source: the page is fetched during the
+        request and its text becomes the source's content; `name` defaults to the page's
+        title, and `source_url` keeps the address. Send `refresh_frequency` (`daily` or
+        `weekly`) to have the page read again by itself; without it the source changes
+        only when Refresh Knowledge Source is called. Page imports and refreshes
+        together are limited to 120 a minute per team (429). To upload a file instead,
+        use create.
 
         To import a whole website, call this once per page, a second or so apart.
 
@@ -176,11 +163,10 @@ class AgentsKnowledgeSourcesClient:
         pass `root`, or pass an empty string.
 
         Args:
-            url: The address of a public web page to import instead of a file. The
-                page is fetched once, now, and its text is stored as the
-                source's content: headings, lists and tables are kept, scripts are not
-                run. An address without a scheme is read as https. Send this or
-                `source`, not both (422). 400 with the reason when the page cannot
+            url: The address of a public web page to import. The page is fetched
+                once, now, and its text is stored as the source's content: headings,
+                lists and tables are kept, scripts are not run. An address without a
+                scheme is read as https. 400 with the reason when the page cannot
                 be imported: it cannot be reached, needs a sign-in, is not a web page,
                 its robots.txt does not allow `FishAudioBot`, it has almost no text
                 without JavaScript, or its text is over 1 MB.
@@ -216,6 +202,7 @@ class AgentsKnowledgeSourcesClient:
                 "agent_id": agent_id,
             },
             files={},
+            only={"require": ["url"], "refuse": ["source"]},
             retry="never",
             request_options=request_options,
         )
@@ -339,9 +326,8 @@ class AgentsKnowledgeSourcesClient:
         Read the web page of a source imported with `url` again and store its text.
         `last_fetched_at` moves every time. `revision_number` goes up only when the
         page's text changed: then every attached agent's draft picks the new revision
-        up, and published versions keep the revision they pinned until the agent is
-        published again, exactly as after replacing a file. When the text is the same,
-        nothing else changes.
+        up. When the text is the same, the content and `revision_number` stay as they
+        were.
 
         400 for a source made from a file (it has no page to read), and 400 with the
         reason when the page cannot be read now, in which case the source keeps the
@@ -447,18 +433,9 @@ class AsyncAgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source.
-        Send `multipart/form-data` with the file in `source`; `name` defaults to the
-        file name.
-
-        Or import a public web page: send its address in `url` instead of a file. The
-        page is fetched during the request and its text becomes the source's content;
-        `name` defaults to the page's title, and `source_url` keeps the address. Send
-        `refresh_frequency` (`daily` or `weekly`) to have the page read again by itself;
-        without it the source changes only when Refresh Knowledge Source is called. Page
-        imports and refreshes together are limited to 120 a minute per team (429).
-
-        To import a whole website, call this once per page, a second or so apart.
+        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source;
+        `name` defaults to the file name. To import a public web page instead, use
+        create_from_url.
 
         Without `agent_id` it creates a shared knowledge source: send `folder_id` to put
         it in a knowledge folder (otherwise it is created outside any folder;
@@ -472,7 +449,6 @@ class AsyncAgentsKnowledgeSourcesClient:
 
         Args:
             source: The file to import: plain text or Markdown, UTF-8, up to 1 MB.
-                Send this or `url`, not both (422).
             folder_id: If you pass `agent_id`, passing a folder ID returns 400. Omit
                 `folder_id`, pass `root`, or pass an empty string to leave the source
                 outside any folder. For a shared source, you can pass a folder ID from
@@ -515,16 +491,13 @@ class AsyncAgentsKnowledgeSourcesClient:
         request_options: Optional[RequestOptions] = None,
     ) -> KnowledgeSource:
         """
-        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge source.
-        Send `multipart/form-data` with the file in `source`; `name` defaults to the
-        file name.
-
-        Or import a public web page: send its address in `url` instead of a file. The
-        page is fetched during the request and its text becomes the source's content;
-        `name` defaults to the page's title, and `source_url` keeps the address. Send
-        `refresh_frequency` (`daily` or `weekly`) to have the page read again by itself;
-        without it the source changes only when Refresh Knowledge Source is called. Page
-        imports and refreshes together are limited to 120 a minute per team (429).
+        Import a public web page as a knowledge source: the page is fetched during the
+        request and its text becomes the source's content; `name` defaults to the page's
+        title, and `source_url` keeps the address. Send `refresh_frequency` (`daily` or
+        `weekly`) to have the page read again by itself; without it the source changes
+        only when Refresh Knowledge Source is called. Page imports and refreshes
+        together are limited to 120 a minute per team (429). To upload a file instead,
+        use create.
 
         To import a whole website, call this once per page, a second or so apart.
 
@@ -539,11 +512,10 @@ class AsyncAgentsKnowledgeSourcesClient:
         pass `root`, or pass an empty string.
 
         Args:
-            url: The address of a public web page to import instead of a file. The
-                page is fetched once, now, and its text is stored as the
-                source's content: headings, lists and tables are kept, scripts are not
-                run. An address without a scheme is read as https. Send this or
-                `source`, not both (422). 400 with the reason when the page cannot
+            url: The address of a public web page to import. The page is fetched
+                once, now, and its text is stored as the source's content: headings,
+                lists and tables are kept, scripts are not run. An address without a
+                scheme is read as https. 400 with the reason when the page cannot
                 be imported: it cannot be reached, needs a sign-in, is not a web page,
                 its robots.txt does not allow `FishAudioBot`, it has almost no text
                 without JavaScript, or its text is over 1 MB.
@@ -579,6 +551,7 @@ class AsyncAgentsKnowledgeSourcesClient:
                 "agent_id": agent_id,
             },
             files={},
+            only={"require": ["url"], "refuse": ["source"]},
             retry="never",
             request_options=request_options,
         )
@@ -702,9 +675,8 @@ class AsyncAgentsKnowledgeSourcesClient:
         Read the web page of a source imported with `url` again and store its text.
         `last_fetched_at` moves every time. `revision_number` goes up only when the
         page's text changed: then every attached agent's draft picks the new revision
-        up, and published versions keep the revision they pinned until the agent is
-        published again, exactly as after replacing a file. When the text is the same,
-        nothing else changes.
+        up. When the text is the same, the content and `revision_number` stay as they
+        were.
 
         400 for a source made from a file (it has no page to read), and 400 with the
         reason when the page cannot be read now, in which case the source keeps the

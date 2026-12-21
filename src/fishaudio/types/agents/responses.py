@@ -975,8 +975,7 @@ class AgentKnowledgeSourceSnapshot(APIModel):
     revision_number: Optional[int] = None
     """
     The revision this config pins. On the draft it is the source's current revision as
-    of the last save; on a published version it is the revision frozen at publish time,
-    which is the one live calls retrieve from.
+    of the last save; on a published version it is the revision frozen at publish time.
     """
     chunk_count: Optional[int] = None
     size_bytes: Optional[int] = None

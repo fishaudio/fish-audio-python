@@ -147,11 +147,11 @@ class AgentsClient:
         `llm.fallback` and `webhooks.conversation_init` are replaced whole. The values
         in `template.fields` are then written into `variables.defaults` one key at a
         time, over any default of the same name; an optional field you leave out is
-        written as an empty string, so its `{{placeholder}}` renders as empty text
-        instead of being read out as written. The result goes through the same checks as
-        a `config` sent without a template, before anything is created. The agent
-        records the template's key and current version, which every read of the agent
-        returns as `template`.
+        written as an empty string, so its `placeholder` renders as empty text instead
+        of being read out as written. The result goes through the same checks as a
+        `config` sent without a template, before anything is created. The agent records
+        the template's key and current version, which every read of the agent returns as
+        `template`.
 
         A create that fails leaves no agent behind. Errors: 422 when the template does
         not exist or is not published, has no content in the language (the message lists
@@ -605,11 +605,11 @@ class AsyncAgentsClient:
         `llm.fallback` and `webhooks.conversation_init` are replaced whole. The values
         in `template.fields` are then written into `variables.defaults` one key at a
         time, over any default of the same name; an optional field you leave out is
-        written as an empty string, so its `{{placeholder}}` renders as empty text
-        instead of being read out as written. The result goes through the same checks as
-        a `config` sent without a template, before anything is created. The agent
-        records the template's key and current version, which every read of the agent
-        returns as `template`.
+        written as an empty string, so its `placeholder` renders as empty text instead
+        of being read out as written. The result goes through the same checks as a
+        `config` sent without a template, before anything is created. The agent records
+        the template's key and current version, which every read of the agent returns as
+        `template`.
 
         A create that fails leaves no agent behind. Errors: 422 when the template does
         not exist or is not published, has no content in the language (the message lists
