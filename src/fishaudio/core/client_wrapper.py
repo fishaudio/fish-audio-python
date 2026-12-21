@@ -1272,10 +1272,11 @@ def _sends_json(kwargs: Mapping[str, Any]) -> bool:
 def _check_finite(body: Any) -> None:
     """Refuse a JSON body that holds NaN or Infinity, before it is sent. Other
     errors are left to httpx or a supplied client, as before: a supplied client
-    may encode a value json cannot, such as a date."""
+    may encode a value json cannot, such as a date. Such a value is checked as
+    null, so a NaN after it is still found; the output is thrown away."""
     try:
         with contextlib.suppress(TypeError, RecursionError):
-            json.dumps(body, allow_nan=False)
+            json.dumps(body, allow_nan=False, default=lambda _: None)
     except ValueError as error:
         if str(error).startswith("Out of range float values"):
             raise ValueError(_NON_FINITE) from None

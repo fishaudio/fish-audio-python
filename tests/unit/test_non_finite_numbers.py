@@ -423,3 +423,25 @@ def test_nan_is_refused_by_the_sdk_not_by_httpx() -> None:
         _app_client(recorder).request("POST", "/v1/x", body={"hours": NAN})
     assert str(info.value) == MESSAGE
     assert recorder.bodies == []
+
+
+DATE_AND_NAN = [
+    {"at": dt.date(2026, 1, 2), "hours": NAN},
+    {"hours": NAN, "at": dt.date(2026, 1, 2)},
+]
+
+
+@pytest.mark.parametrize("body", DATE_AND_NAN, ids=["date-first", "nan-first"])
+def test_a_date_does_not_hide_a_nan(is_async: bool, body: dict[str, Any]) -> None:
+    assert _body_refused(is_async, body) == MESSAGE
+
+
+@pytest.mark.parametrize("body", DATE_AND_NAN, ids=["date-first", "nan-first"])
+def test_a_date_does_not_hide_a_nan_from_a_supplied_client(
+    body: dict[str, Any],
+) -> None:
+    recorder = Recorder()
+    with pytest.raises(ValueError) as info:
+        _app_client(recorder).request("POST", "/v1/x", body=body)
+    assert str(info.value) == MESSAGE
+    assert recorder.bodies == []
