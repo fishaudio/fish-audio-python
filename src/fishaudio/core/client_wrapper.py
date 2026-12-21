@@ -3,6 +3,7 @@
 import codecs
 import contextlib
 import copy
+import json
 import os
 import platform
 import re
@@ -1129,6 +1130,11 @@ class BaseClientWrapper:
                 kwargs.pop("data", None)
                 kwargs["content"] = f"--{boundary}--\r\n".encode()
 
+        if _sends_json(kwargs):
+            # httpx 0.27 would send the tokens NaN and Infinity, which are not
+            # JSON; the body itself still goes to httpx as json=.
+            _check_finite(kwargs["json"])
+
     def _lost_note(
         self,
         method: str,
@@ -1301,6 +1307,38 @@ def _check_only(
     for field, value in fields.items():
         if _is_file(value):
             raise TypeError(f"{name} takes no file in {field}{advice}")
+
+
+def _sends_json(kwargs: Mapping[str, Any]) -> bool:
+    """Whether httpx sends ``kwargs["json"]``: it does only without content,
+    files and form fields."""
+    data = kwargs.get("data")
+    return (
+        kwargs.get("json") is not None
+        and kwargs.get("content") is None
+        and not kwargs.get("files")
+        and (data is None or (isinstance(data, Mapping) and not data))
+    )
+
+
+def _check_finite(body: Any) -> None:
+    """Refuse a JSON body that holds NaN or Infinity, before it is sent. Other
+    errors are left to httpx or a supplied client, as before: a supplied client
+    may encode a value json cannot, such as a date. Such a value is checked as
+    null and such a key is skipped, so a NaN after it is still found; the
+    output is thrown away."""
+    try:
+        with contextlib.suppress(TypeError, RecursionError):
+            json.dumps(body, allow_nan=False, default=lambda _: None, skipkeys=True)
+    except ValueError as error:
+        if str(error).startswith("Out of range float values"):
+            raise ValueError(_NON_FINITE) from None
+
+
+_NON_FINITE = (
+    "The request body contains NaN or Infinity, which JSON cannot carry; "
+    "this attempt was not sent."
+)
 
 
 def _field_text(value: Any) -> Union[str, bytes]:
