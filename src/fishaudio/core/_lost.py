@@ -107,8 +107,8 @@ LOST: Mapping[tuple[str, str], Lost] = {
     ("POST", "/v1/agent/knowledge-sources"): create(
         "knowledge source", "knowledge sources"
     ),
-    # A second send leaves the same source; when refresh_frequency is set, the
-    # repeat recalculates the next refresh from the repeat.
+    # A second send leaves the same source: the same refresh_frequency again
+    # keeps next_refresh_at as it is (tested against the live API).
     ("PATCH", "/v1/agent/knowledge-sources/{source_id}"): UPDATE,
     ("DELETE", "/v1/agent/knowledge-sources/{source_id}"): DELETE,
     # Refresh is not safe to repeat blindly: each one reads the page again, and a
