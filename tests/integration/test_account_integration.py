@@ -1,12 +1,13 @@
 """Integration tests for Account functionality."""
 
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pydantic
 import pytest
 
-from fishaudio.exceptions import APIError
-from fishaudio.types import Credits, Package
+from fishaudio.exceptions import APIError, PermissionError
+from fishaudio.types import BillingUsage, Credits, Package
 
 
 class TestAccountIntegration:
@@ -33,6 +34,37 @@ class TestAccountIntegration:
         assert package.total >= 0
         assert package.balance >= 0
         assert package.user_id
+
+    def test_get_billing_usage(self, client):
+        """Test reading the team's billing usage (needs billing:read)."""
+        # The last 7 completed UTC days: the API reads at most 730 days back.
+        last = datetime.now(timezone.utc).date() - timedelta(days=1)
+        first = last - timedelta(days=6)
+        usage = client.account.get_billing_usage(
+            from_=first.isoformat(), to=last.isoformat(), group_by="product"
+        )
+
+        assert isinstance(usage, BillingUsage)
+        assert (usage.from_, usage.to) == (first.isoformat(), last.isoformat())
+        assert usage.currency == "USD"
+        assert usage.days[0].date == first.isoformat()
+        assert len(usage.days) == 7
+        for day in usage.days:
+            for item in day.items:
+                assert item.sku is None
+                assert isinstance(item.cost_usd, Decimal)
+
+        # team_id asserts the key's own team; another team is refused.
+        today = datetime.now(timezone.utc).date().isoformat()
+        own = client.account.get_billing_usage(
+            from_=today, to=today, team_id=usage.team_id
+        )
+        assert own.team_id == usage.team_id
+        with pytest.raises(PermissionError) as refused:
+            client.account.get_billing_usage(
+                from_=today, to=today, team_id=usage.team_id + "-other"
+            )
+        assert refused.value.reason == "team_mismatch"
 
 
 class TestAsyncAccountIntegration:

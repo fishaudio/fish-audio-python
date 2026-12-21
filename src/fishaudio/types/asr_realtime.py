@@ -8,6 +8,7 @@ from .asr import ASRTextFormat
 
 ASRSampleRate = Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]
 TurnDetectionMode = Literal["auto", "vad", "manual"]
+ASRDiarizationMode = Literal["standard", "pro"]
 
 
 # Session configuration
@@ -45,6 +46,10 @@ class ASRResults(BaseModel):
         ignore_timestamps: False adds word timings to committed events. Server default: True
         diarize: Speaker tags such as ``<|speaker:0|>`` in the text. Server default: True
         tag_audio_events: Sound tags such as ``[laughter]`` in the text. Server default: True
+        speaker_turns: True adds a speaker_turns list to draft, eager_end_of_turn
+            and committed events: one entry per speaker tag in the text, in
+            order. The server includes the list only when diarize is not
+            False. Server default: False
         text_format: ``transcribe-stream-2`` only. The style for numbers, amounts
             and times: "written" (digits and symbols, "$25 at 3:30 pm") or "spoken"
             (words, "twenty five dollars at three thirty pm"). Server default:
@@ -60,6 +65,23 @@ class ASRResults(BaseModel):
             session's config with an invalid_config error that ends the session
             (ASRRealtimeError); in a ``configure`` with a configured event whose
             ok is False
+        verbatim: ``transcribe-stream-2`` only. False removes fillers ("um",
+            "uh"), stutters, accidental repetitions and short false starts from
+            the text. Server default: True. Set it when the session starts.
+            ``transcribe-stream-1`` refuses the field: in the session's config
+            with an invalid_config error that ends the session
+            (ASRRealtimeError); in a ``configure`` with a configured event whose
+            ok is False
+        diarization_mode: ``transcribe-stream-2`` only. "standard" or "pro"
+            (enhanced separation of several speakers, only while diarize is
+            on). Pro is an add-on of +$0.06 per session hour, billed while it
+            is active; switching back to "standard" or turning diarize off
+            mid-session keeps the add-on for the rest of the session. Speaker numbers in drafts are provisional. Server default:
+            "standard". Can also be changed in a mid-session ``configure``.
+            ``transcribe-stream-1`` refuses the field: in the session's config
+            with an invalid_config error that ends the session
+            (ASRRealtimeError); in a ``configure`` with a configured event whose
+            ok is False
         vad_events: Send vad events (voice activity, up to 10 per second). Server default: False
         eot_events: Send eot_prob events (end-of-turn likelihood). Server default: False
     """
@@ -68,8 +90,11 @@ class ASRResults(BaseModel):
     ignore_timestamps: Optional[bool] = None
     diarize: Optional[bool] = None
     tag_audio_events: Optional[bool] = None
+    speaker_turns: Optional[bool] = None
     text_format: Optional[ASRTextFormat] = None
     primary_speaker: Optional[bool] = None
+    verbatim: Optional[bool] = None
+    diarization_mode: Optional[ASRDiarizationMode] = None
     vad_events: Optional[bool] = None
     eot_events: Optional[bool] = None
 
@@ -234,6 +259,65 @@ class ASRWord(BaseModel):
     end_ms: int
 
 
+class ASRDraftSpeakerTurn(BaseModel):
+    """One speaker's part of a draft (with ``speaker_turns=True``).
+
+    The k-th entry belongs to the k-th speaker tag in the draft's text.
+
+    Attributes:
+        speaker: Speaker label such as "speaker:0"
+        confidence: Confidence in the speaker label, 0 to 1. None when unscored
+        new: True the first time this speaker number appears in any text of the session
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    speaker: str
+    confidence: Optional[float] = None
+    new: bool
+
+
+class ASREagerSpeakerTurn(BaseModel):
+    """One speaker's part of an eager_end_of_turn (with ``speaker_turns=True``).
+
+    Attributes:
+        speaker: Speaker label such as "speaker:0"
+        text: This speaker's part of the text, without tags
+        confidence: Confidence in the speaker label, 0 to 1. None when unscored
+        new: True the first time this speaker number appears in any text of the session
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    speaker: str
+    text: str
+    confidence: Optional[float] = None
+    new: bool
+
+
+class ASRCommittedSpeakerTurn(BaseModel):
+    """One speaker's part of a committed turn (with ``speaker_turns=True``).
+
+    Attributes:
+        speaker: Speaker label such as "speaker:0"
+        text: This speaker's part of the text, without tags
+        start: Start in seconds. Only with ``ignore_timestamps=False`` when words
+            fall in this part; None otherwise
+        end: End in seconds, present with start
+        confidence: Confidence in the speaker label, 0 to 1. None when unscored
+        new: True the first time this speaker number appears in any text of the session
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    speaker: str
+    text: str
+    start: Optional[float] = None
+    end: Optional[float] = None
+    confidence: Optional[float] = None
+    new: bool
+
+
 class ASRSessionStartedEvent(_ServerEvent):
     """The session is ready; audio is sent after this event.
 
@@ -298,6 +382,8 @@ class ASRDraftEvent(_ServerEvent):
         text: The whole turn so far. Replaces the previous draft
         settled_text: The beginning of text that the server is confident will not
             change. Often empty
+        speaker_turns: One entry per speaker tag in text, with
+            ``speaker_turns=True`` and diarize not False; None otherwise
         language: English name of the detected language. None if not identified
         language_code: ISO 639-1 code of the detected language. None if not identified
         audio_ms: The audio position the draft covers up to
@@ -310,6 +396,7 @@ class ASRDraftEvent(_ServerEvent):
     turn_index: int
     text: str
     settled_text: str = ""
+    speaker_turns: Optional[list[ASRDraftSpeakerTurn]] = None
     language: Optional[str] = None
     language_code: Optional[str] = None
     audio_ms: Optional[int] = None
@@ -328,6 +415,9 @@ class ASREagerEndOfTurnEvent(_ServerEvent):
         seq: Sequence number
         turn_index: The turn that probably ended
         text: Exactly what committed will say unless turn_resumed follows. Can be empty
+        speaker_turns: As committed will give them, without start and end, unless
+            turn_resumed follows. Only with ``speaker_turns=True`` and diarize
+            not False; None otherwise
         language: English name of the detected language. None if not identified
         language_code: ISO 639-1 code of the detected language. None if not identified
         audio_ms: The audio position of the signal
@@ -336,6 +426,7 @@ class ASREagerEndOfTurnEvent(_ServerEvent):
     type: Literal["eager_end_of_turn"] = "eager_end_of_turn"
     turn_index: int
     text: str
+    speaker_turns: Optional[list[ASREagerSpeakerTurn]] = None
     language: Optional[str] = None
     language_code: Optional[str] = None
     audio_ms: Optional[int] = None
@@ -379,6 +470,9 @@ class ASRCommittedEvent(_ServerEvent):
         text: The final transcript. Can contain speaker tags such as ``<|speaker:0|>``
             and sound tags such as ``[laughter]``. Can be empty
         words: Word timings. Only with ``ignore_timestamps=False``; None otherwise
+        speaker_turns: One entry per speaker tag in text, in order. Only with
+            ``speaker_turns=True``, diarize not False and a commit that is not
+            degraded; None otherwise
         language: English name of the detected language. None if not identified
         language_code: ISO 639-1 code of the detected language. None if not identified
         audio_start_ms: Where the turn starts in the session audio
@@ -397,6 +491,7 @@ class ASRCommittedEvent(_ServerEvent):
     turn_index: int
     text: str
     words: Optional[list[ASRWord]] = None
+    speaker_turns: Optional[list[ASRCommittedSpeakerTurn]] = None
     language: Optional[str] = None
     language_code: Optional[str] = None
     audio_start_ms: Optional[int] = None

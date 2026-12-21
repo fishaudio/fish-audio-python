@@ -69,8 +69,11 @@ class fishaudio.ASRResults
   field ignore_timestamps: Optional[bool] = None
   field diarize: Optional[bool] = None
   field tag_audio_events: Optional[bool] = None
+  field speaker_turns: Optional[bool] = None
   field text_format: Optional[Literal['written', 'spoken']] = None
   field primary_speaker: Optional[bool] = None
+  field verbatim: Optional[bool] = None
+  field diarization_mode: Optional[Literal['standard', 'pro']] = None
   field vad_events: Optional[bool] = None
   field eot_events: Optional[bool] = None
 
@@ -386,6 +389,7 @@ class fishaudio.types.ASRCommittedEvent
   field turn_index: int
   field text: str
   field words: Optional[list[ASRWord]] = None
+  field speaker_turns: Optional[list[ASRCommittedSpeakerTurn]] = None
   field language: Optional[str] = None
   field language_code: Optional[str] = None
   field audio_start_ms: Optional[int] = None
@@ -397,6 +401,14 @@ class fishaudio.types.ASRCommittedEvent
   field audio_received_ms: Optional[int] = None
   field audio_processed_ms: Optional[int] = None
   field audio_committed_ms: Optional[int] = None
+
+class fishaudio.types.ASRCommittedSpeakerTurn
+  field speaker: str
+  field text: str
+  field start: Optional[float] = None
+  field end: Optional[float] = None
+  field confidence: Optional[float] = None
+  field new: bool
 
 class fishaudio.types.ASRConfigureEvent
   field type: Literal['configure'] = 'configure'
@@ -420,6 +432,8 @@ class fishaudio.types.ASRContextAddEvent
 
 fishaudio.types.ASRContextItem is fishaudio.ASRContextItem
 
+fishaudio.types.ASRDiarizationMode = Literal['standard', 'pro']
+
 fishaudio.types.ASRDiarize = Union[bool, Literal['auto']]
 
 class fishaudio.types.ASRDraftEvent
@@ -428,6 +442,7 @@ class fishaudio.types.ASRDraftEvent
   field turn_index: int
   field text: str
   field settled_text: str = ''
+  field speaker_turns: Optional[list[ASRDraftSpeakerTurn]] = None
   field language: Optional[str] = None
   field language_code: Optional[str] = None
   field audio_ms: Optional[int] = None
@@ -435,14 +450,26 @@ class fishaudio.types.ASRDraftEvent
   field audio_processed_ms: Optional[int] = None
   field audio_committed_ms: Optional[int] = None
 
+class fishaudio.types.ASRDraftSpeakerTurn
+  field speaker: str
+  field confidence: Optional[float] = None
+  field new: bool
+
 class fishaudio.types.ASREagerEndOfTurnEvent
   field seq: Optional[int] = None
   field type: Literal['eager_end_of_turn'] = 'eager_end_of_turn'
   field turn_index: int
   field text: str
+  field speaker_turns: Optional[list[ASREagerSpeakerTurn]] = None
   field language: Optional[str] = None
   field language_code: Optional[str] = None
   field audio_ms: Optional[int] = None
+
+class fishaudio.types.ASREagerSpeakerTurn
+  field speaker: str
+  field text: str
+  field confidence: Optional[float] = None
+  field new: bool
 
 class fishaudio.types.ASREotProbEvent
   field seq: Optional[int] = None
@@ -559,6 +586,62 @@ class fishaudio.types.Author
   field id: str (alias '_id')
   field nickname: str
   field avatar: str
+
+class fishaudio.types.BillingUsage
+  field schema_version: str = '1'
+  field team_id: str
+  field from_: str (alias 'from')
+  field to: str
+  field timezone: str = 'UTC'
+  field invoice_timezone: str = 'UTC'
+  field currency: str = 'USD'
+  field amount_unit: str = 'dollars'
+  field pricing_basis: Optional[BillingUsagePricingBasis] = None
+  field as_of: str
+  field summary: BillingUsageSummary
+  field days: list[BillingUsageDay] = list()
+
+class fishaudio.types.BillingUsageDay
+  field date: str
+  field available: bool
+  field source: Optional[str] = None
+  field is_partial: bool
+  field last_changed_at: Optional[str] = None
+  field cost_usd: Optional[Decimal] = None
+  field covered_by_credits_usd: Optional[Decimal] = None
+  field paid_from_balance_usd: Optional[Decimal] = None
+  field overage_usd: Optional[Decimal] = None
+  field net_of_credits_usd: Optional[Decimal] = None
+  field items: list[BillingUsageItem] = list()
+
+fishaudio.types.BillingUsageGroupBy = Literal['sku', 'product']
+
+class fishaudio.types.BillingUsageItem
+  field product: str
+  field model: Optional[str] = None
+  field category: Optional[str] = None
+  field sku: Optional[str] = None
+  field unit: Optional[str] = None
+  field pricing: str
+  field quantity: Optional[Decimal] = None
+  field cost_usd: Decimal
+  field covered_by_credits_usd: Optional[Decimal] = None
+  field paid_from_balance_usd: Optional[Decimal] = None
+  field overage_usd: Optional[Decimal] = None
+  field net_of_credits_usd: Optional[Decimal] = None
+
+class fishaudio.types.BillingUsagePricingBasis
+  field discounts: str = 'after_discounts'
+  field credits: str = 'broken_out'
+  field invoice_authoritative: bool = True
+  field description: Optional[str] = None
+
+class fishaudio.types.BillingUsageSummary
+  field cost_usd: Optional[Decimal]
+  field covered_by_credits_usd: Optional[Decimal]
+  field paid_from_balance_usd: Optional[Decimal]
+  field overage_usd: Optional[Decimal]
+  field net_of_credits_usd: Optional[Decimal]
 
 class fishaudio.types.CloseEvent
   field event: Literal['stop'] = 'stop'
@@ -976,21 +1059,23 @@ fishaudio.utils.stream is fishaudio.stream
 
 class fishaudio.resources.ASRClient
   def __init__(self, client_wrapper: ClientWrapper)
-  def stream_websocket(self, audio_stream: Iterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> ASRRealtimeStream
+  def stream_websocket(self, audio_stream: Iterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, verbatim: Optional[bool] = None, diarization_mode: Optional[Literal['standard', 'pro']] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> ASRRealtimeStream
   def transcribe(self, *, audio: bytes, language: Optional[str] = OMIT, include_timestamps: bool = True, tag_audio_events: Optional[bool] = None, diarize: Optional[Union[bool, Literal['auto']]] = None, num_speakers: Optional[int] = None, min_speakers: Optional[int] = None, max_speakers: Optional[int] = None, text_format: Optional[Literal['written', 'spoken']] = None, verbatim: Optional[bool] = None, keyterms: Optional[Sequence[str]] = None, model: Optional[str] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> ASRResponse
 
 class fishaudio.resources.AccountClient
   def __init__(self, client_wrapper: ClientWrapper)
+  def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, team_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
   def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Credits
   def get_package(self, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Package
 
 class fishaudio.resources.AsyncASRClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
-  def stream_websocket(self, audio_stream: AsyncIterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> AsyncASRRealtimeStream
+  def stream_websocket(self, audio_stream: AsyncIterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, verbatim: Optional[bool] = None, diarization_mode: Optional[Literal['standard', 'pro']] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> AsyncASRRealtimeStream
   async def transcribe(self, *, audio: bytes, language: Optional[str] = OMIT, include_timestamps: bool = True, tag_audio_events: Optional[bool] = None, diarize: Optional[Union[bool, Literal['auto']]] = None, num_speakers: Optional[int] = None, min_speakers: Optional[int] = None, max_speakers: Optional[int] = None, text_format: Optional[Literal['written', 'spoken']] = None, verbatim: Optional[bool] = None, keyterms: Optional[Sequence[str]] = None, model: Optional[str] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> ASRResponse
 
 class fishaudio.resources.AsyncAccountClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
+  async def get_billing_usage(self, *, from_: str = OMIT, to: str = OMIT, group_by: Literal['sku', 'product'] = OMIT, product: str = OMIT, model: str = OMIT, include_empty_days: bool = OMIT, team_id: str = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> BillingUsage
   async def get_credits(self, *, check_free_credit: Optional[bool] = OMIT, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Credits
   async def get_package(self, *, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> Package
 

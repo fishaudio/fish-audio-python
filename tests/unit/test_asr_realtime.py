@@ -39,11 +39,15 @@ from fishaudio.resources.asr_realtime import (
 from fishaudio.types import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
+    ASRCommittedSpeakerTurn,
     ASRConfigureEvent,
     ASRContext,
     ASRContextAddEvent,
     ASRContextItem,
     ASRDraftEvent,
+    ASRDraftSpeakerTurn,
+    ASREagerEndOfTurnEvent,
+    ASREagerSpeakerTurn,
     ASRErrorEvent,
     ASRFinalizeEvent,
     ASRRealtimeConfig,
@@ -81,6 +85,49 @@ COMMITTED = {
     "user_turn": True,
     "turn_kind": "user",
 }
+# A two-speaker turn with results.speaker_turns, as the docs give each message.
+# speaker:0 spoke in turn 0, so new is False; speaker:1 first appears in this
+# draft (new is True) and is not new on the eager and committed after it.
+# speaker:0 starts at 0.0; zero and nonzero confidences are mixed.
+SPEAKER_TEXT = "<|speaker:0|> Hi. <|speaker:1|> Hello."
+DRAFT_SPEAKERS = {
+    "type": "draft",
+    "seq": 2,
+    "turn_index": 1,
+    "text": SPEAKER_TEXT,
+    "settled_text": "",
+    "speaker_turns": [
+        {"speaker": "speaker:0", "confidence": 0.0, "new": False},
+        {"speaker": "speaker:1", "new": True},
+    ],
+}
+EAGER_SPEAKERS = {
+    "type": "eager_end_of_turn",
+    "seq": 3,
+    "turn_index": 1,
+    "text": SPEAKER_TEXT,
+    "speaker_turns": [
+        {"speaker": "speaker:0", "text": "Hi.", "confidence": 0.0, "new": False},
+        {"speaker": "speaker:1", "text": "Hello.", "new": False},
+    ],
+}
+COMMITTED_SPEAKERS = {
+    "type": "committed",
+    "seq": 4,
+    "turn_index": 1,
+    "text": SPEAKER_TEXT,
+    "speaker_turns": [
+        {
+            "speaker": "speaker:0",
+            "text": "Hi.",
+            "start": 0.0,
+            "end": 0.62,
+            "confidence": 0.0,
+            "new": False,
+        },
+        {"speaker": "speaker:1", "text": "Hello.", "new": False},
+    ],
+}
 SESSION_DONE = {
     "type": "session_done",
     "seq": 4,
@@ -111,6 +158,38 @@ def transcribe_script(conn):
     conn.send(COMMITTED)
     conn.send(SESSION_DONE)
     conn.close(1000, "done")
+
+
+def speaker_turns_script(conn):
+    conn.recv()
+    conn.send(SESSION_STARTED)
+    conn.recv_until("audio_done")
+    for message in (
+        DRAFT_SPEAKERS,
+        EAGER_SPEAKERS,
+        COMMITTED_SPEAKERS,
+        {**SESSION_DONE, "seq": 5},
+    ):
+        conn.send(message)
+    conn.close(1000, "done")
+
+
+def assert_speaker_turn_events(events):
+    draft, eager, committed = (
+        e for e in events if e.type in ("draft", "eager_end_of_turn", "committed")
+    )
+    assert isinstance(draft, ASRDraftEvent)
+    assert isinstance(eager, ASREagerEndOfTurnEvent)
+    assert isinstance(committed, ASRCommittedEvent)
+    assert [type(t) for t in draft.speaker_turns] == [ASRDraftSpeakerTurn] * 2
+    assert [t.text for t in eager.speaker_turns] == ["Hi.", "Hello."]
+    assert isinstance(committed.speaker_turns[0], ASRCommittedSpeakerTurn)
+    assert [t.new for t in draft.speaker_turns] == [False, True]
+    assert [t.new for t in committed.speaker_turns] == [False, False]
+    first = committed.speaker_turns[0]
+    assert (first.start, first.end, first.confidence) == (0.0, 0.62, 0.0)
+    assert first.start is not None and first.confidence is not None
+    assert eager.speaker_turns[0].confidence == 0.0
 
 
 def open_ended_script(conn):
@@ -364,6 +443,59 @@ class TestEncoding:
                 **kw,
             )
 
+    def test_verbatim_and_diarization_mode_are_sent_only_when_set(self):
+        def results_sent(config=None, **kw):
+            merged = _realtime_config(
+                config or ASRRealtimeConfig(),
+                sample_rate=None,
+                turn_detection=None,
+                eager=None,
+                drafts=None,
+                diarize=None,
+                terms=None,
+                **kw,
+            )
+            return ormsgpack.unpackb(encode_config(merged)).get("results")
+
+        # transcribe-stream-1 refuses both fields with any value, so None
+        # leaves them off the wire, and a value that is set is always sent.
+        assert results_sent(verbatim=None, diarization_mode=None) is None
+        assert results_sent(verbatim=False) == {"verbatim": False}
+        assert results_sent(verbatim=True) == {"verbatim": True}
+        assert results_sent(diarization_mode="standard") == {
+            "diarization_mode": "standard"
+        }
+
+        nested = ASRRealtimeConfig(
+            results=ASRResults(verbatim=True, diarization_mode="standard")
+        )
+        before = nested.model_copy(deep=True)
+        assert results_sent(nested) == {
+            "verbatim": True,
+            "diarization_mode": "standard",
+        }
+        assert results_sent(nested, verbatim=False, diarization_mode="pro") == {
+            "verbatim": False,
+            "diarization_mode": "pro",
+        }
+        assert nested == before
+
+    @pytest.mark.parametrize("kw", [{"diarization_mode": "Pro"}, {"verbatim": "maybe"}])
+    def test_invalid_verbatim_or_diarization_mode_fails_before_connecting(self, kw):
+        # Nothing listens on this address: the error comes before a connection.
+        client = FishAudio(api_key="test-key", base_url="http://127.0.0.1:9")
+        with pytest.raises(ValueError):
+            client.asr.stream_websocket(iter([CHUNK]), **kw)
+
+    def test_configure_sends_verbatim_and_diarization_mode(self):
+        event = ASRConfigureEvent(
+            results=ASRResults(verbatim=False, diarization_mode="pro")
+        )
+        assert ormsgpack.unpackb(encode_message(event)) == {
+            "type": "configure",
+            "results": {"verbatim": False, "diarization_mode": "pro"},
+        }
+
     def test_audio_is_packed_as_msgpack_bin(self):
         packed = encode_message(b"\x01\x02\x03")
         assert ormsgpack.unpackb(packed) == {"type": "audio", "data": b"\x01\x02\x03"}
@@ -393,6 +525,19 @@ class TestEncoding:
             (
                 ASRConfigureEvent(context=ASRContext(terms=["Main Street"])),
                 {"type": "configure", "context": {"terms": ["Main Street"]}},
+            ),
+            (
+                ASRConfigureEvent(
+                    results=ASRResults(diarize=False, speaker_turns=True)
+                ),
+                {
+                    "type": "configure",
+                    "results": {"diarize": False, "speaker_turns": True},
+                },
+            ),
+            (
+                ASRConfigureEvent(results=ASRResults(speaker_turns=False)),
+                {"type": "configure", "results": {"speaker_turns": False}},
             ),
         ],
     )
@@ -431,6 +576,132 @@ class TestDecoding:
         assert isinstance(event, ASRDraftEvent)
         assert (event.text, event.settled_text) == ("what's the weather", "")
         assert event.language is None
+
+    def test_speaker_turns_on_draft_eager_and_committed(self):
+        draft = decode_event(ormsgpack.packb(DRAFT_SPEAKERS))
+        eager = decode_event(ormsgpack.packb(EAGER_SPEAKERS))
+        committed = decode_event(ormsgpack.packb(COMMITTED_SPEAKERS))
+
+        assert draft.speaker_turns == [
+            ASRDraftSpeakerTurn(speaker="speaker:0", confidence=0.0, new=False),
+            ASRDraftSpeakerTurn(speaker="speaker:1", new=True),
+        ]
+        assert eager.speaker_turns == [
+            ASREagerSpeakerTurn(
+                speaker="speaker:0", text="Hi.", confidence=0.0, new=False
+            ),
+            ASREagerSpeakerTurn(speaker="speaker:1", text="Hello.", new=False),
+        ]
+        assert committed.speaker_turns == [
+            ASRCommittedSpeakerTurn(
+                speaker="speaker:0",
+                text="Hi.",
+                start=0.0,
+                end=0.62,
+                confidence=0.0,
+                new=False,
+            ),
+            ASRCommittedSpeakerTurn(speaker="speaker:1", text="Hello.", new=False),
+        ]
+        # The values as sent, not only equal models (a model-level change
+        # would change both sides): nothing renamed, dropped or rescaled; a
+        # zero start or confidence stays 0.0; new is kept as sent.
+        for event, message in (
+            (draft, DRAFT_SPEAKERS),
+            (eager, EAGER_SPEAKERS),
+            (committed, COMMITTED_SPEAKERS),
+        ):
+            sent = [t.model_dump(exclude_none=True) for t in event.speaker_turns]
+            assert sent == message["speaker_turns"]
+        assert [t.new for t in draft.speaker_turns] == [False, True]
+        first = committed.speaker_turns[0]
+        assert first.start is not None and first.confidence is not None
+        # Nonzero, distinct timings and confidence arrive as sent.
+        timed = {
+            "speaker": "speaker:1",
+            "text": "Hello.",
+            "start": 1.125,
+            "end": 1.875,
+            "confidence": 0.753,
+            "new": False,
+        }
+        # With the word it covers: seconds here, milliseconds on the word.
+        word = {"text": "Hello.", "start_ms": 1125, "end_ms": 1875}
+        event = decode_event(
+            ormsgpack.packb(
+                {**COMMITTED_SPEAKERS, "speaker_turns": [timed], "words": [word]}
+            )
+        )
+        assert [t.model_dump(exclude_none=True) for t in event.speaker_turns] == [timed]
+        turn, decoded_word = event.speaker_turns[0], event.words[0]
+        assert (turn.start * 1000, turn.end * 1000) == (
+            decoded_word.start_ms,
+            decoded_word.end_ms,
+        )
+        # What the server leaves out stays unknown, not 0.
+        second = committed.speaker_turns[1]
+        assert (second.start, second.end, second.confidence) == (None, None, None)
+
+    def test_speaker_turns_keep_fields_this_version_does_not_know(self):
+        for message in (DRAFT_SPEAKERS, EAGER_SPEAKERS, COMMITTED_SPEAKERS):
+            turns = [{**t, "future": 1} for t in message["speaker_turns"]]
+            event = decode_event(ormsgpack.packb({**message, "speaker_turns": turns}))
+            assert [t.future for t in event.speaker_turns] == [1, 1]
+
+    def test_speaker_turns_absent_or_empty(self):
+        for message in (
+            DRAFT,
+            COMMITTED,
+            {"type": "eager_end_of_turn", "turn_index": 0, "text": "Hi."},
+        ):
+            assert decode_event(ormsgpack.packb(message)).speaker_turns is None
+        # Text without speaker tags gives an empty list, which is not None.
+        for message in (DRAFT, EAGER_SPEAKERS, COMMITTED):
+            event = decode_event(ormsgpack.packb({**message, "speaker_turns": []}))
+            assert event.speaker_turns == []
+
+    @pytest.mark.parametrize(
+        "message, entry",
+        [
+            (DRAFT_SPEAKERS, {"speaker": "speaker:2", "confidence": 0.42, "new": True}),
+            (
+                EAGER_SPEAKERS,
+                {
+                    "speaker": "speaker:2",
+                    "text": "Bye.",
+                    "confidence": 0.42,
+                    "new": True,
+                },
+            ),
+            (
+                COMMITTED_SPEAKERS,
+                {
+                    "speaker": "speaker:2",
+                    "text": "Bye.",
+                    "start": 2.5,
+                    "end": 2.75,
+                    "confidence": 0.42,
+                    "new": True,
+                },
+            ),
+        ],
+        ids=lambda value: value.get("type", ""),
+    )
+    def test_a_first_appearance_arrives_as_sent(self, message, entry):
+        # new=True and a nonzero confidence on each of the three events.
+        event = decode_event(ormsgpack.packb({**message, "speaker_turns": [entry]}))
+        assert [t.model_dump(exclude_none=True) for t in event.speaker_turns] == [entry]
+        assert event.speaker_turns[0].new is True
+
+    def test_speaker_turns_setting_is_sent_only_when_set(self):
+        def results_sent(results):
+            config = ASRRealtimeConfig(results=results)
+            return ormsgpack.unpackb(encode_config(config)).get("results")
+
+        assert results_sent(ASRResults()) == {}
+        # `is`, since 1 == True: the wire value must be a boolean.
+        assert results_sent(ASRResults(speaker_turns=True))["speaker_turns"] is True
+        assert results_sent(ASRResults(speaker_turns=False))["speaker_turns"] is False
 
     @pytest.mark.parametrize(
         "message",
@@ -551,8 +822,12 @@ class TestSyncSession:
                     stream.add_context([ASRContextItem(role="assistant", text="Hi.")])
                     stream.configure(
                         turn_detection=ASRTurnDetection(mode="vad"),
+                        results=ASRResults(speaker_turns=False),
                         terms=["Fish Audio"],
                     )
+                    # Left out, the setting is not sent; set, it is.
+                    stream.configure(results=ASRResults(drafts=True))
+                    stream.configure(results=ASRResults(speaker_turns=True))
                     stream.finalize()
                     stream.keepalive()
                     release.set()
@@ -571,12 +846,17 @@ class TestSyncSession:
             {
                 "type": "configure",
                 "turn_detection": {"mode": "vad"},
+                "results": {"speaker_turns": False},
                 "context": {"terms": ["Fish Audio"]},
             },
+            {"type": "configure", "results": {"drafts": True}},
+            {"type": "configure", "results": {"speaker_turns": True}},
             {"type": "finalize"},
             {"type": "keepalive"},
             {"type": "audio_done"},
         ]
+        assert control[2]["results"]["speaker_turns"] is False
+        assert control[4]["results"]["speaker_turns"] is True
 
     def test_unknown_messages_are_skipped(self):
         def script(conn):
@@ -873,6 +1153,19 @@ class TestSyncSession:
         conn = server.stop()
         assert conn.received[0]["results"] == {"diarize": False}
 
+    def test_speaker_turns_are_requested_and_typed(self):
+        with serving(speaker_turns_script) as (server, client):
+            events = list(
+                client.asr.stream_websocket(
+                    iter([CHUNK]),
+                    config=ASRRealtimeConfig(results=ASRResults(speaker_turns=True)),
+                )
+            )
+        conn = server.stop()
+        assert conn.received[0]["results"] == {"speaker_turns": True}
+        assert conn.received[0]["results"]["speaker_turns"] is True
+        assert_speaker_turn_events(events)
+
     def test_early_exit_stops_the_sender_and_closes_the_audio_generator(self):
         closed = threading.Event()
 
@@ -1100,7 +1393,10 @@ class TestAsyncSession:
                     await stream.add_context(
                         [ASRContextItem(role="assistant", text="Hi.")]
                     )
+                    # Left out, the setting is not sent; set, it is.
                     await stream.configure(results=ASRResults(drafts=True))
+                    await stream.configure(results=ASRResults(speaker_turns=True))
+                    await stream.configure(results=ASRResults(speaker_turns=False))
                     await stream.finalize()
                     await stream.keepalive()
                     release.set()
@@ -1117,10 +1413,14 @@ class TestAsyncSession:
                 "reset_history": False,
             },
             {"type": "configure", "results": {"drafts": True}},
+            {"type": "configure", "results": {"speaker_turns": True}},
+            {"type": "configure", "results": {"speaker_turns": False}},
             {"type": "finalize"},
             {"type": "keepalive"},
             {"type": "audio_done"},
         ]
+        assert control[3]["results"]["speaker_turns"] is True
+        assert control[4]["results"]["speaker_turns"] is False
 
     async def test_recoverable_error_is_an_event_and_the_session_continues(self):
         def script(conn):
@@ -1157,12 +1457,19 @@ class TestAsyncSession:
                 model="transcribe-stream-2",
                 text_format="spoken",
                 primary_speaker=True,
+                verbatim=False,
+                diarization_mode="pro",
                 language_hints=["en"],
             ):
                 pass
             conn = await astop(server)
         config = conn.received[0]
-        assert config["results"] == {"text_format": "spoken", "primary_speaker": True}
+        assert config["results"] == {
+            "text_format": "spoken",
+            "primary_speaker": True,
+            "verbatim": False,
+            "diarization_mode": "pro",
+        }
         assert config["language_hints"] == ["en"]
 
     async def test_fatal_error_event_raises(self):
@@ -1282,6 +1589,20 @@ class TestAsyncSession:
                 pass
             conn = await astop(server)
         assert conn.received[0]["results"] == {"diarize": False}
+
+    async def test_speaker_turns_are_requested_and_typed(self):
+        async with aserving(speaker_turns_script) as (server, client):
+            events = [
+                event
+                async for event in client.asr.stream_websocket(
+                    aiter_chunks(CHUNK),
+                    config=ASRRealtimeConfig(results=ASRResults(speaker_turns=True)),
+                )
+            ]
+            conn = await astop(server)
+        assert conn.received[0]["results"] == {"speaker_turns": True}
+        assert conn.received[0]["results"]["speaker_turns"] is True
+        assert_speaker_turn_events(events)
 
     async def test_closing_closes_the_audio_generator(self):
         closed = asyncio.Event()

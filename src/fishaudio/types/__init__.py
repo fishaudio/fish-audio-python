@@ -1,17 +1,30 @@
 """Type definitions for the Fish Audio SDK."""
 
-from .account import Credits, Package
+from .account import (
+    BillingUsage,
+    BillingUsageDay,
+    BillingUsageGroupBy,
+    BillingUsageItem,
+    BillingUsagePricingBasis,
+    BillingUsageSummary,
+    Credits,
+    Package,
+)
 from .asr import ASRDiarize, ASRResponse, ASRSegment, ASRTextFormat, SpeakerTurn
 from .asr_realtime import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
+    ASRCommittedSpeakerTurn,
     ASRConfiguredEvent,
     ASRConfigureEvent,
     ASRContext,
     ASRContextAddEvent,
     ASRContextItem,
+    ASRDiarizationMode,
     ASRDraftEvent,
+    ASRDraftSpeakerTurn,
     ASREagerEndOfTurnEvent,
+    ASREagerSpeakerTurn,
     ASREotProbEvent,
     ASRErrorEvent,
     ASRFinalizeEvent,
@@ -98,6 +111,12 @@ from .voices import Author, Sample, Voice
 
 __all__ = [  # noqa: RUF022 - grouped by topic
     # Account types
+    "BillingUsage",
+    "BillingUsageDay",
+    "BillingUsageGroupBy",
+    "BillingUsageItem",
+    "BillingUsagePricingBasis",
+    "BillingUsageSummary",
     "Credits",
     "Package",
     # Auth types
@@ -111,13 +130,17 @@ __all__ = [  # noqa: RUF022 - grouped by topic
     # Realtime ASR types
     "ASRAgentSpeakingEvent",
     "ASRCommittedEvent",
+    "ASRCommittedSpeakerTurn",
     "ASRConfiguredEvent",
     "ASRConfigureEvent",
     "ASRContext",
     "ASRContextAddEvent",
     "ASRContextItem",
+    "ASRDiarizationMode",
     "ASRDraftEvent",
+    "ASRDraftSpeakerTurn",
     "ASREagerEndOfTurnEvent",
+    "ASREagerSpeakerTurn",
     "ASREotProbEvent",
     "ASRErrorEvent",
     "ASRFinalizeEvent",
