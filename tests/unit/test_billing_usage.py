@@ -160,9 +160,23 @@ def test_sends_no_query_by_default(is_async: bool) -> None:
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-def test_sends_sku_and_include_empty_days_true(is_async: bool) -> None:
-    _, request = _call(is_async, REPORT, group_by="sku", include_empty_days=True)
-    assert dict(request.url.params) == {"group_by": "sku", "include_empty_days": "true"}
+@pytest.mark.parametrize(
+    "params, query",
+    [
+        (
+            {"group_by": "sku", "include_empty_days": True},
+            {"group_by": "sku", "include_empty_days": "true"},
+        ),
+        ({"include_empty_days": False}, {"include_empty_days": "false"}),
+        ({"product": "asr"}, {"product": "asr"}),
+        ({"model": "transcribe-2"}, {"model": "transcribe-2"}),
+    ],
+)
+def test_sends_each_filter_alone(
+    is_async: bool, params: dict[str, Any], query: dict[str, str]
+) -> None:
+    _, request = _call(is_async, REPORT, **params)
+    assert dict(request.url.params) == query
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -208,6 +222,7 @@ def test_a_key_without_billing_read_raises_permission_error(is_async: bool) -> N
     )
     assert isinstance(error, PermissionError)
     assert error.status == 403
+    assert error.reason == "api_key_scope_forbidden"
     assert len(sent) == 1
 
 
@@ -252,11 +267,11 @@ OTHER_REPORT: dict[str, Any] = {
     },
     "as_of": "2026-12-16T23:10:00.123456789Z",
     "summary": {
-        "cost_usd": "123456.789012345678",
-        "covered_by_credits_usd": "1.000000000001",
-        "paid_from_balance_usd": "123455.539012345677",
-        "overage_usd": "0.25",
-        "net_of_credits_usd": "123455.789012345677",
+        "cost_usd": "123456.789012345678000003",
+        "covered_by_credits_usd": "1.000000000000000001",
+        "paid_from_balance_usd": "123455.539012345678000001",
+        "overage_usd": "0.250000000000000001",
+        "net_of_credits_usd": "123455.789012345678000002",
     },
     "days": [
         {
@@ -265,11 +280,11 @@ OTHER_REPORT: dict[str, Any] = {
             "source": "ledger",
             "is_partial": False,
             "last_changed_at": "2026-12-16T23:00:00Z",
-            "cost_usd": "123456.789012345678",
-            "covered_by_credits_usd": "1.000000000001",
-            "paid_from_balance_usd": "123455.539012345677",
-            "overage_usd": "0.25",
-            "net_of_credits_usd": "123455.789012345677",
+            "cost_usd": "123456.789012345678000003",
+            "covered_by_credits_usd": "1.000000000000000001",
+            "paid_from_balance_usd": "123455.539012345678000001",
+            "overage_usd": "0.250000000000000001",
+            "net_of_credits_usd": "123455.789012345678000002",
             "items": [
                 {
                     "product": "tts",
@@ -293,11 +308,11 @@ OTHER_REPORT: dict[str, Any] = {
                     "unit": None,
                     "pricing": "metered",
                     "quantity": None,
-                    "cost_usd": "123456.789012345678",
-                    "covered_by_credits_usd": "1.000000000001",
-                    "paid_from_balance_usd": "123455.539012345677",
-                    "overage_usd": "0.25",
-                    "net_of_credits_usd": "123455.789012345677",
+                    "cost_usd": "123456.789012345678000003",
+                    "covered_by_credits_usd": "1.000000000000000001",
+                    "paid_from_balance_usd": "123455.539012345678000001",
+                    "overage_usd": "0.250000000000000001",
+                    "net_of_credits_usd": "123455.789012345678000002",
                 },
             ],
         }
@@ -310,9 +325,11 @@ def test_values_that_differ_from_defaults_arrive_exact(is_async: bool) -> None:
     usage, _ = _call(is_async, OTHER_REPORT)
     assert usage.model_dump(mode="json", by_alias=True) == OTHER_REPORT
     assert usage.invoice_timezone == "Asia/Tokyo"
-    assert usage.summary.cost_usd == Decimal("123456.789012345678")
-    assert usage.summary.covered_by_credits_usd == Decimal("1.000000000001")
-    assert usage.summary.overage_usd == Decimal("0.25")
+    assert usage.summary.cost_usd == Decimal("123456.789012345678000003")
+    assert usage.summary.covered_by_credits_usd == Decimal("1.000000000000000001")
+    assert usage.summary.paid_from_balance_usd == Decimal("123455.539012345678000001")
+    assert usage.summary.overage_usd == Decimal("0.250000000000000001")
+    assert usage.summary.net_of_credits_usd == Decimal("123455.789012345678000002")
     deferred, mixed = usage.days[0].items
     assert deferred.category == "voice"
     assert deferred.cost_usd == Decimal(0) and deferred.quantity == Decimal(1200)
@@ -323,6 +340,7 @@ def test_values_that_differ_from_defaults_arrive_exact(is_async: bool) -> None:
 def test_nested_fields_the_api_may_leave_out_are_none(is_async: bool) -> None:
     sparse = {
         **OTHER_REPORT,
+        "pricing_basis": {},
         "days": [
             {"date": "2026-12-16", "available": False, "is_partial": False},
             {
@@ -334,17 +352,27 @@ def test_nested_fields_the_api_may_leave_out_are_none(is_async: bool) -> None:
         ],
     }
     usage, _ = _call(is_async, sparse)
+    assert usage.pricing_basis is not None
+    assert usage.pricing_basis.model_dump() == {
+        "discounts": "after_discounts",
+        "credits": "broken_out",
+        "invoice_authoritative": True,
+        "description": None,
+    }
     empty, partial = usage.days
-    assert empty.items == [] and empty.source is None and empty.cost_usd is None
+    assert empty.items == []
+    funding = [
+        "cost_usd",
+        "covered_by_credits_usd",
+        "paid_from_balance_usd",
+        "overage_usd",
+        "net_of_credits_usd",
+    ]
+    day_left_out = ["source", "last_changed_at", *funding]
+    assert empty.model_dump(include=set(day_left_out)) == dict.fromkeys(day_left_out)
     item = partial.items[0]
-    assert (item.model, item.category, item.sku, item.unit, item.quantity) == (
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    assert item.covered_by_credits_usd is None and item.net_of_credits_usd is None
+    item_left_out = ["model", "category", "sku", "unit", "quantity", *funding[1:]]
+    assert item.model_dump(include=set(item_left_out)) == dict.fromkeys(item_left_out)
 
 
 @pytest.mark.parametrize("is_async", [False, True])
