@@ -86,6 +86,8 @@ COMMITTED = {
     "turn_kind": "user",
 }
 # A two-speaker turn with results.speaker_turns, as the docs give each message.
+# speaker:0 spoke in an earlier turn (new is False), speaker:1 is new; speaker:0
+# starts at 0.0 and its confidence on eager and committed is 0.0.
 SPEAKER_TEXT = "<|speaker:0|> Hi. <|speaker:1|> Hello."
 DRAFT_SPEAKERS = {
     "type": "draft",
@@ -94,7 +96,7 @@ DRAFT_SPEAKERS = {
     "text": SPEAKER_TEXT,
     "settled_text": "",
     "speaker_turns": [
-        {"speaker": "speaker:0", "confidence": 0.91, "new": True},
+        {"speaker": "speaker:0", "confidence": 0.91, "new": False},
         {"speaker": "speaker:1", "new": True},
     ],
 }
@@ -104,7 +106,7 @@ EAGER_SPEAKERS = {
     "turn_index": 0,
     "text": SPEAKER_TEXT,
     "speaker_turns": [
-        {"speaker": "speaker:0", "text": "Hi.", "confidence": 0.91, "new": True},
+        {"speaker": "speaker:0", "text": "Hi.", "confidence": 0.0, "new": False},
         {"speaker": "speaker:1", "text": "Hello.", "new": True},
     ],
 }
@@ -117,10 +119,10 @@ COMMITTED_SPEAKERS = {
         {
             "speaker": "speaker:0",
             "text": "Hi.",
-            "start": 0.3,
+            "start": 0.0,
             "end": 0.62,
-            "confidence": 0.91,
-            "new": True,
+            "confidence": 0.0,
+            "new": False,
         },
         {"speaker": "speaker:1", "text": "Hello.", "new": True},
     ],
@@ -176,10 +178,12 @@ def assert_speaker_turn_events(events):
     assert [type(t) for t in draft.speaker_turns] == [ASRDraftSpeakerTurn] * 2
     assert [t.text for t in eager.speaker_turns] == ["Hi.", "Hello."]
     assert isinstance(committed.speaker_turns[0], ASRCommittedSpeakerTurn)
-    assert (committed.speaker_turns[0].start, committed.speaker_turns[0].end) == (
-        0.3,
-        0.62,
-    )
+    for event in (draft, eager, committed):
+        assert [t.new for t in event.speaker_turns] == [False, True]
+    first = committed.speaker_turns[0]
+    assert (first.start, first.end, first.confidence) == (0.0, 0.62, 0.0)
+    assert first.start is not None and first.confidence is not None
+    assert eager.speaker_turns[0].confidence == 0.0
 
 
 def open_ended_script(conn):
@@ -463,6 +467,19 @@ class TestEncoding:
                 ASRConfigureEvent(context=ASRContext(terms=["Main Street"])),
                 {"type": "configure", "context": {"terms": ["Main Street"]}},
             ),
+            (
+                ASRConfigureEvent(
+                    results=ASRResults(diarize=False, speaker_turns=True)
+                ),
+                {
+                    "type": "configure",
+                    "results": {"diarize": False, "speaker_turns": True},
+                },
+            ),
+            (
+                ASRConfigureEvent(results=ASRResults(speaker_turns=False)),
+                {"type": "configure", "results": {"speaker_turns": False}},
+            ),
         ],
     )
     def test_control_messages(self, message, expected):
@@ -507,12 +524,12 @@ class TestDecoding:
         committed = decode_event(ormsgpack.packb(COMMITTED_SPEAKERS))
 
         assert draft.speaker_turns == [
-            ASRDraftSpeakerTurn(speaker="speaker:0", confidence=0.91, new=True),
+            ASRDraftSpeakerTurn(speaker="speaker:0", confidence=0.91, new=False),
             ASRDraftSpeakerTurn(speaker="speaker:1", new=True),
         ]
         assert eager.speaker_turns == [
             ASREagerSpeakerTurn(
-                speaker="speaker:0", text="Hi.", confidence=0.91, new=True
+                speaker="speaker:0", text="Hi.", confidence=0.0, new=False
             ),
             ASREagerSpeakerTurn(speaker="speaker:1", text="Hello.", new=True),
         ]
@@ -520,16 +537,30 @@ class TestDecoding:
             ASRCommittedSpeakerTurn(
                 speaker="speaker:0",
                 text="Hi.",
-                start=0.3,
+                start=0.0,
                 end=0.62,
-                confidence=0.91,
-                new=True,
+                confidence=0.0,
+                new=False,
             ),
             ASRCommittedSpeakerTurn(speaker="speaker:1", text="Hello.", new=True),
         ]
+        # The values themselves, not only equal models: a returning speaker's
+        # new is False, and a zero start or confidence stays 0.0.
+        for event in (draft, eager, committed):
+            assert [t.new for t in event.speaker_turns] == [False, True]
+        first = committed.speaker_turns[0]
+        assert (first.start, first.confidence) == (0.0, 0.0)
+        assert first.start is not None and first.confidence is not None
+        assert draft.speaker_turns[0].confidence == 0.91
         # What the server leaves out stays unknown, not 0.
         second = committed.speaker_turns[1]
         assert (second.start, second.end, second.confidence) == (None, None, None)
+
+    def test_speaker_turns_keep_fields_this_version_does_not_know(self):
+        for message in (DRAFT_SPEAKERS, EAGER_SPEAKERS, COMMITTED_SPEAKERS):
+            turns = [{**t, "future": 1} for t in message["speaker_turns"]]
+            event = decode_event(ormsgpack.packb({**message, "speaker_turns": turns}))
+            assert [t.future for t in event.speaker_turns] == [1, 1]
 
     def test_speaker_turns_absent_or_empty(self):
         for message in (

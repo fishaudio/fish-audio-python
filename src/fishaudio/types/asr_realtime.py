@@ -249,6 +249,8 @@ class ASRDraftSpeakerTurn(BaseModel):
         new: True the first time this speaker number appears in any text of the session
     """
 
+    model_config = ConfigDict(extra="allow")
+
     speaker: str
     confidence: Optional[float] = None
     new: bool
@@ -263,6 +265,8 @@ class ASREagerSpeakerTurn(BaseModel):
         confidence: Confidence in the speaker label, 0 to 1. None when unscored
         new: True the first time this speaker number appears in any text of the session
     """
+
+    model_config = ConfigDict(extra="allow")
 
     speaker: str
     text: str
@@ -282,6 +286,8 @@ class ASRCommittedSpeakerTurn(BaseModel):
         confidence: Confidence in the speaker label, 0 to 1. None when unscored
         new: True the first time this speaker number appears in any text of the session
     """
+
+    model_config = ConfigDict(extra="allow")
 
     speaker: str
     text: str
@@ -388,8 +394,9 @@ class ASREagerEndOfTurnEvent(_ServerEvent):
         seq: Sequence number
         turn_index: The turn that probably ended
         text: Exactly what committed will say unless turn_resumed follows. Can be empty
-        speaker_turns: As committed will give them, without start and end. Only
-            with ``speaker_turns=True`` and diarize not False; None otherwise
+        speaker_turns: As committed will give them, without start and end, unless
+            turn_resumed follows. Only with ``speaker_turns=True`` and diarize
+            not False; None otherwise
         language: English name of the detected language. None if not identified
         language_code: ISO 639-1 code of the detected language. None if not identified
         audio_ms: The audio position of the signal
