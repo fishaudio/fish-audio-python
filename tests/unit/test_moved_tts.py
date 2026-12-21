@@ -393,7 +393,30 @@ async def test_a_moved_tts_call_reads_each_answer_as_before(
     for client in (sync, a):
         old = await _outcome(call, "old", client, {"text": "x"})
         new = await _outcome(call, "new", client, {"text": "x"})
+        if "timestamps" in call and scenario in _NOT_EVENTS:
+            old = _cut_off(old)
         assert old == new
+
+
+# A 2xx whose body is not events ends inside what the decoder reads as an
+# event. The old calls returned no audio as success; the timestamps calls
+# now raise, as for any body that ends in the middle of an event.
+_NOT_EVENTS = ("a 2xx that is not JSON", "a 202 with JSON")
+_CUT = (
+    FishAudioError,
+    "Text-to-speech stream ended in the middle of an event; the audio is incomplete.",
+    "t-tts",
+    type(None),
+)
+
+
+def _cut_off(outcome: Any) -> Any:
+    """``outcome``, a success of an old call, as the cut-off error."""
+    if outcome[0] == "streamed":
+        assert outcome[2] is None
+        return (outcome[0], outcome[1], _CUT, outcome[3])
+    assert outcome[0] == "returned"
+    return ("raised", _CUT)
 
 
 def test_the_comparison_sees_each_chunk() -> None:

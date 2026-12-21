@@ -17,7 +17,8 @@ class SSEDecoder:
     were completed by those bytes. Lines end with CRLF, LF or CR, the three
     endings the SSE specification allows; other Unicode line separators stay
     inside the payload. An event left unterminated when the stream ends is
-    dropped, as the specification requires.
+    not dispatched, as the specification requires; `in_event` tells the
+    caller that the stream stopped inside one.
     """
 
     def __init__(self) -> None:
@@ -26,6 +27,14 @@ class SSEDecoder:
         self._first_line = True
         self._event = ""
         self._data: list[str] = []
+
+    @property
+    def in_event(self) -> bool:
+        """True if the bytes so far end inside an event, before its blank line."""
+        partial = self._buffer
+        return bool(
+            self._event or self._data or (partial and not partial.startswith(b":"))
+        )
 
     def feed(self, chunk: bytes) -> list[ServerSentEvent]:
         """Add bytes from the stream and return the events they complete."""

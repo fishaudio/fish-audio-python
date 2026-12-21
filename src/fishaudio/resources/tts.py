@@ -219,6 +219,21 @@ def _parse_timestamp_event(
         raise error from exc
 
 
+def _check_stream_end(decoder: SSEDecoder, headers: httpx.Headers) -> None:
+    """Raise if the body ended inside an event.
+
+    The API sends no final event, so a body cut off cleanly (by a proxy or the
+    server) would otherwise look like a complete stream with shorter audio.
+    """
+    if decoder.in_event:
+        error = FishAudioError(
+            "Text-to-speech stream ended in the middle of an event; "
+            "the audio is incomplete."
+        )
+        error.trace_id = headers.get("x-fish-trace-id")
+        raise error
+
+
 class TTSClient:
     """Synchronous TTS operations."""
 
@@ -450,8 +465,9 @@ class TTSClient:
                 twice." Audio you read before a break is yours; ``collect()``
                 raises and drops it.
             FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read; raised while you iterate
-                the stream or call ``collect()``, with the trace id.
+                sent an event the SDK cannot read, or the stream ended in the
+                middle of an event (the audio is incomplete); raised while you
+                iterate the stream or call ``collect()``, with the trace id.
 
         Example:
             ```python
@@ -495,6 +511,7 @@ class TTSClient:
                         event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
+            _check_stream_end(decoder, response.headers)
 
         return TTSTimestampStream(
             _events(), on_close=response.close, headers=response.headers
@@ -557,7 +574,8 @@ class TTSClient:
                 message ends with "The API may have generated the audio;
                 sending it again is safe, but may bill it twice."
             FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read, with the trace id.
+                sent an event the SDK cannot read, or the stream ended in the
+                middle of an event (the audio is incomplete), with the trace id.
 
         Example:
             ```python
@@ -1032,8 +1050,9 @@ class AsyncTTSClient:
                 twice." Audio you read before a break is yours; ``collect()``
                 raises and drops it.
             FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read; raised while you iterate
-                the stream or call ``collect()``, with the trace id.
+                sent an event the SDK cannot read, or the stream ended in the
+                middle of an event (the audio is incomplete); raised while you
+                iterate the stream or call ``collect()``, with the trace id.
 
         Example:
             ```python
@@ -1079,6 +1098,7 @@ class AsyncTTSClient:
                         event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
+                _check_stream_end(decoder, response.headers)
             finally:
                 await chunks.aclose()
 
@@ -1143,7 +1163,8 @@ class AsyncTTSClient:
                 message ends with "The API may have generated the audio;
                 sending it again is safe, but may bill it twice."
             FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read, with the trace id.
+                sent an event the SDK cannot read, or the stream ended in the
+                middle of an event (the audio is incomplete), with the trace id.
 
         Example:
             ```python
