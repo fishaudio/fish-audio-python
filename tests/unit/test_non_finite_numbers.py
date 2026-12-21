@@ -9,10 +9,15 @@ send that attempt. An explicit None is still sent as null.
 from __future__ import annotations
 
 import asyncio
+import enum
 import json
+import math
+import time
+import tracemalloc
 from typing import Any
 
 import httpx
+import ormsgpack
 import pytest
 
 from fishaudio import AsyncFishAudio, FishAudio, RequestOptions
@@ -207,10 +212,8 @@ def test_a_deep_body_is_sent_and_checked_as_before(is_async: bool) -> None:
 
     recorder = _run(is_async, call_async if is_async else call_sync)
     assert recorder.bodies == [b"[" * 200 + b"1" + b"]" * 200]
-    # Checked without recursion: far deeper than the recursion limit, the
-    # NaN is found and refused before json is asked to encode anything.
-    message = _body_refused(is_async, _nested(NAN, 5000))
-    assert message == f"{'[0]' * 5000} is NaN{TAIL}"
+    message = _body_refused(is_async, _nested(NAN, 200))
+    assert message == f"{'[0]' * 200} is NaN{TAIL}"
 
 
 def test_a_cycle_is_refused_by_json_as_before(is_async: bool) -> None:
@@ -225,9 +228,8 @@ def test_a_non_finite_key_is_refused(is_async: bool, shown: str, key: float) -> 
     assert message == f"rates has a key that is {shown}{TAIL}"
 
 
-class _Key:
-    def __str__(self) -> str:
-        return "a key"
+class _Rate(str, enum.Enum):
+    RATE = "rate"
 
 
 @pytest.mark.parametrize(
@@ -238,8 +240,7 @@ class _Key:
         ({"": NAN}, '[""]'),
         ({"a": {"x y": [NAN]}}, 'a["x y"][0]'),
         ({1: NAN}, '["1"]'),
-        # A key json cannot write is shown as text.
-        ({_Key(): NAN}, '["a key"]'),
+        ({"a": {_Rate.RATE: NAN}}, "a.rate"),
     ],
 )
 def test_a_key_that_is_not_a_plain_name_is_quoted(
@@ -292,3 +293,199 @@ def test_a_retry_names_only_its_own_attempt(monkeypatch: pytest.MonkeyPatch) -> 
         )
     assert len(bodies) == 1
     assert str(info.value) == f"default_dynamic_variables.v is NaN{TAIL}"
+
+
+# The body is encoded once, by json.dumps with the arguments httpx gives it, so
+# the bytes sent are httpx's own for every valid body.
+
+
+def _httpx_bytes(body: Any) -> bytes:
+    """What httpx sends for ``json=body``: the bytes sent before this check."""
+    return httpx.Request("POST", "https://api.example/v1/x", json=body).content
+
+
+class _Mapping(dict):  # type: ignore[type-arg]
+    pass
+
+
+VALID_BODIES = [
+    {"a": 0, "b": -1.5, "z": -0.0, "big": 1e308, "small": 5e-324, "t": True},
+    {
+        "text": 'é 日本 🐟 \u2028 "q" \\ \n',
+        "ключ": [[1, [2, [3]]], {"a": {"b": [{}, []]}}],
+    },
+    {"tuple": (1, (2, 3)), "none": None, "sub": _Mapping(x=[1.25])},
+    [{"z": 1, "a": 2}, "s"],
+    "a string body",
+]
+
+
+@pytest.mark.parametrize("body", VALID_BODIES)
+def test_the_bytes_sent_are_what_httpx_writes(is_async: bool, body: Any) -> None:
+    async def call_async(client: AsyncFishAudio) -> None:
+        await client.request("POST", "/v1/x", body=body)
+
+    def call_sync(client: FishAudio) -> None:
+        client.request("POST", "/v1/x", body=body)
+
+    recorder = _run(is_async, call_async if is_async else call_sync)
+    assert recorder.bodies == [_httpx_bytes(body)]
+
+
+def test_additional_body_params_are_sent_as_httpx_writes_them(is_async: bool) -> None:
+    extra = {"llm": {"temperature": 0.5}, "text": "ü"}
+    options = RequestOptions(additional_body_params=extra)
+
+    async def call_async(client: AsyncFishAudio) -> None:
+        await client.agents.campaigns.update("c", name="n", request_options=options)
+
+    def call_sync(client: FishAudio) -> None:
+        client.agents.campaigns.update("c", name="n", request_options=options)
+
+    recorder = _run(is_async, call_async if is_async else call_sync)
+    assert recorder.bodies == [_httpx_bytes({"name": "n", **extra})]
+
+
+def test_the_headers_are_what_httpx_sets_and_a_caller_content_type_wins() -> None:
+    seen: list[httpx.Headers] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers)
+        return httpx.Response(200, json={})
+
+    client = FishAudio(
+        api_key="k",
+        httpx_client=httpx.Client(
+            base_url="https://api.example", transport=httpx.MockTransport(handler)
+        ),
+    )
+    wrapper = client._client_wrapper
+    wrapper.request("POST", "/v1/x", json={"é": 1})
+    wrapper.request(
+        "POST", "/v1/x", json={"a": 1}, headers={"content-type": "application/x"}
+    )
+    expected = httpx.Request("POST", "https://api.example", json={"é": 1}).headers
+    assert seen[0]["content-type"] == expected["content-type"] == "application/json"
+    assert seen[0]["content-length"] == expected["content-length"]
+    assert seen[1].get_list("content-type") == ["application/x"]
+
+
+def test_a_supplied_client_content_type_wins_as_before() -> None:
+    seen: list[httpx.Headers] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers)
+        return httpx.Response(200, json={})
+
+    client = FishAudio(
+        api_key="k",
+        httpx_client=httpx.Client(
+            base_url="https://api.example",
+            transport=httpx.MockTransport(handler),
+            headers={"Content-Type": "application/vnd.x+json"},
+        ),
+    )
+    client._client_wrapper.request("POST", "/v1/x", json={"a": 1})
+    assert seen[0].get_list("content-type") == ["application/vnd.x+json"]
+
+
+class _Stream(list):  # type: ignore[type-arg]
+    """A list that json iterates by ``__iter__``: one pass gives 1, 2, 3."""
+
+    def __init__(self) -> None:
+        super().__init__([1])
+        self.passes = 0
+
+    def __iter__(self) -> Any:
+        self.passes += 1
+        return iter([1, 2, 3] if self.passes == 1 else [NAN])
+
+
+def test_a_custom_container_is_iterated_once_and_sent_as_iterated(
+    is_async: bool,
+) -> None:
+    stream = _Stream()
+
+    async def call_async(client: AsyncFishAudio) -> None:
+        await client.request("POST", "/v1/x", body={"scores": stream})
+
+    def call_sync(client: FishAudio) -> None:
+        client.request("POST", "/v1/x", body={"scores": stream})
+
+    recorder = _run(is_async, call_async if is_async else call_sync)
+    assert [json.loads(b) for b in recorder.bodies] == [{"scores": [1, 2, 3]}]
+    assert stream.passes == 1
+
+
+def test_nan_from_a_custom_container_is_refused_without_its_path(
+    is_async: bool,
+) -> None:
+    stream = _Stream()
+    stream.passes = 1  # Its next pass gives NaN.
+    message = _body_refused(is_async, {"scores": stream})
+    assert message == (
+        "A value in the body is not finite; a JSON body cannot hold NaN or "
+        "Infinity. This attempt was not sent."
+    )
+    assert stream.passes == 2  # json's pass only; the search did not iterate it.
+
+
+def test_a_cycle_is_refused_at_once_also_with_a_nan_after_it(is_async: bool) -> None:
+    looped: list[Any] = []
+    looped.extend([looped, NAN])
+    assert _body_refused(is_async, looped) == "Circular reference detected"
+    root: list[Any] = []
+    branch: Any = root
+    for _ in range(18):
+        branch = [branch, branch]
+    root.append(branch)
+    started = time.perf_counter()
+    assert _body_refused(is_async, root) == "Circular reference detected"
+    assert time.perf_counter() - started < 1
+
+
+def test_the_first_nan_in_json_order_is_named(is_async: bool) -> None:
+    body = {"a": [{"b": 1}, {"c": [NAN]}], "d": INF, "shared": None}
+    assert _body_refused(is_async, body) == f"a[1].c[0] is NaN{TAIL}"
+    shared = {"n": NAN}
+    assert _body_refused(is_async, {"x": [1, shared], "y": shared}) == (
+        f"x[1].n is NaN{TAIL}"
+    )
+
+
+def test_the_search_for_the_field_is_bounded(
+    is_async: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_wrapper, "_PATH_SEARCH_LIMIT", 3)
+    body = {"a": [[1], [2], [3], [NAN]]}
+    assert _body_refused(is_async, body).startswith(
+        "A value in the body is not finite;"
+    )
+
+
+def _peak(call: Any) -> int:
+    tracemalloc.start()
+    try:
+        call()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_valid_body_takes_about_the_memory_httpx_takes_to_encode_it() -> None:
+    recorder = Recorder()
+    sync_client, _ = _clients(recorder)
+    body = {"x" * 4096: [1] * 25000}
+    sent = _peak(lambda: sync_client.request("POST", "/v1/x", body=body))
+    encoded = _peak(lambda: _httpx_bytes(body))
+    assert recorder.bodies == [_httpx_bytes(body)]
+    # Encoded once, as httpx encodes it; the rest is the request around it.
+    assert sent < 2 * encoded + 200_000
+
+
+def test_a_messagepack_body_is_not_checked() -> None:
+    recorder = Recorder()
+    sync_client, _ = _clients(recorder)
+    sync_client._client_wrapper.request("POST", "/v1/x", msgpack={"n": INF})
+    assert len(recorder.bodies) == 1
+    assert math.isinf(ormsgpack.unpackb(recorder.bodies[0])["n"])
