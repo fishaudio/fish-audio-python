@@ -635,7 +635,11 @@ class ASRRealtimeStream(_SyncSessionStream[ASRRealtimeEvent]):
         results: Optional[ASRResults] = None,
         terms: Optional[list[str]] = None,
     ) -> None:
-        """Change settings during the session. The server answers with a configured event."""
+        """Change settings during the session. The server answers with a configured event.
+
+        ``results.verbatim`` is set when the session starts: changing it here has
+        no effect on the output and may be rejected.
+        """
         self.send(_configure_event(turn_detection, results, terms))
 
     def keepalive(self) -> None:
@@ -1101,7 +1105,11 @@ class AsyncASRRealtimeStream(_AsyncSessionStream[ASRRealtimeEvent]):
         results: Optional[ASRResults] = None,
         terms: Optional[list[str]] = None,
     ) -> None:
-        """Change settings during the session. The server answers with a configured event."""
+        """Change settings during the session. The server answers with a configured event.
+
+        ``results.verbatim`` is set when the session starts: changing it here has
+        no effect on the output and may be rejected.
+        """
         await self.send(_configure_event(turn_detection, results, terms))
 
     async def keepalive(self) -> None:

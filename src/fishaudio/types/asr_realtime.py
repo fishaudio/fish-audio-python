@@ -67,7 +67,9 @@ class ASRResults(BaseModel):
             ok is False
         verbatim: ``transcribe-stream-2`` only. False removes fillers ("um",
             "uh"), stutters, accidental repetitions and short false starts from
-            the text. Server default: True. Set it when the session starts.
+            the text. Server default: True. Set it when the session starts;
+            changing it in a mid-session ``configure`` has no effect on the
+            output and may be rejected.
             ``transcribe-stream-1`` refuses the field: in the session's config
             with an invalid_config error that ends the session
             (ASRRealtimeError); in a ``configure`` with a configured event whose
@@ -203,7 +205,9 @@ class ASRConfigureEvent(BaseModel):
     Attributes:
         type: Message type identifier, always "configure"
         turn_detection: Turn detection changes; omitted fields keep their values
-        results: Result changes; omitted fields keep their values
+        results: Result changes; omitted fields keep their values.
+            ``verbatim`` is set when the session starts: changing it here has
+            no effect on the output and may be rejected
         context: Only ``terms`` is accepted here; it replaces the list of terms
     """
 
