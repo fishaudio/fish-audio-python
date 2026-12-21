@@ -244,11 +244,13 @@ def _configure_event(
     turn_detection: Optional[ASRTurnDetection],
     results: Optional[ASRResults],
     terms: Optional[list[str]],
+    language_hints: Optional[list[str]],
 ) -> ASRConfigureEvent:
     return ASRConfigureEvent(
         turn_detection=turn_detection,
         results=results,
         context=ASRContext(terms=terms) if terms is not None else None,
+        language_hints=language_hints,
     )
 
 
@@ -634,13 +636,18 @@ class ASRRealtimeStream(_SyncSessionStream[ASRRealtimeEvent]):
         turn_detection: Optional[ASRTurnDetection] = None,
         results: Optional[ASRResults] = None,
         terms: Optional[list[str]] = None,
+        language_hints: Optional[list[str]] = None,
     ) -> None:
         """Change settings during the session. The server answers with a configured event.
+
+        ``language_hints`` (``transcribe-stream-2`` only) sets the language you
+        expect from now on, such as ``["en"]``; ``[]`` clears it. It applies to
+        turns that open after the configured event.
 
         ``results.verbatim`` is set when the session starts: changing it here has
         no effect on the output and may be rejected.
         """
-        self.send(_configure_event(turn_detection, results, terms))
+        self.send(_configure_event(turn_detection, results, terms, language_hints))
 
     def keepalive(self) -> None:
         """Keep an idle session open. Rarely needed: WebSocket pings count as activity."""
@@ -1104,13 +1111,20 @@ class AsyncASRRealtimeStream(_AsyncSessionStream[ASRRealtimeEvent]):
         turn_detection: Optional[ASRTurnDetection] = None,
         results: Optional[ASRResults] = None,
         terms: Optional[list[str]] = None,
+        language_hints: Optional[list[str]] = None,
     ) -> None:
         """Change settings during the session. The server answers with a configured event.
+
+        ``language_hints`` (``transcribe-stream-2`` only) sets the language you
+        expect from now on, such as ``["en"]``; ``[]`` clears it. It applies to
+        turns that open after the configured event.
 
         ``results.verbatim`` is set when the session starts: changing it here has
         no effect on the output and may be rejected.
         """
-        await self.send(_configure_event(turn_detection, results, terms))
+        await self.send(
+            _configure_event(turn_detection, results, terms, language_hints)
+        )
 
     async def keepalive(self) -> None:
         """Keep an idle session open. Rarely needed: WebSocket pings count as activity."""
