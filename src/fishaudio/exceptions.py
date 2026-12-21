@@ -473,7 +473,10 @@ class TTSStreamError(FishAudioError):
         super().__init__(message)
 
     def __reduce__(self) -> Any:
-        return (type(self), (self.kind, str(self)), self.__dict__)
+        # As APIError.__reduce__: the SDK's own construction only.
+        if _builds_as(self, TTSStreamError):
+            return (type(self), (self.kind, str(self)), self.__dict__)
+        return super().__reduce__()
 
 
 class ValidationError(FishAudioError):

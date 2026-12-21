@@ -23,6 +23,7 @@ from fishaudio.exceptions import (
     PermissionError,
     RateLimitError,
     ServerError,
+    TTSStreamError,
     UnprocessableEntityError,
 )
 
@@ -285,6 +286,11 @@ class _ToolMissing(DependencyError):
         self.args = (tool,)
 
 
+class _StreamCut(TTSStreamError):
+    def __init__(self, message):
+        super().__init__("closed", message)
+
+
 def _raise(kind, job):
     raise kind(job)
 
@@ -294,7 +300,7 @@ def _double(value):
 
 
 @pytest.mark.parametrize(
-    "kind", [_QuotaError, _JobError, _SlotError, _MetaError, _ToolMissing]
+    "kind", [_QuotaError, _JobError, _SlotError, _MetaError, _ToolMissing, _StreamCut]
 )
 def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
     error = kind("job 7")
@@ -303,7 +309,9 @@ def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
         assert type(copy) is kind
         assert copy.args == error.args
         assert str(copy) == str(error)
-        if kind is not _ToolMissing:
+        if kind is _StreamCut:
+            assert copy.kind == "closed"
+        elif kind is not _ToolMissing:
             assert (copy.job, copy.status, copy.message) == (
                 error.job,
                 error.status,

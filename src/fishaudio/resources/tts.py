@@ -37,7 +37,7 @@ from fishaudio.core.iterators import (
 )
 from fishaudio.core.models import _endpoint
 from fishaudio.core.websocket_options import httpx_ws_kwargs
-from fishaudio.exceptions import APIError, FishAudioError, TTSStreamError
+from fishaudio.exceptions import APIError, TTSStreamError
 from fishaudio.types import (
     AudioFormat,
     FlushEvent,
@@ -238,62 +238,36 @@ def _check_stream_end(decoder: SSEDecoder, headers: httpx.Headers) -> None:
         )
 
 
-_EXCERPT_BYTES = 200
-
-
 def _is_event_stream(response: httpx.Response) -> bool:
     content_type = response.headers.get("content-type", "")
     return content_type.split(";")[0].strip().lower() == "text/event-stream"
 
 
-def _not_event_stream(response: httpx.Response, excerpt: bytes) -> APIError:
+def _not_event_stream(response: httpx.Response) -> APIError:
     """The error for a 2xx that is not an event stream, such as a proxy's
-    sign-in page, with the start of its body."""
+    sign-in page. Built from the headers alone: the body is not read, so a
+    body that never ends cannot hold the call."""
     content_type = response.headers.get("content-type", "")
     what = f"content type {content_type}" if content_type else "no content type"
     return APIError(
         response.status_code,
         f"{_endpoint(response)} answered {response.status_code} with {what}, "
         "not an event stream.",
-        excerpt[:_EXCERPT_BYTES].decode("utf-8", errors="replace"),
+        None,
         response.headers,
     )
 
 
 def _refuse_non_event_stream(response: httpx.Response) -> None:
-    if _is_event_stream(response):
-        return
-    excerpt = b""
-    chunks = iter_body(response)
-    try:
-        for chunk in chunks:
-            excerpt += chunk
-            if len(excerpt) >= _EXCERPT_BYTES:
-                break
-    except FishAudioError:
-        pass  # the start of the body is only for the message
-    finally:
-        chunks.close()
+    if not _is_event_stream(response):
         response.close()
-    raise _not_event_stream(response, excerpt)
+        raise _not_event_stream(response)
 
 
 async def _arefuse_non_event_stream(response: httpx.Response) -> None:
-    if _is_event_stream(response):
-        return
-    excerpt = b""
-    chunks = aiter_body(response)
-    try:
-        async for chunk in chunks:
-            excerpt += chunk
-            if len(excerpt) >= _EXCERPT_BYTES:
-                break
-    except FishAudioError:
-        pass  # the start of the body is only for the message
-    finally:
-        await chunks.aclose()
+    if not _is_event_stream(response):
         await response.aclose()
-    raise _not_event_stream(response, excerpt)
+        raise _not_event_stream(response)
 
 
 class TTSClient:
@@ -517,8 +491,8 @@ class TTSClient:
         Raises:
             APIError: The API answered with an error status, as the class for
                 it (for example ``PaymentRequiredError`` for 402), or a 2xx
-                that is not ``text/event-stream`` (``APIError`` itself, with
-                the start of the body). Raised by this call, before the stream
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read). Raised by this call, before the stream
                 is returned.
             APIConnectionError: The connection failed or timed out
                 (``APITimeoutError``) before the answer, raised by this call;
@@ -637,8 +611,8 @@ class TTSClient:
         Raises:
             APIError: The API answered with an error status, as the class for
                 it (for example ``PaymentRequiredError`` for 402), or a 2xx
-                that is not ``text/event-stream`` (``APIError`` itself, with
-                the start of the body).
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read).
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the
@@ -1114,8 +1088,8 @@ class AsyncTTSClient:
         Raises:
             APIError: The API answered with an error status, as the class for
                 it (for example ``PaymentRequiredError`` for 402), or a 2xx
-                that is not ``text/event-stream`` (``APIError`` itself, with
-                the start of the body). Raised by this call, before the stream
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read). Raised by this call, before the stream
                 is returned.
             APIConnectionError: The connection failed or timed out
                 (``APITimeoutError``) before the answer, raised by this call;
@@ -1238,8 +1212,8 @@ class AsyncTTSClient:
         Raises:
             APIError: The API answered with an error status, as the class for
                 it (for example ``PaymentRequiredError`` for 402), or a 2xx
-                that is not ``text/event-stream`` (``APIError`` itself, with
-                the start of the body).
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read).
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the

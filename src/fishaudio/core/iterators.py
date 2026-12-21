@@ -367,7 +367,8 @@ class TTSTimestampStream:
             `duration` is None; the audio is still complete.
 
         Raises:
-            RuntimeError: If iteration has already started
+            RuntimeError: If iteration has already started, also when the
+                stream was closed after that (as before)
             TTSStreamError: ``kind`` "closed" if the stream was closed
                 (``close()``, or leaving its ``with`` block) before it was
                 read; "server_error", "malformed_event" or "incomplete" if the
@@ -508,7 +509,8 @@ class AsyncTTSTimestampStream:
             `duration` is None; the audio is still complete.
 
         Raises:
-            RuntimeError: If iteration has already started
+            RuntimeError: If iteration has already started, also when the
+                stream was closed after that (as before)
             TTSStreamError: ``kind`` "closed" if the stream was closed
                 (``aclose()``, or leaving its ``async with`` block) before it was
                 read; "server_error", "malformed_event" or "incomplete" if the

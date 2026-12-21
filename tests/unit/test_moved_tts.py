@@ -475,9 +475,9 @@ async def _read_raising(stream: Any) -> None:
                 pass
 
 
-# A 2xx that is not an event stream, with and without a final newline (on
-# 1.20.0 the newline decided between an error and empty success), and real
-# events without a content type.
+# A 2xx that is not an event stream, with and without a final newline (the
+# old calls return empty audio for each), and real events without a content
+# type.
 _NOT_AN_EVENT_STREAM = {
     "html": (200, b"<html>sign in</html>", "text/html"),
     "html, newline": (200, b"<html>sign in</html>\n", "text/html"),
@@ -493,8 +493,8 @@ async def test_a_timestamps_call_refuses_a_2xx_that_is_not_an_event_stream(
     call: str, answer: str
 ) -> None:
     """Before: no error, the audio of whatever events the body held. Now:
-    ``APIError`` from the call, with the status, the content type, the trace
-    id and the start of the body; the response is closed."""
+    ``APIError`` from the call, with the status, the content type and the
+    trace id; the body is not read and the response is closed."""
     status, content, content_type = _NOT_AN_EVENT_STREAM[answer]
     bodies: list[Body] = []
 
@@ -524,7 +524,7 @@ async def test_a_timestamps_call_refuses_a_2xx_that_is_not_an_event_stream(
                 ),
                 "t-tts",
                 status,
-                content.decode(),
+                None,
                 None,
                 {**TRACE, **({"content-type": content_type} if content_type else {})},
                 type(None),

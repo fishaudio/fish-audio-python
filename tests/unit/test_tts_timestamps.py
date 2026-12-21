@@ -6,8 +6,11 @@ payload per event, snapshots that grow per chunk, and a closing event with
 empty audio that only corrects timings.
 """
 
+import asyncio
 import base64
 import json
+import threading
+import time
 
 import httpx
 import ormsgpack
@@ -542,8 +545,44 @@ class TestSyncTimestamps:
         assert type(exc.value) is APIError
         assert (exc.value.status, exc.value.trace_id) == (200, "t")
         assert "not an event stream" in str(exc.value)
-        assert exc.value.body == (content * 50)[:200].decode()
-        assert body.closed
+        assert exc.value.body is None
+        assert (body.produced, body.closed) == (0, True)
+
+    def test_not_an_event_stream_whose_body_never_arrives_raises_at_once(self):
+        class _Held(_SyncBody):
+            def __iter__(self):
+                self.produced += 1
+                threading.Event().wait(5)  # the body never arrives
+                yield b"<html>"
+
+        body = _Held([])
+        headers = {"content-type": "text/html", "x-fish-trace-id": "trace"}
+        tts = _sync_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        started = time.monotonic()
+        with pytest.raises(APIError) as exc:
+            tts.stream_with_timestamps(text="Hello")
+        assert time.monotonic() - started < 1
+        assert (exc.value.status, exc.value.trace_id) == (200, "trace")
+        assert (body.produced, body.closed) == (0, True)
+
+    def test_not_an_event_stream_whose_body_cannot_be_decoded(self):
+        body = _SyncBody([b"<html>login</html>"])
+        headers = {
+            "content-type": "text/html",
+            "content-encoding": "gzip",
+            "x-fish-trace-id": "trace",
+        }
+        tts = _sync_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        for call in (tts.stream_with_timestamps, tts.convert_with_timestamps):
+            with pytest.raises(APIError) as exc:
+                call(text="Hello")
+            assert (type(exc.value), exc.value.status) == (APIError, 200)
+            assert (exc.value.trace_id, exc.value.body) == ("trace", None)
+            assert body.closed
 
     def test_collect_after_close_raises_closed(self):
         stream = _sync_tts(_ok_traced(_SyncBody(BODY))).stream_with_timestamps(
@@ -802,8 +841,46 @@ class TestAsyncTimestamps:
             await getattr(tts, f"{call}_with_timestamps")(text="Hello")
         assert type(exc.value) is APIError
         assert (exc.value.status, exc.value.trace_id) == (200, "t")
-        assert exc.value.body == (content * 50)[:200].decode()
-        assert body.closed
+        assert exc.value.body is None
+        assert (body.produced, body.closed) == (0, True)
+
+    async def test_not_an_event_stream_whose_body_never_arrives_raises_at_once(
+        self,
+    ):
+        class _Held(_AsyncBody):
+            async def __aiter__(self):
+                self.produced += 1
+                await asyncio.sleep(5)  # the body never arrives
+                yield b"<html>"
+
+        body = _Held([])
+        headers = {"content-type": "text/html", "x-fish-trace-id": "trace"}
+        tts = _async_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        started = time.monotonic()
+        with pytest.raises(APIError) as exc:
+            await tts.convert_with_timestamps(text="Hello")
+        assert time.monotonic() - started < 1
+        assert (exc.value.status, exc.value.trace_id) == (200, "trace")
+        assert (body.produced, body.closed) == (0, True)
+
+    async def test_not_an_event_stream_whose_body_cannot_be_decoded(self):
+        body = _AsyncBody([b"<html>login</html>"])
+        headers = {
+            "content-type": "text/html",
+            "content-encoding": "gzip",
+            "x-fish-trace-id": "trace",
+        }
+        tts = _async_tts(
+            lambda request: httpx.Response(200, headers=headers, stream=body)
+        )
+        for call in (tts.stream_with_timestamps, tts.convert_with_timestamps):
+            with pytest.raises(APIError) as exc:
+                await call(text="Hello")
+            assert (type(exc.value), exc.value.status) == (APIError, 200)
+            assert (exc.value.trace_id, exc.value.body) == ("trace", None)
+            assert body.closed
 
     async def test_collect_after_close_raises_closed(self):
         tts = _async_tts(_ok_traced(_AsyncBody(BODY)))
