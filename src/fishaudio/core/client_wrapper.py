@@ -1254,7 +1254,8 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
 Only = Mapping[str, Sequence[str]]
 """The fields one method of a shared endpoint may send, for ``send(only=...)``:
 ``require``, the fields it must send, not blank, and ``refuse``, those of the
-endpoint's other method. A method with ``only`` sends no file."""
+endpoint's other method, which its signature already leaves out. A method
+with ``only`` sends no file."""
 
 _ONLY_CALLS: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/v1/agent/knowledge-sources"): (
@@ -1284,7 +1285,7 @@ def _check_only(
     files: Optional[Mapping[str, Any]],
 ) -> None:
     """Refuse, before any attempt, a call of a method with ``only`` whose typed
-    fields leave out a required field, send a refused one or send a file.
+    fields leave out a required field or send a file.
 
     Only the method's own arguments are checked. The additional body fields
     of ``RequestOptions`` are sent as on every other method: a caller who
@@ -1295,10 +1296,8 @@ def _check_only(
         value = fields.get(field)
         if value is None or (isinstance(value, str) and not value.strip()):
             raise ValueError(f"{field} is required and cannot be blank")
+    # ``refuse`` needs no check: the method's signature has no refused field.
     advice = f"; {instead}" if instead else ""
-    for field in only.get("refuse", ()):
-        if field in fields:
-            raise TypeError(f"{name} takes no {field}{advice}")
     for field, value in fields.items():
         if _is_file(value):
             raise TypeError(f"{name} takes no file in {field}{advice}")

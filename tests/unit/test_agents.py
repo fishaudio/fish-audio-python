@@ -985,6 +985,11 @@ class TestAWebPageSource:
                 TypeError,
                 "takes no file in name",
             ),
+            (
+                {"url": "https://example.com", "name": [b"a", b"b"]},
+                TypeError,
+                "takes no file in name",
+            ),
         ],
     )
     async def test_create_from_a_url_refuses_before_sending(
@@ -1095,6 +1100,18 @@ class TestAWebPageSource:
         with pytest.raises(ServerError):
             sources.refresh("s", request_options=RequestOptions(max_retries=5))
         assert len(api.requests) == 2
+
+    async def test_async_refresh_posts_nothing(self):
+        api = API((200, WEB_SOURCE))
+        source = await api.async_client().agents.knowledge.sources.refresh("s")
+        request = api.requests[0]
+        assert (request.method, request.url.path, request.content) == (
+            "POST",
+            "/v1/agent/knowledge-sources/s/refresh",
+            b"",
+        )
+        assert type(source) is KnowledgeSource
+        assert source.last_fetched_at == WEB_SOURCE["last_fetched_at"]
 
     @pytest.mark.parametrize("is_async", [False, True])
     async def test_refresh_is_not_sent_again_after_a_503(self, is_async):
