@@ -233,6 +233,120 @@ def test_sends_every_parameter_by_its_wire_name(is_async: bool) -> None:
     }
 
 
+# Every value differs from its default; funding totals are nonzero and
+# finer than a float; one item has no unit or quantity (mixed units).
+OTHER_REPORT: dict[str, Any] = {
+    "schema_version": "2",
+    "team_id": "team_2",
+    "from": "2026-12-16",
+    "to": "2026-12-16",
+    "timezone": "Etc/UTC",
+    "invoice_timezone": "Asia/Tokyo",
+    "currency": "EUR",
+    "amount_unit": "cents",
+    "pricing_basis": {
+        "discounts": "before_discounts",
+        "credits": "netted",
+        "invoice_authoritative": False,
+        "description": "e",
+    },
+    "as_of": "2026-12-16T23:10:00.123456789Z",
+    "summary": {
+        "cost_usd": "123456.789012345678",
+        "covered_by_credits_usd": "1.000000000001",
+        "paid_from_balance_usd": "123455.539012345677",
+        "overage_usd": "0.25",
+        "net_of_credits_usd": "123455.789012345677",
+    },
+    "days": [
+        {
+            "date": "2026-12-16",
+            "available": True,
+            "source": "ledger",
+            "is_partial": False,
+            "last_changed_at": "2026-12-16T23:00:00Z",
+            "cost_usd": "123456.789012345678",
+            "covered_by_credits_usd": "1.000000000001",
+            "paid_from_balance_usd": "123455.539012345677",
+            "overage_usd": "0.25",
+            "net_of_credits_usd": "123455.789012345677",
+            "items": [
+                {
+                    "product": "tts",
+                    "model": "s3-pro",
+                    "category": "voice",
+                    "sku": "tts:s3-pro",
+                    "unit": "characters",
+                    "pricing": "deferred_to_invoice",
+                    "quantity": "1200",
+                    "cost_usd": "0",
+                    "covered_by_credits_usd": "0",
+                    "paid_from_balance_usd": "0",
+                    "overage_usd": "0",
+                    "net_of_credits_usd": "0",
+                },
+                {
+                    "product": "agent",
+                    "model": "agent-1",
+                    "category": None,
+                    "sku": "agent:agent-1",
+                    "unit": None,
+                    "pricing": "metered",
+                    "quantity": None,
+                    "cost_usd": "123456.789012345678",
+                    "covered_by_credits_usd": "1.000000000001",
+                    "paid_from_balance_usd": "123455.539012345677",
+                    "overage_usd": "0.25",
+                    "net_of_credits_usd": "123455.789012345677",
+                },
+            ],
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_values_that_differ_from_defaults_arrive_exact(is_async: bool) -> None:
+    usage, _ = _call(is_async, OTHER_REPORT)
+    assert usage.model_dump(mode="json", by_alias=True) == OTHER_REPORT
+    assert usage.invoice_timezone == "Asia/Tokyo"
+    assert usage.summary.cost_usd == Decimal("123456.789012345678")
+    assert usage.summary.covered_by_credits_usd == Decimal("1.000000000001")
+    assert usage.summary.overage_usd == Decimal("0.25")
+    deferred, mixed = usage.days[0].items
+    assert deferred.category == "voice"
+    assert deferred.cost_usd == Decimal(0) and deferred.quantity == Decimal(1200)
+    assert mixed.unit is None and mixed.quantity is None
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_nested_fields_the_api_may_leave_out_are_none(is_async: bool) -> None:
+    sparse = {
+        **OTHER_REPORT,
+        "days": [
+            {"date": "2026-12-16", "available": False, "is_partial": False},
+            {
+                "date": "2026-12-17",
+                "available": True,
+                "is_partial": True,
+                "items": [{"product": "tts", "pricing": "metered", "cost_usd": "1"}],
+            },
+        ],
+    }
+    usage, _ = _call(is_async, sparse)
+    empty, partial = usage.days
+    assert empty.items == [] and empty.source is None and empty.cost_usd is None
+    item = partial.items[0]
+    assert (item.model, item.category, item.sku, item.unit, item.quantity) == (
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    assert item.covered_by_credits_usd is None and item.net_of_credits_usd is None
+
+
 @pytest.mark.parametrize("is_async", [False, True])
 def test_parses_amounts_as_exact_decimals_and_keeps_nulls(is_async: bool) -> None:
     usage, _ = _call(is_async, REPORT)

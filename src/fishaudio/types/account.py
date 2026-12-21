@@ -67,7 +67,8 @@ class BillingUsagePricingBasis(BaseModel):
         discounts: ``after_discounts``: amounts are after refunds and rate discounts
         credits: ``broken_out``: credit packages are shown in their own fields
         invoice_authoritative: Always ``True``: the invoice is authoritative
-        description: The rules above in words
+        description: The rules above in words. None when the API leaves
+            it out (the schema's default text is not copied)
     """
 
     discounts: str = "after_discounts"
@@ -108,7 +109,8 @@ class BillingUsageItem(BaseModel):
         sku: SKU, such as ``tts:s3-pro``. None with ``group_by="product"``
         unit: Unit of ``quantity``, such as ``bytes`` or ``seconds``. Optional
         pricing: ``metered``, ``included_free`` or ``deferred_to_invoice``
-        quantity: Delivered quantity in ``unit``. Optional
+        quantity: Refund-adjusted quantity in ``unit``, exact. None when
+            unavailable or mixed across units
         cost_usd: Metered usage cost in USD dollars
         covered_by_credits_usd: Part covered by credit packages. Optional
         paid_from_balance_usd: Part debited from prepaid balance. Optional
