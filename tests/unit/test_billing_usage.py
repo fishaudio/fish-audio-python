@@ -1,0 +1,224 @@
+"""Tests for client.account.get_billing_usage()."""
+
+import asyncio
+from decimal import Decimal
+from typing import Any
+
+import httpx
+import pytest
+
+from fishaudio import AsyncFishAudio, FishAudio
+from fishaudio.types import BillingUsage
+
+# The shape of a live response (2026-12-20): a ledger day, a legacy day with
+# no funding breakdown, an unavailable day, and a product roll-up item.
+REPORT: dict[str, Any] = {
+    "schema_version": "1",
+    "team_id": "team_1",
+    "from": "2026-12-14",
+    "to": "2026-12-16",
+    "timezone": "UTC",
+    "invoice_timezone": "UTC",
+    "currency": "USD",
+    "amount_unit": "dollars",
+    "pricing_basis": {
+        "discounts": "after_discounts",
+        "credits": "broken_out",
+        "invoice_authoritative": True,
+        "description": "cost_usd is metered usage valued at your effective rates.",
+    },
+    "as_of": "2026-12-16T23:10:00Z",
+    "summary": {
+        "cost_usd": "12.038940266667",
+        "covered_by_credits_usd": None,
+        "paid_from_balance_usd": None,
+        "overage_usd": None,
+        "net_of_credits_usd": None,
+    },
+    "days": [
+        {
+            "date": "2026-12-14",
+            "available": False,
+            "source": None,
+            "is_partial": False,
+            "last_changed_at": None,
+            "cost_usd": None,
+            "covered_by_credits_usd": None,
+            "paid_from_balance_usd": None,
+            "overage_usd": None,
+            "net_of_credits_usd": None,
+            "items": [],
+        },
+        {
+            "date": "2026-12-15",
+            "available": True,
+            "source": "legacy_stats",
+            "is_partial": False,
+            "last_changed_at": "2026-12-16T00:31:04Z",
+            "cost_usd": "0.0144",
+            "covered_by_credits_usd": None,
+            "paid_from_balance_usd": None,
+            "overage_usd": None,
+            "net_of_credits_usd": None,
+            "items": [
+                {
+                    "product": "asr",
+                    "model": "transcribe-1",
+                    "category": None,
+                    "sku": "asr:transcribe-1",
+                    "unit": "seconds",
+                    "pricing": "metered",
+                    "quantity": "144",
+                    "cost_usd": "0.0144",
+                    "covered_by_credits_usd": None,
+                    "paid_from_balance_usd": None,
+                    "overage_usd": None,
+                    "net_of_credits_usd": None,
+                }
+            ],
+        },
+        {
+            "date": "2026-12-16",
+            "available": True,
+            "source": "ledger",
+            "is_partial": True,
+            "last_changed_at": "2026-12-16T23:10:00Z",
+            "cost_usd": "12.024540266667",
+            "covered_by_credits_usd": "0.58822475",
+            "paid_from_balance_usd": "11.436315516667",
+            "overage_usd": "0",
+            "net_of_credits_usd": "11.436315516667",
+            "items": [
+                {
+                    "product": "tts",
+                    "model": None,
+                    "category": None,
+                    "sku": None,
+                    "unit": "bytes",
+                    "pricing": "included_free",
+                    "quantity": "1518",
+                    "cost_usd": "0",
+                    "covered_by_credits_usd": "0",
+                    "paid_from_balance_usd": "0",
+                    "overage_usd": "0",
+                    "net_of_credits_usd": "0",
+                }
+            ],
+        },
+    ],
+}
+
+
+def _call(is_async: bool, body: Any, **params: Any) -> tuple[Any, httpx.Request]:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=body)
+
+    transport = httpx.MockTransport(handler)
+    if is_async:
+
+        async def run() -> Any:
+            async with AsyncFishAudio(
+                api_key="sk-fish-test",
+                httpx_client=httpx.AsyncClient(
+                    base_url="https://api.example", transport=transport
+                ),
+            ) as client:
+                return await client.account.get_billing_usage(**params)
+
+        return asyncio.run(run()), sent[0]
+    with FishAudio(
+        api_key="sk-fish-test",
+        httpx_client=httpx.Client(base_url="https://api.example", transport=transport),
+    ) as client:
+        return client.account.get_billing_usage(**params), sent[0]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_sends_no_query_by_default(is_async: bool) -> None:
+    _, request = _call(is_async, REPORT)
+    assert request.method == "GET"
+    assert request.url.path == "/v1/billing/usage"
+    assert request.url.query == b""
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_sends_every_parameter_by_its_wire_name(is_async: bool) -> None:
+    _, request = _call(
+        is_async,
+        REPORT,
+        from_="2026-12-01",
+        to="2026-12-16",
+        group_by="product",
+        product="tts,asr",
+        model="s3-pro,s2-pro",
+        include_empty_days=False,
+    )
+    assert dict(request.url.params) == {
+        "from": "2026-12-01",
+        "to": "2026-12-16",
+        "group_by": "product",
+        "product": "tts,asr",
+        "model": "s3-pro,s2-pro",
+        "include_empty_days": "false",
+    }
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_parses_amounts_as_exact_decimals_and_keeps_nulls(is_async: bool) -> None:
+    usage, _ = _call(is_async, REPORT)
+    assert isinstance(usage, BillingUsage)
+    assert usage.from_ == "2026-12-14"
+    assert usage.to == "2026-12-16"
+    assert usage.pricing_basis is not None
+    assert usage.pricing_basis.invoice_authoritative is True
+    assert usage.summary.cost_usd == Decimal("12.038940266667")
+    assert usage.summary.covered_by_credits_usd is None
+
+    unavailable, legacy, ledger = usage.days
+    assert unavailable.available is False
+    assert unavailable.cost_usd is None
+    assert unavailable.source is None
+    assert unavailable.items == []
+
+    assert legacy.source == "legacy_stats"
+    assert legacy.cost_usd == Decimal("0.0144")
+    assert legacy.paid_from_balance_usd is None
+    assert legacy.items[0].sku == "asr:transcribe-1"
+    assert legacy.items[0].quantity == Decimal(144)
+    assert legacy.items[0].overage_usd is None
+
+    assert ledger.is_partial is True
+    assert ledger.net_of_credits_usd == Decimal("11.436315516667")
+    rolled_up = ledger.items[0]
+    assert rolled_up.pricing == "included_free"
+    assert rolled_up.model is None
+    assert rolled_up.sku is None
+    assert rolled_up.cost_usd == Decimal(0)
+
+
+def test_fields_the_api_may_leave_out_have_defaults() -> None:
+    usage = BillingUsage.model_validate(
+        {
+            "team_id": "team_1",
+            "from": "2026-12-16",
+            "to": "2026-12-16",
+            "as_of": "2026-12-16T23:10:00Z",
+            "summary": {
+                "cost_usd": None,
+                "covered_by_credits_usd": None,
+                "paid_from_balance_usd": None,
+                "overage_usd": None,
+                "net_of_credits_usd": None,
+            },
+        }
+    )
+    assert usage.days == []
+    assert usage.pricing_basis is None
+    assert (usage.currency, usage.amount_unit, usage.timezone) == (
+        "USD",
+        "dollars",
+        "UTC",
+    )

@@ -6,7 +6,7 @@ import pydantic
 import pytest
 
 from fishaudio.exceptions import APIError
-from fishaudio.types import Credits, Package
+from fishaudio.types import BillingUsage, Credits, Package
 
 
 class TestAccountIntegration:
@@ -33,6 +33,22 @@ class TestAccountIntegration:
         assert package.total >= 0
         assert package.balance >= 0
         assert package.user_id
+
+    def test_get_billing_usage(self, client):
+        """Test reading the team's billing usage (needs billing:read)."""
+        usage = client.account.get_billing_usage(
+            from_="2026-12-10", to="2026-12-16", group_by="product"
+        )
+
+        assert isinstance(usage, BillingUsage)
+        assert (usage.from_, usage.to) == ("2026-12-10", "2026-12-16")
+        assert usage.currency == "USD"
+        assert usage.days[0].date == "2026-12-10"
+        assert len(usage.days) == 7
+        for day in usage.days:
+            for item in day.items:
+                assert item.sku is None
+                assert isinstance(item.cost_usd, Decimal)
 
 
 class TestAsyncAccountIntegration:
