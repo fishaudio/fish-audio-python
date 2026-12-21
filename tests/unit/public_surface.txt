@@ -71,6 +71,8 @@ class fishaudio.ASRResults
   field tag_audio_events: Optional[bool] = None
   field text_format: Optional[Literal['written', 'spoken']] = None
   field primary_speaker: Optional[bool] = None
+  field verbatim: Optional[bool] = None
+  field diarization_mode: Optional[Literal['standard', 'pro']] = None
   field vad_events: Optional[bool] = None
   field eot_events: Optional[bool] = None
 
@@ -419,6 +421,8 @@ class fishaudio.types.ASRContextAddEvent
   field reset_history: bool = False
 
 fishaudio.types.ASRContextItem is fishaudio.ASRContextItem
+
+fishaudio.types.ASRDiarizationMode = Literal['standard', 'pro']
 
 fishaudio.types.ASRDiarize = Union[bool, Literal['auto']]
 
@@ -976,7 +980,7 @@ fishaudio.utils.stream is fishaudio.stream
 
 class fishaudio.resources.ASRClient
   def __init__(self, client_wrapper: ClientWrapper)
-  def stream_websocket(self, audio_stream: Iterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> ASRRealtimeStream
+  def stream_websocket(self, audio_stream: Iterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, verbatim: Optional[bool] = None, diarization_mode: Optional[Literal['standard', 'pro']] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> ASRRealtimeStream
   def transcribe(self, *, audio: bytes, language: Optional[str] = OMIT, include_timestamps: bool = True, tag_audio_events: Optional[bool] = None, diarize: Optional[Union[bool, Literal['auto']]] = None, num_speakers: Optional[int] = None, min_speakers: Optional[int] = None, max_speakers: Optional[int] = None, text_format: Optional[Literal['written', 'spoken']] = None, verbatim: Optional[bool] = None, keyterms: Optional[Sequence[str]] = None, model: Optional[str] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> ASRResponse
 
 class fishaudio.resources.AccountClient
@@ -986,7 +990,7 @@ class fishaudio.resources.AccountClient
 
 class fishaudio.resources.AsyncASRClient
   def __init__(self, client_wrapper: AsyncClientWrapper)
-  def stream_websocket(self, audio_stream: AsyncIterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> AsyncASRRealtimeStream
+  def stream_websocket(self, audio_stream: AsyncIterable[Union[bytes, ASRFinalizeEvent, ASRAgentSpeakingEvent, ASRContextAddEvent, ASRConfigureEvent, ASRKeepaliveEvent]], *, sample_rate: Optional[Literal[8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000]] = None, turn_detection: Optional[Literal['auto', 'vad', 'manual']] = None, eager: Optional[bool] = None, drafts: Optional[bool] = None, diarize: Optional[bool] = None, terms: Optional[list[str]] = None, text_format: Optional[Literal['written', 'spoken']] = None, primary_speaker: Optional[bool] = None, verbatim: Optional[bool] = None, diarization_mode: Optional[Literal['standard', 'pro']] = None, language_hints: Optional[list[str]] = None, config: ASRRealtimeConfig = ASRRealtimeConfig(sample_rate=16000, turn_detection=None, results=None, context=None, language_hints=None, client_reference_id=None), model: str = 'transcribe-stream-2', ws_options: Optional[WebSocketOptions] = None) -> AsyncASRRealtimeStream
   async def transcribe(self, *, audio: bytes, language: Optional[str] = OMIT, include_timestamps: bool = True, tag_audio_events: Optional[bool] = None, diarize: Optional[Union[bool, Literal['auto']]] = None, num_speakers: Optional[int] = None, min_speakers: Optional[int] = None, max_speakers: Optional[int] = None, text_format: Optional[Literal['written', 'spoken']] = None, verbatim: Optional[bool] = None, keyterms: Optional[Sequence[str]] = None, model: Optional[str] = None, request_options: Optional[Union[RequestOptions, RequestOptionsDict, Mapping[str, Any]]] = None) -> ASRResponse
 
 class fishaudio.resources.AsyncAccountClient
