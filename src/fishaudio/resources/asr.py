@@ -406,7 +406,9 @@ class ASRClient:
                 (overrides config.results.primary_speaker if provided)
             verbatim: ``transcribe-stream-2`` only. False removes fillers
                 ("um", "uh"), stutters, accidental repetitions and short false
-                starts (server default: True). ``transcribe-stream-1`` refuses it with
+                starts (server default: True). Set it when the session starts;
+                changing it during the session has no effect on the output and
+                may be rejected. ``transcribe-stream-1`` refuses it with
                 invalid_config. None keeps the value in config; the field is
                 sent only when it ends up set
                 (overrides config.results.verbatim if provided)
@@ -737,7 +739,9 @@ class AsyncASRClient:
                 (overrides config.results.primary_speaker if provided)
             verbatim: ``transcribe-stream-2`` only. False removes fillers
                 ("um", "uh"), stutters, accidental repetitions and short false
-                starts (server default: True). ``transcribe-stream-1`` refuses it with
+                starts (server default: True). Set it when the session starts;
+                changing it during the session has no effect on the output and
+                may be rejected. ``transcribe-stream-1`` refuses it with
                 invalid_config. None keeps the value in config; the field is
                 sent only when it ends up set
                 (overrides config.results.verbatim if provided)

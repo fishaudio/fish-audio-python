@@ -319,7 +319,7 @@ The examples name `transcribe-stream-2`. It is this SDK's default since 1.12.0, 
 Four more options are `transcribe-stream-2` only:
 
 - `primary_speaker=True` transcribes the person speaking to your agent and leaves out other voices in the background. `transcribe-stream-1` refuses it.
-- `verbatim=False` removes fillers ("um", "uh"), stutters, accidental repetitions and short false starts from the text. The default keeps them. Set it when the session starts. `transcribe-stream-1` refuses it.
+- `verbatim=False` removes fillers ("um", "uh"), stutters, accidental repetitions and short false starts from the text. The default keeps them. Set it when the session starts; changing it during the session with `configure()` has no effect on the output and may be rejected. `transcribe-stream-1` refuses it.
 - `diarization_mode="pro"` separates several speakers better than the default `"standard"`, only while `diarize` is on (the default; the example above turns it off). It is an add-on of $0.06 per session hour, billed from when it is active to the end of the session, even if you switch back to `"standard"` or turn `diarize` off. `transcribe-stream-1` refuses it.
 - `language_hints=["en"]` names the language you expect, so accented speech is transcribed in the right language. The server currently takes one language code; more than one, or a code it does not support, ends the session with an `invalid_config` error. `transcribe-stream-1` ignores it without an error.
 
