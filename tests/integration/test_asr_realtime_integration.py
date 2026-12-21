@@ -56,7 +56,11 @@ def test_diarization_mode_pro_tells_two_speakers_apart(client):
 
     assert started["results"]["diarization_mode"] == "pro"
 
-    segments = re.findall(r"<\|speaker:(\d+)\|>([^<]*)", " ".join(committed))
+    segments = [
+        segment
+        for text in committed
+        for segment in re.findall(r"<\|speaker:(\d+)\|>([^<]*)", text)
+    ]
 
     def speaker_of(word):
         return next((n for n, text in segments if word in text.lower()), None)
