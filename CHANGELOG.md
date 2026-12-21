@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.20.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.19.0...fish-audio-sdk-v1.20.0) (2026-12-21)
+
+
+### Features
+
+* **account:** add get_billing_usage() for GET /v1/billing/usage ([#303](https://github.com/fishaudio/fish-audio-python/issues/303)) ([1cd27fa](https://github.com/fishaudio/fish-audio-python/commit/1cd27fa3cc66b90cfc12ec2747c91ac0912693c8))
+* **agents:** data retention, knowledge sources from a web page, campaign time zones ([#304](https://github.com/fishaudio/fish-audio-python/issues/304)) ([14e521f](https://github.com/fishaudio/fish-audio-python/commit/14e521f614e41b5925e4cef3f9fe3534e459b8c4))
+* **asr:** realtime speaker_turns ([#302](https://github.com/fishaudio/fish-audio-python/issues/302)) ([d0aff66](https://github.com/fishaudio/fish-audio-python/commit/d0aff66077e0623cd5310f9f84b8d0e73f33330f))
+* **asr:** verbatim and diarization_mode for transcribe-stream-2 ([#300](https://github.com/fishaudio/fish-audio-python/issues/300)) ([e510225](https://github.com/fishaudio/fish-audio-python/commit/e510225d061c8e0c3a1d7c94af65e1c39dbc6cd8))
+
+
+### Bug Fixes
+
+* **core:** ignore a single leading UTF-8 BOM in SSEDecoder ([#299](https://github.com/fishaudio/fish-audio-python/issues/299)) ([febf613](https://github.com/fishaudio/fish-audio-python/commit/febf61329c837abb235e2f2a26ec5d12847dfaf4))
+* refuse NaN and Infinity in JSON request bodies ([#305](https://github.com/fishaudio/fish-audio-python/issues/305)) ([16458f6](https://github.com/fishaudio/fish-audio-python/commit/16458f63447f64421d04b9e6c864d4ac6978d23d))
+
+
+### Documentation
+
+* say realtime verbatim is set at session start ([#308](https://github.com/fishaudio/fish-audio-python/issues/308)) ([98f0978](https://github.com/fishaudio/fish-audio-python/commit/98f0978afed6c0afd7f33e4467abb2da5863152f))
+
 ## [1.19.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.18.1...fish-audio-sdk-v1.19.0) (2026-12-18)
 
 
