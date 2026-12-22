@@ -55,10 +55,11 @@ The wait is the one the API asks for (the `Retry-After` header, else `retry_afte
 | Status | `status` | `statusCode` | `StatusCode` |
 | Trace id: the `x-fish-trace-id` header | `trace_id`, `None` without one | `traceId`, not set without one | `TraceID`, `""` without one |
 | Error code: the `x-fish-error-code` header, else the body's `reason`, else its `code` | `error_code`, `None` without one | `errorCode`, not set without one | `ErrorCode`, `""` without one |
-| Error code of a refused WebSocket handshake | the header only: the body is not read | the header, else the body | the header, else the body when it is at most 1,024 bytes |
-| Where the two fields are | every `FishAudioError` | every `FishAudioError` | `APIError` |
+| Error code of a refused WebSocket handshake | the header only: the body is not read | the header, else the body | the header, else the first 1,024 bytes of the body when they are complete JSON |
+| Where the trace id is | every `FishAudioError` with a response | every `FishAudioError` with a `rawResponse` | `APIError`; other errors have `Header` |
+| Where this error code is | `APIError`; `ASRRealtimeError` has its `error_type` there | `APIError` | `APIError` |
 
-An empty header or body field counts as missing, and a `reason` or `code` that is not a string is ignored. An error that does not keep the body has the header's code only: a success of `auth.tokens.create` without a token (the body may hold one) and an answer to text to speech with timestamps that is not an event stream (its body is not read). Go does not search a body over 64 KiB. The API does not send the two everywhere: on 2026-12-21 a wrong key on text to speech had both headers, a wrong key on the credit call had neither, a missing voice (404) had neither, and audio the API could not read (400) had the trace id and `code` in the body.
+An empty header or body field counts as missing, and a `reason` or `code` that is not a string is ignored. An error that does not keep the body has the header's code only: a success of `auth.tokens.create` without a token (the body may hold one) and an answer to text to speech with timestamps that is not an event stream (its body is not read). Go does not search the body of an error response over 64 KiB, matches the two names in any case and trims the value, as its `Reason` always has. The API does not send the two everywhere: on 2026-12-21 a wrong key on text to speech had both headers, a wrong key on the credit call had neither, a missing voice (404) had neither, and audio the API could not read (400) had the trace id and `code` in the body.
 
 ### Go connection failures
 
