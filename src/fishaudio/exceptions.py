@@ -191,6 +191,41 @@ def _first_string(*values: Any) -> Optional[str]:
     return next((v for v in values if isinstance(v, str) and v), None)
 
 
+# A response is untrusted text. Only a short plain token is a code or a trace id,
+# so both are safe to log as they are; anything else counts as not sent.
+_CODE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_TRACE_ID = re.compile(r"[!-~]{1,128}")
+
+
+def _token(pattern: "re.Pattern[str]", *values: Any) -> Optional[str]:
+    """The first of ``values`` that is a string ``pattern`` matches whole."""
+    return next(
+        (v for v in values if isinstance(v, str) and pattern.fullmatch(v)), None
+    )
+
+
+def _trace_id(headers: Optional[Mapping[str, str]]) -> Optional[str]:
+    """The ``x-fish-trace-id`` of a response, or None."""
+    return _token(_TRACE_ID, headers.get("x-fish-trace-id")) if headers else None
+
+
+def _error_code(
+    headers: Mapping[str, str], body: Optional[str], data: Any
+) -> Optional[str]:
+    """The ``x-fish-error-code`` header, else the body's ``reason``, else its
+    ``code``. ``data`` is the parsed body; one that starts with a byte order mark
+    is parsed here, since ``data`` and ``reason`` leave it out."""
+    if body and body.startswith("\ufeff"):
+        data = _parse_json(body[1:])
+    fields = data if isinstance(data, dict) else {}
+    return _token(
+        _CODE,
+        headers.get("x-fish-error-code"),
+        fields.get("reason"),
+        fields.get("code"),
+    )
+
+
 def _field_errors(entries: Any) -> list[FieldError]:
     return [
         FieldError(entry["field"], entry["message"], entry.get("code"), entry.get("in"))
@@ -232,8 +267,10 @@ class APIError(FishAudioError):
         body: Response body, if it was read
         headers: Headers of the error response (empty if there are none)
         trace_id: ``headers["x-fish-trace-id"]``, or None
-        error_code: ``headers["x-fish-error-code"]``, else ``reason``, such as
-            ``invalid_api_key`` or ``invalid_audio``, or None
+        error_code: ``headers["x-fish-error-code"]``, else the body's ``reason``
+            or ``code``, such as ``invalid_api_key`` or ``invalid_audio``, or
+            None. Only a short plain token (at most 64 letters, digits and
+            ``_.:-``) counts; ``reason`` and ``headers`` have the value as sent
         data: The body parsed as JSON, or None if it is not JSON
         reason: Machine-readable reason from the body's ``reason`` or ``code``,
             such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
@@ -259,11 +296,11 @@ class APIError(FishAudioError):
         else:
             # httpx encodes str values as ASCII unless told otherwise.
             self.headers = httpx.Headers(headers, encoding="utf-8")
-        self.trace_id = self.headers.get("x-fish-trace-id") or None
-        self.data = _parse_json(body)
-        fields = self.data if isinstance(self.data, dict) else {}
+        self.trace_id = _trace_id(self.headers)
+        self.data = data = _parse_json(body)
+        fields = data if isinstance(data, dict) else {}
         self.reason = _first_string(fields.get("reason"), fields.get("code"))
-        self.error_code = self.headers.get("x-fish-error-code") or self.reason
+        self.error_code = _error_code(self.headers, body, data)
         self.errors = _field_errors(fields.get("errors"))
         self.retry_after = _retry_after(
             self.headers.get("retry-after"), fields.get("retry_after")

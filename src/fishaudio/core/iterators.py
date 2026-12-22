@@ -6,7 +6,7 @@ from typing import Optional
 import httpx
 from typing_extensions import Self
 
-from fishaudio.exceptions import TTSStreamError
+from fishaudio.exceptions import TTSStreamError, _trace_id
 from fishaudio.types.shared import _set_response_headers
 from fishaudio.types.tts import (
     TTSAlignment,
@@ -385,7 +385,7 @@ class TTSTimestampStream:
                 "closed",
                 "collect() cannot return the whole result: the stream was "
                 "closed before its end.",
-                trace_id=self.headers.get("x-fish-trace-id"),
+                trace_id=_trace_id(self.headers),
             )
         try:
             audio = b"".join(event.audio for event in self)
@@ -527,7 +527,7 @@ class AsyncTTSTimestampStream:
                 "closed",
                 "collect() cannot return the whole result: the stream was "
                 "closed before its end.",
-                trace_id=self.headers.get("x-fish-trace-id"),
+                trace_id=_trace_id(self.headers),
             )
         try:
             chunks = []

@@ -43,6 +43,7 @@ from fishaudio.exceptions import (
     ServerError,
     UnprocessableEntityError,
     _also_catchable_as,
+    _trace_id,
 )
 
 from ._lost import OTHER, Lost, note, operation_of, tag
@@ -721,7 +722,7 @@ def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
     """Give an SDK error raised during a response or WebSocket session the
     trace id of that response or handshake, unless it has one."""
     if isinstance(error, FishAudioError) and error.trace_id is None:
-        error.trace_id = headers.get("x-fish-trace-id")
+        error.trace_id = _trace_id(headers)
 
 
 def _handshake_response(ws: Any) -> Optional[httpx.Response]:
@@ -746,7 +747,7 @@ def _session_error(
     """
     if handshake is None:
         return error
-    error.trace_id = handshake.headers.get("x-fish-trace-id")
+    error.trace_id = _trace_id(handshake.headers)
     if isinstance(error, APIConnectionError):
         with contextlib.suppress(RuntimeError):  # a response without a request
             error.request = handshake.request

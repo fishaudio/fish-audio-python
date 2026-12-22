@@ -9,6 +9,7 @@ timeout the same way, keep the original exception as ``__cause__``, and expose
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
 from typing import Any
 
@@ -175,6 +176,20 @@ class TestStatus:
             ({"reason": "", "code": "a_code"}, {}, "a_code"),
             ({"code": "a_code"}, {"x-fish-error-code": ""}, "a_code"),
             ({"code": 7}, {"x-fish-error-code": "", "x-fish-trace-id": ""}, None),
+            # Only a short plain token is a code, wherever it comes from.
+            ({"reason": "denied\nBearer x", "code": "a_code"}, {}, "a_code"),
+            ({"reason": "\ud800"}, {}, None),
+            ({"code": "a_code\n"}, {}, None),
+            ({"code": "a" * 64}, {}, "a" * 64),
+            ({"code": "a" * 65}, {}, None),
+            ({"code": "a_code"}, {"x-fish-error-code": "two words"}, "a_code"),
+            ({"code": "a_code"}, {"x-fish-trace-id": "t" * 129}, "a_code"),
+            (
+                {"code": "a_code"},
+                [("x-fish-error-code", ""), ("x-fish-error-code", "")]
+                + [("x-fish-trace-id", "a"), ("x-fish-trace-id", "b")],
+                "a_code",
+            ),
         ],
     )
     @pytest.mark.parametrize("is_async", [False, True])
@@ -182,7 +197,9 @@ class TestStatus:
         self, is_async, body, headers, code
     ):
         transport = httpx.MockTransport(
-            lambda request: httpx.Response(400, headers=headers, json=body)
+            lambda request: httpx.Response(
+                400, headers=headers, content=json.dumps(body)
+            )
         )
         client = _http_client(transport, is_async)
         with pytest.raises(BadRequestError) as caught:
@@ -190,6 +207,40 @@ class TestStatus:
         _close(client)
         assert caught.value.error_code == code
         assert caught.value.trace_id is None
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    def test_a_body_with_a_byte_order_mark_gives_its_code(self, is_async):
+        content = b'\xef\xbb\xbf{"code":"invalid_audio"}'
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(400, content=content)
+        )
+        client = _http_client(transport, is_async)
+        with pytest.raises(BadRequestError) as caught:
+            _call(client, "convert")
+        _close(client)
+        assert caught.value.error_code == "invalid_audio"
+        # As before: what is sent again depends on the reason.
+        assert caught.value.reason is None
+
+    def test_a_subclass_with_a_reason_property_can_be_built(self):
+        class MyError(APIError):
+            def __init__(self, status, message, body):
+                super().__init__(status, message, body)
+                self.prefix = "app"
+
+            @property
+            def reason(self):
+                return f"{self.prefix}.{self._reason}"
+
+            @reason.setter
+            def reason(self, value):
+                self._reason = value
+
+        error = MyError(400, "bad", '{"code":"invalid_audio"}')
+        assert (error.reason, error.error_code) == (
+            "app.invalid_audio",
+            "invalid_audio",
+        )
 
     def test_code_that_catches_and_reads_as_before_still_works(self):
         transport = httpx.MockTransport(
@@ -201,7 +252,8 @@ class TestStatus:
         try:
             _call(client, "convert")
         except AuthenticationError as error:
-            assert isinstance(error, (APIError, FishAudioError))
+            assert isinstance(error, APIError)
+            assert isinstance(error, FishAudioError)
             assert (error.status, error.message) == (401, "Invalid Token")
             assert str(error) == "HTTP 401: Invalid Token"
             assert error.headers["x-fish-trace-id"] == error.trace_id == "trace-123"
