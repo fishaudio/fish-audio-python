@@ -12,7 +12,7 @@ from fishaudio.core import (
     RequestOptionsLike,
 )
 from fishaudio.core.models import _endpoint
-from fishaudio.exceptions import APIError, _of_response
+from fishaudio.exceptions import APIError
 from fishaudio.types.auth import EphemeralToken
 from fishaudio.types.shared import _set_response_headers
 
@@ -44,14 +44,11 @@ def _minted(response: httpx.Response) -> Union[EphemeralToken, APIError]:
         if token is not None:
             _set_response_headers(token, response.headers)
             return token
-    return _of_response(
-        APIError(
-            response.status_code,
-            f"{_endpoint(response)} answered {response.status_code} with {problem}.",
-            None,
-            response.headers,
-        ),
-        response,
+    return APIError(
+        response.status_code,
+        f"{_endpoint(response)} answered {response.status_code} with {problem}.",
+        None,
+        response.headers,
     )
 
 

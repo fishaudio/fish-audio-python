@@ -191,62 +191,25 @@ def _first_string(*values: Any) -> Optional[str]:
     return next((v for v in values if isinstance(v, str) and v), None)
 
 
-# A response is untrusted text. Only a short plain token that does not hold a
-# credential of the request is a code or a trace id, so both are safe to log as
-# they are; anything else counts as not sent.
+# A response is untrusted text. Only a short plain token is a code or a trace id;
+# anything else counts as not sent.
 _CODE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 _TRACE_ID = re.compile(r"[!-~]{1,128}")
 
 
-def _credentials(response: Optional[httpx.Response]) -> list[str]:
-    """What authenticated the request of ``response``, and the requests that were
-    redirected to it: the API key, or the credential sent in its place."""
-    if response is None:
-        return []
-    found = []
-    for answer in (*response.history, response):
-        try:
-            request = answer.request
-        except RuntimeError:  # a response built without its request
-            continue
-        for name in ("authorization", "proxy-authorization", "api-key"):
-            # Without the scheme, such as Bearer.
-            found += request.headers.get(name, "").split()[-1:]
-        found += request.url.params.get_list("token")
-    return found
+def _token(pattern: "re.Pattern[str]", *values: Any) -> Optional[str]:
+    """The first of ``values`` that is a string ``pattern`` matches whole."""
+    return next(
+        (v for v in values if isinstance(v, str) and pattern.fullmatch(v)), None
+    )
 
 
-def _echoes(value: str, credentials: list[str]) -> bool:
-    """Whether ``value`` is or contains a credential. One of under 8 characters is
-    a placeholder: ``key`` is not looked for in ``invalid_api_key``."""
-    return any(value == c or (len(c) >= 8 and c in value) for c in credentials)
-
-
-def _token(
-    pattern: "re.Pattern[str]", *values: Any, response: Optional[httpx.Response] = None
-) -> Optional[str]:
-    """The first of ``values`` that is a string ``pattern`` matches whole and that
-    does not echo a credential of the request of ``response``."""
-    credentials = _credentials(response)
-    for value in values:
-        if not isinstance(value, str) or not pattern.fullmatch(value):
-            continue
-        if not _echoes(value, credentials):
-            return value
-    return None
-
-
-def _trace_id(
-    headers: Optional[Mapping[str, str]], response: Optional[httpx.Response] = None
-) -> Optional[str]:
+def _trace_id(headers: Optional[Mapping[str, str]]) -> Optional[str]:
     """The ``x-fish-trace-id`` of a response, or None."""
-    value = headers.get("x-fish-trace-id") if headers else None
-    return _token(_TRACE_ID, value, response=response)
+    return _token(_TRACE_ID, headers.get("x-fish-trace-id")) if headers else None
 
 
-def _error_code(
-    headers: Mapping[str, str], data: Any, response: Optional[httpx.Response] = None
-) -> Optional[str]:
+def _error_code(headers: Mapping[str, str], data: Any) -> Optional[str]:
     """The ``x-fish-error-code`` header, else the ``reason`` of the parsed body,
     else its ``code``."""
     fields = data if isinstance(data, dict) else {}
@@ -255,22 +218,17 @@ def _error_code(
         headers.get("x-fish-error-code"),
         fields.get("reason"),
         fields.get("code"),
-        response=response,
     )
 
 
 _Error = TypeVar("_Error", bound="APIError")
 
 
-def _of_response(error: _Error, response: httpx.Response, data: Any = None) -> _Error:
-    """``error``, which the SDK has just built for ``response``, with its trace id
-    and code read again: here the request is known, and so are the credentials
-    they must not echo, and ``data`` is the body as the HTTP layer parsed it,
-    also in an encoding the text was not decoded with."""
-    error.trace_id = _trace_id(response.headers, response)
-    error.error_code = _error_code(
-        response.headers, error.data if data is None else data, response
-    )
+def _with_code(error: _Error, data: Any) -> _Error:
+    """``error`` with the code of ``data``, its body as the HTTP layer parsed it:
+    also in an encoding, such as UTF-16, that its text was not decoded with."""
+    if data is not None:
+        error.error_code = _error_code(error.headers, data)
     return error
 
 
@@ -318,8 +276,7 @@ class APIError(FishAudioError):
         error_code: ``headers["x-fish-error-code"]``, else the body's ``reason``
             or ``code``, such as ``invalid_api_key`` or ``invalid_audio``, or
             None. Only a short plain token (at most 64 letters, digits and
-            ``_.:-``) without the API key counts; ``reason`` and ``headers`` have
-            the value as sent
+            ``_.:-``) counts; ``reason`` and ``headers`` have the value as sent
         data: The body parsed as JSON, or None if it is not JSON
         reason: Machine-readable reason from the body's ``reason`` or ``code``,
             such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
@@ -349,6 +306,9 @@ class APIError(FishAudioError):
         self.data = data = _parse_json(body)
         fields = data if isinstance(data, dict) else {}
         self.reason = _first_string(fields.get("reason"), fields.get("code"))
+        if isinstance(body, str) and body.startswith("\ufeff"):
+            # A byte order mark: ``data`` and ``reason`` leave such a body out.
+            data = _parse_json(body[1:])
         self.error_code = _error_code(self.headers, data)
         self.errors = _field_errors(fields.get("errors"))
         self.retry_after = _retry_after(

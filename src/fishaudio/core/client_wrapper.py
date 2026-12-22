@@ -29,7 +29,6 @@ import ormsgpack
 
 from fishaudio._version import __version__
 from fishaudio.exceptions import (
-    _CODE,
     APIConnectionError,
     APIError,
     APITimeoutError,
@@ -44,9 +43,8 @@ from fishaudio.exceptions import (
     ServerError,
     UnprocessableEntityError,
     _also_catchable_as,
-    _of_response,
-    _token,
     _trace_id,
+    _with_code,
 )
 
 from ._lost import OTHER, Lost, note, operation_of, tag
@@ -127,11 +125,8 @@ def _handshake_error(response: httpx.Response) -> APIError:
     ``body`` is None, the message is the status phrase, and the error code is
     the header's only.
     """
-    return _of_response(
-        _api_error(
-            response.status_code, _status_phrase(response), None, response.headers
-        ),
-        response,
+    return _api_error(
+        response.status_code, _status_phrase(response), None, response.headers
     )
 
 
@@ -722,14 +717,14 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
     else:
         message = _error_message(response, data, text, parsed)
     error = _api_error(response.status_code, message, text, response.headers)
-    raise _of_response(error, response, data)
+    raise _with_code(error, data)
 
 
-def _stamp_trace_id(error: BaseException, response: httpx.Response) -> None:
+def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
     """Give an SDK error raised during a response or WebSocket session the
     trace id of that response or handshake, unless it has one."""
     if isinstance(error, FishAudioError) and error.trace_id is None:
-        error.trace_id = _trace_id(response.headers, response)
+        error.trace_id = _trace_id(headers)
 
 
 def _handshake_response(ws: Any) -> Optional[httpx.Response]:
@@ -754,8 +749,7 @@ def _session_error(
     """
     if handshake is None:
         return error
-    error.trace_id = _trace_id(handshake.headers, handshake)
-    error.error_code = _token(_CODE, error.error_code, response=handshake)
+    error.trace_id = _trace_id(handshake.headers)
     if isinstance(error, APIConnectionError):
         with contextlib.suppress(RuntimeError):  # a response without a request
             error.request = handshake.request
@@ -770,7 +764,7 @@ def _body_error(
     id, and for a write the sentence of its kind of call (``_lost.note``), as
     a write whose body ``request()`` reads gets from ``send()``."""
     mapped = _transport_error(error)
-    _stamp_trace_id(mapped, response)
+    _stamp_trace_id(mapped, response.headers)
     request = response.request
     # A client that follows redirects answers with the last request's
     # response: the note is that of the first, as in ``_endpoint``.
