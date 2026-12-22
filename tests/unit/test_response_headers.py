@@ -58,6 +58,8 @@ class _Accept(BaseHTTPRequestHandler):
         else:
             body = b"audio"
         self.send_response(200)
+        if self.path.endswith("/with-timestamp"):
+            self.send_header("content-type", "text/event-stream")
         if server.send_trace_id:
             self.send_header("x-fish-trace-id", f"trace-{call}")
         # A broken stream promises more bytes than it sends.

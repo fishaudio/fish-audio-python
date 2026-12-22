@@ -23,6 +23,7 @@ from fishaudio.exceptions import (
     PermissionError,
     RateLimitError,
     ServerError,
+    TTSStreamError,
     UnprocessableEntityError,
 )
 
@@ -285,6 +286,42 @@ class _ToolMissing(DependencyError):
         self.args = (tool,)
 
 
+class _StreamCut(TTSStreamError):
+    def __init__(self, message):
+        super().__init__("closed", message)
+
+
+class _ShownAPIError(APIError):
+    def __str__(self):
+        return "shown"
+
+
+class _ShownDependencyError(DependencyError):
+    def __str__(self):
+        return "shown"
+
+
+class _ShownStreamError(TTSStreamError):
+    def __str__(self):
+        return "shown"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _ShownAPIError(500, "original"),
+        _ShownDependencyError("dep", "pip install dep"),
+        _ShownStreamError("closed", "original", trace_id="t"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+def test_a_subclass_with_its_own_str_keeps_the_message_when_pickled(error):
+    copy = pickle.loads(pickle.dumps(error))
+    assert type(copy) is type(error)
+    assert copy.args == error.args
+    assert vars(copy) == vars(error)
+
+
 def _raise(kind, job):
     raise kind(job)
 
@@ -294,7 +331,7 @@ def _double(value):
 
 
 @pytest.mark.parametrize(
-    "kind", [_QuotaError, _JobError, _SlotError, _MetaError, _ToolMissing]
+    "kind", [_QuotaError, _JobError, _SlotError, _MetaError, _ToolMissing, _StreamCut]
 )
 def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
     error = kind("job 7")
@@ -303,7 +340,9 @@ def test_a_subclass_that_changes_construction_pickles_as_any_exception(kind):
         assert type(copy) is kind
         assert copy.args == error.args
         assert str(copy) == str(error)
-        if kind is not _ToolMissing:
+        if kind is _StreamCut:
+            assert copy.kind == "closed"
+        elif kind is not _ToolMissing:
             assert (copy.job, copy.status, copy.message) == (
                 error.job,
                 error.status,
