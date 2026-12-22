@@ -20,7 +20,7 @@ from pydantic import (
 )
 from typing_extensions import Self
 
-from fishaudio.exceptions import APIError
+from fishaudio.exceptions import APIError, _of_response
 
 HIDDEN = "**********"
 """How a credential in a response is shown when the model is printed."""
@@ -194,11 +194,14 @@ def _endpoint(response: httpx.Response) -> str:
 
 
 def _unexpected(response: httpx.Response, problem: str) -> APIError:
-    return APIError(
-        response.status_code,
-        f"{_endpoint(response)} answered {response.status_code} with {problem}.",
-        response.text,
-        response.headers,
+    return _of_response(
+        APIError(
+            response.status_code,
+            f"{_endpoint(response)} answered {response.status_code} with {problem}.",
+            response.text,
+            response.headers,
+        ),
+        response,
     )
 
 

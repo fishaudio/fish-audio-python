@@ -21,6 +21,7 @@ from fishaudio import (
     APIConnectionError,
     APIError,
     APITimeoutError,
+    ASRRealtimeError,
     AsyncFishAudio,
     AuthenticationError,
     BadRequestError,
@@ -31,6 +32,7 @@ from fishaudio import (
     PermissionError,
     RateLimitError,
     ServerError,
+    TTSStreamError,
     UnprocessableEntityError,
     WebSocketConnectionError,
     WebSocketError,
@@ -79,6 +81,18 @@ def _http_client(transport: httpx.MockTransport, is_async: bool) -> Any:
         api_key="k",
         httpx_client=httpx.Client(base_url="https://api.example", transport=transport),
     )
+
+
+def _auth_hook(authorization: str, is_async: bool) -> Any:
+    """An httpx request hook that sends ``authorization`` instead of the key."""
+
+    def hook(request: httpx.Request) -> None:
+        request.headers["authorization"] = authorization
+
+    async def async_hook(request: httpx.Request) -> None:
+        hook(request)
+
+    return async_hook if is_async else hook
 
 
 def _call(client: Any, surface: str) -> None:
@@ -221,6 +235,131 @@ class TestStatus:
         assert caught.value.error_code == "invalid_audio"
         # As before: what is sent again depends on the reason.
         assert caught.value.reason is None
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be", "utf-16-le"])
+    @pytest.mark.parametrize("label", ["", "; charset=utf-16"])
+    def test_the_code_is_read_as_the_message_is(self, is_async, encoding, label):
+        response = httpx.Response(
+            400,
+            headers={"content-type": f"application/json{label}"},
+            content='{"code":"invalid_audio"}'.encode(encoding),
+        )
+        client = _http_client(httpx.MockTransport(lambda request: response), is_async)
+        with pytest.raises(BadRequestError) as caught:
+            _call(client, "convert")
+        _close(client)
+        assert caught.value.message == caught.value.error_code == "invalid_audio"
+
+    @pytest.mark.parametrize("kind", [bytes, bytearray])
+    def test_a_body_of_bytes_still_builds(self, kind):
+        body = kind(b'{"code":"invalid_audio"}')
+        assert APIError(400, "bad", body).error_code == "invalid_audio"
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize("sent", ["demo-secret", "x.demo-secret"])
+    @pytest.mark.parametrize("override", [False, True])
+    def test_an_echoed_credential_is_no_code_and_no_trace_id(
+        self, is_async, sent, override
+    ):
+        replies = [
+            httpx.Response(400, json={"reason": sent}),
+            httpx.Response(200, json=["not an object"]),
+        ]
+        for reply in replies:
+            reply.headers["x-fish-trace-id"] = sent
+            reply.headers["x-fish-error-code"] = sent
+            kind = AsyncFishAudio if is_async else FishAudio
+            http = httpx.AsyncClient if is_async else httpx.Client
+            auth = "Bearer demo-secret"
+            client = kind(
+                api_key="another-key" if override else "demo-secret",
+                httpx_client=http(
+                    base_url="https://api.example",
+                    transport=httpx.MockTransport(lambda request, r=reply: r),
+                    event_hooks={"request": [_auth_hook(auth, is_async)]}
+                    if override
+                    else {},
+                ),
+            )
+            with pytest.raises(APIError) as caught:
+                _call(client, "credits")
+            _close(client)
+            assert (caught.value.trace_id, caught.value.error_code) == (None, None)
+            assert caught.value.headers["x-fish-trace-id"] == sent
+
+    def test_a_placeholder_key_does_not_hide_the_code(self):
+        client = FishAudio(
+            api_key="key",
+            httpx_client=httpx.Client(
+                base_url="https://api.example",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(401, headers=HEADERS)
+                ),
+            ),
+        )
+        with pytest.raises(AuthenticationError) as caught:
+            client.account.get_credits()
+        client.close()
+        assert caught.value.error_code == "invalid_api_key"
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    def test_an_echoed_credential_is_no_trace_id_of_a_stream(self, is_async):
+        async def content():
+            yield b"event: error\ndata: failed\n\n"
+
+        headers = {**HEADERS, "content-type": "text/event-stream"}
+        body: Any = content() if is_async else b"event: error\ndata: failed\n\n"
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, headers=headers, content=body)
+        )
+        if is_async:
+
+            async def read(closed):
+                http = httpx.AsyncClient(base_url="https://a", transport=transport)
+                client = AsyncFishAudio(api_key="trace-123", httpx_client=http)
+                stream = await client.tts.stream_with_timestamps(text="hi")
+                if closed:
+                    await stream.aclose()
+                await stream.collect()
+
+            def run(closed):
+                asyncio.run(read(closed))
+        else:
+
+            def run(closed):
+                http = httpx.Client(base_url="https://a", transport=transport)
+                client = FishAudio(api_key="trace-123", httpx_client=http)
+                stream = client.tts.stream_with_timestamps(text="hi")
+                if closed:
+                    stream.close()
+                stream.collect()
+
+        for closed in (True, False):
+            with pytest.raises(TTSStreamError) as caught:
+                run(closed)
+            assert caught.value.kind == ("closed" if closed else "server_error")
+            assert caught.value.trace_id is None
+
+    @pytest.mark.parametrize("path", WS_PATHS)
+    @pytest.mark.parametrize("status", [401, None])
+    def test_an_echoed_credential_is_no_trace_id_of_a_session(self, path, status):
+        server = RealtimeServer(lambda conn: conn.drop(), reject_status=status)
+        kind = AsyncFishAudio if path.startswith("async") else FishAudio
+        client = kind(api_key="trace-123", base_url=server.url)
+        try:
+            with pytest.raises(FishAudioError) as caught:
+                consume(open_stream(client, path))
+        finally:
+            _close(client)
+            server.close()
+        assert caught.value.trace_id is None
+
+    @pytest.mark.parametrize("sent", ["denied\nBearer x", "a" * 65, 7])
+    def test_a_realtime_error_type_is_a_code_only_as_a_plain_token(self, sent):
+        error = ASRRealtimeError("m", error_type=sent)
+        assert (error.error_type, error.error_code) == (sent, None)
+        assert ASRRealtimeError("m", error_type="a_type").error_code == "a_type"
 
     def test_a_subclass_with_a_reason_property_can_be_built(self):
         class MyError(APIError):

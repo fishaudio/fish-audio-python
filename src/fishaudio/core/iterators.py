@@ -305,6 +305,7 @@ class TTSTimestampStream:
         #: Headers of the HTTP response that opened the stream, for example
         #: ``x-fish-trace-id``. Still readable after the stream is closed.
         self.headers = headers if headers is not None else httpx.Headers()
+        self._trace_id = _trace_id(self.headers)
         self._timeline = _Timeline()
         self._started = False
 
@@ -385,7 +386,7 @@ class TTSTimestampStream:
                 "closed",
                 "collect() cannot return the whole result: the stream was "
                 "closed before its end.",
-                trace_id=_trace_id(self.headers),
+                trace_id=self._trace_id,
             )
         try:
             audio = b"".join(event.audio for event in self)
@@ -447,6 +448,7 @@ class AsyncTTSTimestampStream:
         #: Headers of the HTTP response that opened the stream, for example
         #: ``x-fish-trace-id``. Still readable after the stream is closed.
         self.headers = headers if headers is not None else httpx.Headers()
+        self._trace_id = _trace_id(self.headers)
         self._timeline = _Timeline()
         self._started = False
 
@@ -527,7 +529,7 @@ class AsyncTTSTimestampStream:
                 "closed",
                 "collect() cannot return the whole result: the stream was "
                 "closed before its end.",
-                trace_id=_trace_id(self.headers),
+                trace_id=self._trace_id,
             )
         try:
             chunks = []

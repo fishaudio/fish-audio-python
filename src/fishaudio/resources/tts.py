@@ -37,7 +37,7 @@ from fishaudio.core.iterators import (
 )
 from fishaudio.core.models import _endpoint
 from fishaudio.core.websocket_options import httpx_ws_kwargs
-from fishaudio.exceptions import APIError, TTSStreamError, _trace_id
+from fishaudio.exceptions import APIError, TTSStreamError, _of_response, _trace_id
 from fishaudio.types import (
     AudioFormat,
     FlushEvent,
@@ -194,13 +194,15 @@ def _tts_field(name: str, value: Any) -> Any:
 
 
 def _parse_timestamp_event(
-    sse: ServerSentEvent, headers: Optional[httpx.Headers] = None
+    sse: ServerSentEvent,
+    headers: Optional[httpx.Headers] = None,
+    response: Optional[httpx.Response] = None,
 ) -> Optional[TTSTimestampEvent]:
     """Turn one SSE event into a TTSTimestampEvent; None for events to skip.
 
     An error carries the trace id from ``headers``, the stream's response.
     """
-    trace_id = _trace_id(headers)
+    trace_id = _trace_id(headers, response)
     if sse.event == "error":
         raise TTSStreamError(
             "server_error",
@@ -223,7 +225,11 @@ def _parse_timestamp_event(
         ) from exc
 
 
-def _check_stream_end(decoder: SSEDecoder, headers: httpx.Headers) -> None:
+def _check_stream_end(
+    decoder: SSEDecoder,
+    headers: httpx.Headers,
+    response: Optional[httpx.Response] = None,
+) -> None:
     """Raise if the body ended inside an event.
 
     The API sends no final event, so a body cut off cleanly (by a proxy or the
@@ -234,7 +240,7 @@ def _check_stream_end(decoder: SSEDecoder, headers: httpx.Headers) -> None:
             "incomplete",
             "Text-to-speech stream ended in the middle of an event; "
             "the audio is incomplete.",
-            trace_id=_trace_id(headers),
+            trace_id=_trace_id(headers, response),
         )
 
 
@@ -249,12 +255,15 @@ def _not_event_stream(response: httpx.Response) -> APIError:
     body that never ends cannot hold the call."""
     content_type = response.headers.get("content-type", "")
     what = f"content type {content_type}" if content_type else "no content type"
-    return APIError(
-        response.status_code,
-        f"{_endpoint(response)} answered {response.status_code} with {what}, "
-        "not an event stream.",
-        None,
-        response.headers,
+    return _of_response(
+        APIError(
+            response.status_code,
+            f"{_endpoint(response)} answered {response.status_code} with {what}, "
+            "not an event stream.",
+            None,
+            response.headers,
+        ),
+        response,
     )
 
 
@@ -555,14 +564,17 @@ class TTSClient:
             with contextlib.closing(iter_body(response)) as chunks:
                 for chunk in chunks:
                     for sse in decoder.feed(chunk):
-                        event = _parse_timestamp_event(sse, response.headers)
+                        event = _parse_timestamp_event(sse, response.headers, response)
                         if event is not None:
                             yield event
-            _check_stream_end(decoder, response.headers)
+            _check_stream_end(decoder, response.headers, response)
 
-        return TTSTimestampStream(
+        stream = TTSTimestampStream(
             _events(), on_close=response.close, headers=response.headers
         )
+        # Without one that echoes the API key: the stream has only the headers.
+        stream._trace_id = _trace_id(response.headers, response)
+        return stream
 
     def convert_with_timestamps(
         self,
@@ -1154,16 +1166,19 @@ class AsyncTTSClient:
             try:
                 async for chunk in chunks:
                     for sse in decoder.feed(chunk):
-                        event = _parse_timestamp_event(sse, response.headers)
+                        event = _parse_timestamp_event(sse, response.headers, response)
                         if event is not None:
                             yield event
-                _check_stream_end(decoder, response.headers)
+                _check_stream_end(decoder, response.headers, response)
             finally:
                 await chunks.aclose()
 
-        return AsyncTTSTimestampStream(
+        stream = AsyncTTSTimestampStream(
             _events(), on_close=response.aclose, headers=response.headers
         )
+        # Without one that echoes the API key: the stream has only the headers.
+        stream._trace_id = _trace_id(response.headers, response)
+        return stream
 
     async def convert_with_timestamps(
         self,
