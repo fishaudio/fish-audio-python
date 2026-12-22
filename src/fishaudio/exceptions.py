@@ -153,9 +153,9 @@ class FishAudioError(Exception):
             there was no response (the connection failed) or the server sent
             none.
         error_code: A machine-readable code from the server: the
-            ``x-fish-error-code`` header of an error response, or the
-            ``error_type`` of a realtime speech-to-text error. None if the
-            server sent none.
+            ``x-fish-error-code`` header of an error response, else its
+            body's ``reason`` or ``code``; or the ``error_type`` of a
+            realtime speech-to-text error. None if the server sent none.
     """
 
     trace_id: Optional[str] = None
@@ -227,7 +227,8 @@ class APIError(FishAudioError):
         body: Response body, if it was read
         headers: Headers of the error response (empty if there are none)
         trace_id: ``headers["x-fish-trace-id"]``, or None
-        error_code: ``headers["x-fish-error-code"]``, or None
+        error_code: ``headers["x-fish-error-code"]``, else ``reason``, such as
+            ``invalid_api_key`` or ``invalid_audio``, or None
         data: The body parsed as JSON, or None if it is not JSON
         reason: Machine-readable reason from the body's ``reason`` or ``code``,
             such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
@@ -253,11 +254,11 @@ class APIError(FishAudioError):
         else:
             # httpx encodes str values as ASCII unless told otherwise.
             self.headers = httpx.Headers(headers, encoding="utf-8")
-        self.trace_id = self.headers.get("x-fish-trace-id")
-        self.error_code = self.headers.get("x-fish-error-code")
+        self.trace_id = self.headers.get("x-fish-trace-id") or None
         self.data = _parse_json(body)
         fields = self.data if isinstance(self.data, dict) else {}
         self.reason = _first_string(fields.get("reason"), fields.get("code"))
+        self.error_code = self.headers.get("x-fish-error-code") or self.reason
         self.errors = _field_errors(fields.get("errors"))
         self.retry_after = _retry_after(
             self.headers.get("retry-after"), fields.get("retry_after")

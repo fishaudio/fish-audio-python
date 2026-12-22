@@ -164,6 +164,54 @@ class TestStatus:
         assert caught.value.response.status_code == status
         assert caught.value.response.headers["x-fish-trace-id"] == "trace-123"
 
+    @pytest.mark.parametrize(
+        ("body", "headers", "code"),
+        [
+            ({"message": "x"}, {"x-fish-error-code": "a_header"}, "a_header"),
+            ({"code": "a_code"}, {"x-fish-error-code": "a_header"}, "a_header"),
+            ({"code": "invalid_audio"}, {}, "invalid_audio"),
+            ({"reason": "a_reason"}, {}, "a_reason"),
+            ({"reason": "a_reason", "code": "a_code"}, {}, "a_reason"),
+            ({"reason": "", "code": "a_code"}, {}, "a_code"),
+            ({"code": "a_code"}, {"x-fish-error-code": ""}, "a_code"),
+            ({"code": 7}, {"x-fish-error-code": "", "x-fish-trace-id": ""}, None),
+        ],
+    )
+    @pytest.mark.parametrize("is_async", [False, True])
+    def test_error_code_is_the_header_else_the_body(
+        self, is_async, body, headers, code
+    ):
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(400, headers=headers, json=body)
+        )
+        client = _http_client(transport, is_async)
+        with pytest.raises(BadRequestError) as caught:
+            _call(client, "convert")
+        _close(client)
+        assert caught.value.error_code == code
+        assert caught.value.trace_id is None
+
+    def test_code_that_catches_and_reads_as_before_still_works(self):
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(
+                401, headers=HEADERS, json={"message": "Invalid Token", "code": "c"}
+            )
+        )
+        client = _http_client(transport, False)
+        try:
+            _call(client, "convert")
+        except AuthenticationError as error:
+            assert isinstance(error, (APIError, FishAudioError))
+            assert (error.status, error.message) == (401, "Invalid Token")
+            assert str(error) == "HTTP 401: Invalid Token"
+            assert error.headers["x-fish-trace-id"] == error.trace_id == "trace-123"
+            assert error.headers["x-fish-error-code"] == error.error_code
+            assert error.reason == "c"
+        else:
+            pytest.fail("no error")
+        finally:
+            _close(client)
+
     def test_an_error_without_the_headers_has_none(self):
         error = APIError(400, "Bad Request")
         assert error.trace_id is None
