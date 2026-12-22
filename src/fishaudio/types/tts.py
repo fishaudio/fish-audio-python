@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
+    ValidationError,
     field_serializer,
     model_serializer,
 )
@@ -59,15 +60,25 @@ class Prosody(BaseModel):
 
         Returns:
             New Prosody instance with overridden speed
+
+        Raises:
+            ValueError: speed is not a number from 0.5 to 2.0.
         """
-        if base:
-            return cls(
-                speed=speed,
-                volume=base.volume,
-                # getattr: a Prosody pickled before this field has no attribute.
-                normalize_loudness=getattr(base, "normalize_loudness", None),
-            )
-        return cls(speed=speed)
+        try:
+            if base:
+                return cls(
+                    speed=speed,
+                    volume=base.volume,
+                    # getattr: a Prosody pickled before this field has no attribute.
+                    normalize_loudness=getattr(base, "normalize_loudness", None),
+                )
+            return cls(speed=speed)
+        except ValidationError as exc:
+            if any(error["loc"] != ("speed",) for error in exc.errors()):
+                raise
+            raise ValueError(
+                f"speed must be a number from 0.5 to 2.0, not {speed!r}"
+            ) from None
 
     @model_serializer(mode="wrap")
     def _omit_unset_normalize_loudness(self, handler: SerializerFunctionWrapHandler):
