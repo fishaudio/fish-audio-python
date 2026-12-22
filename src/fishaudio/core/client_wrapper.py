@@ -43,6 +43,8 @@ from fishaudio.exceptions import (
     ServerError,
     UnprocessableEntityError,
     _also_catchable_as,
+    _trace_id,
+    _with_code,
 )
 
 from ._lost import OTHER, Lost, note, operation_of, tag
@@ -118,9 +120,10 @@ def _api_error(
 def _handshake_error(response: httpx.Response) -> APIError:
     """The error for a WebSocket handshake the server refused (401, 402, 429, ...).
 
-    The same class, status, headers, trace id and error code as an HTTP call
-    that got this response. The message is the status phrase: httpx-ws
-    closes the response before its body can be read, so ``body`` is None.
+    The same class, status, headers and trace id as an HTTP call that got this
+    response. httpx-ws closes the response before its body can be read, so
+    ``body`` is None, the message is the status phrase, and the error code is
+    the header's only.
     """
     return _api_error(
         response.status_code, _status_phrase(response), None, response.headers
@@ -713,14 +716,15 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
         )
     else:
         message = _error_message(response, data, text, parsed)
-    raise _api_error(response.status_code, message, text, response.headers)
+    error = _api_error(response.status_code, message, text, response.headers)
+    raise _with_code(error, data)
 
 
 def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:
     """Give an SDK error raised during a response or WebSocket session the
     trace id of that response or handshake, unless it has one."""
     if isinstance(error, FishAudioError) and error.trace_id is None:
-        error.trace_id = headers.get("x-fish-trace-id")
+        error.trace_id = _trace_id(headers)
 
 
 def _handshake_response(ws: Any) -> Optional[httpx.Response]:
@@ -745,7 +749,7 @@ def _session_error(
     """
     if handshake is None:
         return error
-    error.trace_id = handshake.headers.get("x-fish-trace-id")
+    error.trace_id = _trace_id(handshake.headers)
     if isinstance(error, APIConnectionError):
         with contextlib.suppress(RuntimeError):  # a response without a request
             error.request = handshake.request

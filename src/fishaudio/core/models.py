@@ -20,7 +20,7 @@ from pydantic import (
 )
 from typing_extensions import Self
 
-from fishaudio.exceptions import APIError
+from fishaudio.exceptions import APIError, _with_code
 
 HIDDEN = "**********"
 """How a credential in a response is shown when the model is printed."""
@@ -193,13 +193,16 @@ def _endpoint(response: httpx.Response) -> str:
     return f"{request.method} {request.url.path}"
 
 
-def _unexpected(response: httpx.Response, problem: str) -> APIError:
-    return APIError(
+def _unexpected(response: httpx.Response, problem: str, data: Any = None) -> APIError:
+    """The error for a body that is not the API's answer; ``data`` is what it was
+    parsed to, if it was."""
+    error = APIError(
         response.status_code,
         f"{_endpoint(response)} answered {response.status_code} with {problem}.",
         response.text,
         response.headers,
     )
+    return _with_code(error, data)
 
 
 def json_object(response: httpx.Response) -> dict[str, Any]:
@@ -231,7 +234,7 @@ def parse_items(
     object is kept. A page without that list is not the API's answer."""
     items = data.get(key)
     if not isinstance(items, list):
-        raise _unexpected(response, f'no list in "{key}"')
+        raise _unexpected(response, f'no list in "{key}"', data)
     return [model.model_validate(i) if isinstance(i, dict) else i for i in items]
 
 

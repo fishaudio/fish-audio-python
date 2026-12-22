@@ -1064,7 +1064,7 @@ An `APIError` also says what the body says, where the API sends it: `e.reason` (
 
 Mistakes the SDK finds before sending raise Python's or pydantic's own errors, and no request is sent: a value such as a `speed` outside 0.5 to 2.0 raises pydantic's `ValidationError` (`fishaudio.exceptions.ValidationError` is not raised by the SDK), a missing API key raises `ValueError`, and a `stream_websocket` text source of the wrong kind raises `TypeError`.
 
-When you contact support, include the trace id and the error code. Every SDK error has them as `e.trace_id` and `e.error_code`; either can be `None`. An `APIError` also has all the headers of the error response as `e.headers`.
+When you contact support, include the trace id and the error code. Every SDK error has them as `e.trace_id` and `e.error_code`; either can be `None`. On an `APIError` the error code is the `x-fish-error-code` header, such as `invalid_api_key`, else the `reason` or `code` of the body; the body of a refused WebSocket handshake is not read, so there it is the header only. A `DuplexError` has its code as `e.code`. Both values come from the response, so only short plain tokens are accepted (a code of at most 64 letters, digits and `_.:-`, a trace id of at most 128 printable characters without a space); anything else counts as not sent, and `e.reason` has the body's value as sent. An `APIError` also has all the headers of the error response as `e.headers`.
 
 ```python
 from fishaudio.exceptions import FishAudioError

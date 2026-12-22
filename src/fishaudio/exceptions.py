@@ -151,12 +151,13 @@ class FishAudioError(Exception):
         trace_id: The ``x-fish-trace-id`` of the response the error belongs to,
             which is the error response or the handshake of the WebSocket session
             it happened in. Quote it when you contact support. None when
-            there was no response (the connection failed) or the server sent
-            none.
+            there was no response (the connection failed) or it has no trace id
+            of at most 128 printable ASCII characters without a space.
         error_code: A machine-readable code from the server: the
-            ``x-fish-error-code`` header of an error response, or the
-            ``error_type`` of a realtime speech-to-text error. None if the
-            server sent none.
+            ``x-fish-error-code`` header of an error response, else its
+            body's ``reason`` or ``code``; or the ``error_type`` of a
+            realtime speech-to-text error. None if the server sent no short plain
+            token. ``DuplexError`` has its code as ``code`` instead.
     """
 
     trace_id: Optional[str] = None
@@ -189,6 +190,47 @@ def _parse_json(body: Optional[str]) -> Any:
 
 def _first_string(*values: Any) -> Optional[str]:
     return next((v for v in values if isinstance(v, str) and v), None)
+
+
+# A response is untrusted text. Only a short plain token is a code or a trace id;
+# anything else counts as not sent.
+_CODE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_TRACE_ID = re.compile(r"[!-~]{1,128}")
+
+
+def _token(pattern: "re.Pattern[str]", *values: Any) -> Optional[str]:
+    """The first of ``values`` that is a string ``pattern`` matches whole."""
+    return next(
+        (v for v in values if isinstance(v, str) and pattern.fullmatch(v)), None
+    )
+
+
+def _trace_id(headers: Optional[Mapping[str, str]]) -> Optional[str]:
+    """The ``x-fish-trace-id`` of a response, or None."""
+    return _token(_TRACE_ID, headers.get("x-fish-trace-id")) if headers else None
+
+
+def _error_code(headers: Mapping[str, str], data: Any) -> Optional[str]:
+    """The ``x-fish-error-code`` header, else the ``reason`` of the parsed body,
+    else its ``code``."""
+    fields = data if isinstance(data, dict) else {}
+    return _token(
+        _CODE,
+        headers.get("x-fish-error-code"),
+        fields.get("reason"),
+        fields.get("code"),
+    )
+
+
+_Error = TypeVar("_Error", bound="APIError")
+
+
+def _with_code(error: _Error, data: Any) -> _Error:
+    """``error`` with the code of ``data``, its body as the HTTP layer parsed it:
+    also in an encoding, such as UTF-16, that its text was not decoded with."""
+    if data is not None:
+        error.error_code = _error_code(error.headers, data)
+    return error
 
 
 def _field_errors(entries: Any) -> list[FieldError]:
@@ -231,8 +273,13 @@ class APIError(FishAudioError):
             for a refused WebSocket handshake
         body: Response body, if it was read
         headers: Headers of the error response (empty if there are none)
-        trace_id: ``headers["x-fish-trace-id"]``, or None
-        error_code: ``headers["x-fish-error-code"]``, or None
+        trace_id: ``headers["x-fish-trace-id"]``, or None when it is not sent or
+            not a trace id (see ``FishAudioError``)
+        error_code: ``headers["x-fish-error-code"]``, else the ``reason`` or
+            ``code`` of a body that was read, such as ``invalid_api_key`` or
+            ``invalid_audio``, or None. Only a short plain token (at most 64
+            letters, digits and ``_.:-``) counts; ``reason`` and ``headers`` have
+            the value as sent
         data: The body parsed as JSON, or None if it is not JSON
         reason: Machine-readable reason from the body's ``reason`` or ``code``,
             such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
@@ -258,11 +305,14 @@ class APIError(FishAudioError):
         else:
             # httpx encodes str values as ASCII unless told otherwise.
             self.headers = httpx.Headers(headers, encoding="utf-8")
-        self.trace_id = self.headers.get("x-fish-trace-id")
-        self.error_code = self.headers.get("x-fish-error-code")
-        self.data = _parse_json(body)
-        fields = self.data if isinstance(self.data, dict) else {}
+        self.trace_id = _trace_id(self.headers)
+        self.data = data = _parse_json(body)
+        fields = data if isinstance(data, dict) else {}
         self.reason = _first_string(fields.get("reason"), fields.get("code"))
+        if isinstance(body, str) and body.startswith("\ufeff"):
+            # A byte order mark: ``data`` and ``reason`` leave such a body out.
+            data = _parse_json(body[1:])
+        self.error_code = _error_code(self.headers, data)
         self.errors = _field_errors(fields.get("errors"))
         self.retry_after = _retry_after(
             self.headers.get("retry-after"), fields.get("retry_after")
@@ -379,7 +429,8 @@ class ASRRealtimeError(WebSocketError):
         message: A short English description, for humans
         error_type: Machine-readable error type from the server's error event
             (e.g., "invalid_config", "idle_timeout"). None if the connection closed
-            without one. Also available as ``error_code``
+            without one. Also available as ``error_code``, which is None when it
+            is not a short plain token, as on ``APIError``
         code: HTTP-style status from the server's error event. None if not sent
         request_id: Identifier of the request; quote it when reporting a problem
         close_code: WebSocket close code (e.g., 4400, 4408, 1012). None if the error
@@ -397,7 +448,7 @@ class ASRRealtimeError(WebSocketError):
     ):
         self.message = message
         self.error_type = error_type
-        self.error_code = error_type
+        self.error_code = _token(_CODE, error_type)
         self.code = code
         self.request_id = request_id
         self.close_code = close_code
@@ -463,7 +514,8 @@ class TTSStreamError(FishAudioError):
             in the middle of an event, so the audio is incomplete, and
             ``"closed"`` when ``collect()`` cannot return the whole result,
             because the stream was closed before its end.
-        trace_id: The ``x-fish-trace-id`` of the stream's response, or None
+        trace_id: The ``x-fish-trace-id`` of the stream's response, or None, as on
+            ``APIError``
     """
 
     def __init__(
@@ -474,7 +526,7 @@ class TTSStreamError(FishAudioError):
         trace_id: Optional[str] = None,
     ):
         self.kind = kind
-        self.trace_id = trace_id
+        self.trace_id = _token(_TRACE_ID, trace_id)
         super().__init__(message)
 
     def __reduce__(self) -> Any:

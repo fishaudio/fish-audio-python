@@ -37,7 +37,7 @@ from fishaudio.core.iterators import (
 )
 from fishaudio.core.models import _endpoint
 from fishaudio.core.websocket_options import httpx_ws_kwargs
-from fishaudio.exceptions import APIError, TTSStreamError
+from fishaudio.exceptions import APIError, TTSStreamError, _trace_id
 from fishaudio.types import (
     AudioFormat,
     FlushEvent,
@@ -200,7 +200,7 @@ def _parse_timestamp_event(
 
     An error carries the trace id from ``headers``, the stream's response.
     """
-    trace_id = (headers or {}).get("x-fish-trace-id")
+    trace_id = _trace_id(headers)
     if sse.event == "error":
         raise TTSStreamError(
             "server_error",
@@ -234,7 +234,7 @@ def _check_stream_end(decoder: SSEDecoder, headers: httpx.Headers) -> None:
             "incomplete",
             "Text-to-speech stream ended in the middle of an event; "
             "the audio is incomplete.",
-            trace_id=headers.get("x-fish-trace-id"),
+            trace_id=_trace_id(headers),
         )
 
 
