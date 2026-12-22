@@ -118,9 +118,10 @@ def _api_error(
 def _handshake_error(response: httpx.Response) -> APIError:
     """The error for a WebSocket handshake the server refused (401, 402, 429, ...).
 
-    The same class, status, headers, trace id and error code as an HTTP call
-    that got this response. The message is the status phrase: httpx-ws
-    closes the response before its body can be read, so ``body`` is None.
+    The same class, status, headers and trace id as an HTTP call that got this
+    response. httpx-ws closes the response before its body can be read, so
+    ``body`` is None, the message is the status phrase, and the error code is
+    the header's only.
     """
     return _api_error(
         response.status_code, _status_phrase(response), None, response.headers
