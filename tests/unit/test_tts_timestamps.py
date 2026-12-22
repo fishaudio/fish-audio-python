@@ -252,6 +252,10 @@ class TestSSEDecoder:
             (b"\xef\xbb", False),  # the start of a BOM
             (b"\xef\xbb\xbf: keep-alive", False),
             (b"\xef\xbb\xbfdat", True),
+            # Not comments: the ":" is not in the first column.
+            (b"data: a\n\n : keep-alive", True),
+            (b"data: a\n\n\t: cut", True),
+            (b"\xef\xbb\xbf : keep-alive", True),
             (b"data: a\n\n \t", False),  # only spaces and tabs after the event
             (b"data: a\n\n \t\n", False),
         ],
@@ -273,6 +277,8 @@ _CUT_BODIES = {
     "after_empty_event_name": [BODY[0], b"event:\n"],
     "after_id_line": [BODY[0], b"id: 4\n"],
     "after_retry_line": [BODY[0], b"retry: 100\n"],
+    "space_before_a_colon": [BODY[0], b" : keep-alive"],
+    "tab_before_a_colon": [BODY[0], b"\t: cut"],
 }
 # Bodies that end on an event boundary, as on 1.20.0: the audio of the
 # complete events, no error.

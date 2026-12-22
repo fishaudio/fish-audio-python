@@ -291,6 +291,37 @@ class _StreamCut(TTSStreamError):
         super().__init__("closed", message)
 
 
+class _ShownAPIError(APIError):
+    def __str__(self):
+        return "shown"
+
+
+class _ShownDependencyError(DependencyError):
+    def __str__(self):
+        return "shown"
+
+
+class _ShownStreamError(TTSStreamError):
+    def __str__(self):
+        return "shown"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _ShownAPIError(500, "original"),
+        _ShownDependencyError("dep", "pip install dep"),
+        _ShownStreamError("closed", "original", trace_id="t"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+def test_a_subclass_with_its_own_str_keeps_the_message_when_pickled(error):
+    copy = pickle.loads(pickle.dumps(error))
+    assert type(copy) is type(error)
+    assert copy.args == error.args
+    assert vars(copy) == vars(error)
+
+
 def _raise(kind, job):
     raise kind(job)
 

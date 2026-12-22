@@ -41,8 +41,8 @@ class SSEDecoder:
         rest = self._buffer
         if self._first_line:
             rest = b"" if self._BOM.startswith(rest) else rest.removeprefix(self._BOM)
-        rest = rest.strip(b" \t")
-        return self._fields or (bool(rest) and not rest.startswith(b":"))
+        # A comment starts with ":" in the first column.
+        return self._fields or (bool(rest.strip(b" \t")) and not rest.startswith(b":"))
 
     def feed(self, chunk: bytes) -> list[ServerSentEvent]:
         """Add bytes from the stream and return the events they complete."""
