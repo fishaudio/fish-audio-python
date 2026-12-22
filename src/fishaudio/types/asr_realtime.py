@@ -209,12 +209,20 @@ class ASRConfigureEvent(BaseModel):
             ``verbatim`` is set when the session starts: changing it here has
             no effect on the output and may be rejected
         context: Only ``terms`` is accepted here; it replaces the list of terms
+        language_hints: ``transcribe-stream-2`` only. The language you expect
+            from now on, such as ``["en"]``; ``[]`` clears the hint and returns
+            to automatic detection, None keeps the current hint. It applies to
+            turns that open after the configured event. An invalid hint is a
+            configured event whose ok is False, and the previous hint stays.
+            The configured event's config shows the hint in effect ("ja-JP"
+            comes back as "ja")
     """
 
     type: Literal["configure"] = "configure"
     turn_detection: Optional[ASRTurnDetection] = None
     results: Optional[ASRResults] = None
     context: Optional[ASRContext] = None
+    language_hints: Optional[list[str]] = None
 
 
 class ASRKeepaliveEvent(BaseModel):

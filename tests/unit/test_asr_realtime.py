@@ -40,6 +40,7 @@ from fishaudio.types import (
     ASRAgentSpeakingEvent,
     ASRCommittedEvent,
     ASRCommittedSpeakerTurn,
+    ASRConfiguredEvent,
     ASRConfigureEvent,
     ASRContext,
     ASRContextAddEvent,
@@ -496,6 +497,22 @@ class TestEncoding:
             "results": {"verbatim": False, "diarization_mode": "pro"},
         }
 
+    def test_configure_sends_language_hints(self):
+        # Top-level, as in config; [] is sent to clear the hint, None keeps it.
+        for hints in (["ja"], []):
+            event = ASRConfigureEvent(language_hints=hints)
+            assert ormsgpack.unpackb(encode_message(event)) == {
+                "type": "configure",
+                "language_hints": hints,
+            }
+        assert ormsgpack.unpackb(encode_message(ASRConfigureEvent())) == {
+            "type": "configure"
+        }
+
+    def test_configure_refuses_a_language_hint_that_is_not_a_list(self):
+        with pytest.raises(ValueError):
+            ASRConfigureEvent(language_hints="en")
+
     def test_audio_is_packed_as_msgpack_bin(self):
         packed = encode_message(b"\x01\x02\x03")
         assert ormsgpack.unpackb(packed) == {"type": "audio", "data": b"\x01\x02\x03"}
@@ -857,6 +874,59 @@ class TestSyncSession:
         ]
         assert control[2]["results"]["speaker_turns"] is False
         assert control[4]["results"]["speaker_turns"] is True
+
+    def test_configure_language_hints_and_the_configured_echo(self):
+        release = threading.Event()
+        plan = [["ja-JP"], ["zz"], []]
+
+        def audio():
+            yield CHUNK
+            release.wait(5)
+
+        def script(conn):
+            # Answers as the API does: "ja-JP" is normalized to "ja", an
+            # unsupported code is refused and the hint stays, [] clears it
+            # and the echo then has no language_hints.
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            hints = None
+            for seq in range(1, len(plan) + 1):
+                sent = conn.recv_until("configure")[-1]["language_hints"]
+                ok = sent != ["zz"]
+                if ok:
+                    hints = [h.split("-")[0] for h in sent] or None
+                reply = {"type": "configured", "seq": seq, "ok": ok, "config": {}}
+                if hints is not None:
+                    reply["config"]["language_hints"] = hints
+                if not ok:
+                    reply["message"] = 'unsupported language_hints value "zz"'
+                conn.send(reply)
+            conn.recv_until("audio_done")
+            conn.send(SESSION_DONE)
+            conn.close(1000, "done")
+
+        with serving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            configured = []
+            for event in stream:
+                if event.type == "session_started":
+                    stream.configure(language_hints=plan[0])
+                elif event.type == "configured":
+                    configured.append(event)
+                    if len(configured) < len(plan):
+                        stream.configure(language_hints=plan[len(configured)])
+                    else:
+                        release.set()
+        conn = server.stop()
+
+        sent = [m for m in conn.received if m["type"] == "configure"]
+        assert sent == [{"type": "configure", "language_hints": h} for h in plan]
+        assert all(isinstance(e, ASRConfiguredEvent) for e in configured)
+        assert [e.ok for e in configured] == [True, False, True]
+        assert configured[0].config["language_hints"] == ["ja"]
+        assert configured[1].config["language_hints"] == ["ja"]
+        assert configured[1].message == 'unsupported language_hints value "zz"'
+        assert "language_hints" not in configured[2].config
 
     def test_unknown_messages_are_skipped(self):
         def script(conn):
@@ -1397,6 +1467,7 @@ class TestAsyncSession:
                     await stream.configure(results=ASRResults(drafts=True))
                     await stream.configure(results=ASRResults(speaker_turns=True))
                     await stream.configure(results=ASRResults(speaker_turns=False))
+                    await stream.configure(language_hints=[])
                     await stream.finalize()
                     await stream.keepalive()
                     release.set()
@@ -1415,6 +1486,7 @@ class TestAsyncSession:
             {"type": "configure", "results": {"drafts": True}},
             {"type": "configure", "results": {"speaker_turns": True}},
             {"type": "configure", "results": {"speaker_turns": False}},
+            {"type": "configure", "language_hints": []},
             {"type": "finalize"},
             {"type": "keepalive"},
             {"type": "audio_done"},
