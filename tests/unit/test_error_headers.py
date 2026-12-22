@@ -405,3 +405,26 @@ def test_a_structured_message_becomes_text_and_the_body_keeps_it():
         _raise_for_status(response)
     assert caught.value.message == "body.text: field required"
     assert json.loads(caught.value.body)["detail"] == detail
+
+
+def test_nonfinite_retry_after_header_is_ignored():
+    error = APIError(429, "Too Many Requests", headers={"retry-after": "9" * 400})
+    assert error.retry_after is None
+
+
+def test_nonfinite_retry_after_header_falls_back_to_body():
+    error = APIError(
+        429,
+        "Too Many Requests",
+        body='{"retry_after": 5}',
+        headers={"retry-after": "9" * 400},
+    )
+    assert error.retry_after == 5.0
+
+
+@pytest.mark.parametrize(
+    "body", ['{"retry_after": 1e999}', '{"retry_after": Infinity}']
+)
+def test_nonfinite_retry_after_body_is_ignored(body):
+    error = APIError(429, "Too Many Requests", body=body)
+    assert error.retry_after is None
