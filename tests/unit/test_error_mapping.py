@@ -32,6 +32,7 @@ from fishaudio import (
     PermissionError,
     RateLimitError,
     ServerError,
+    TTSStreamError,
     UnprocessableEntityError,
     WebSocketConnectionError,
     WebSocketError,
@@ -275,6 +276,11 @@ class TestStatus:
         error = ASRRealtimeError("m", error_type=sent)
         assert (error.error_type, error.error_code) == (sent, None)
         assert ASRRealtimeError("m", error_type="a_type").error_code == "a_type"
+
+    @pytest.mark.parametrize("sent", ["", "two words", "a\n", "t" * 129, 7])
+    def test_a_stream_error_has_a_trace_id_only_as_a_plain_token(self, sent):
+        assert TTSStreamError("closed", "m", trace_id=sent).trace_id is None
+        assert TTSStreamError("closed", "m", trace_id="t-1").trace_id == "t-1"
 
     def test_a_subclass_with_a_reason_property_can_be_built(self):
         class MyError(APIError):

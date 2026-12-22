@@ -151,12 +151,13 @@ class FishAudioError(Exception):
         trace_id: The ``x-fish-trace-id`` of the response the error belongs to,
             which is the error response or the handshake of the WebSocket session
             it happened in. Quote it when you contact support. None when
-            there was no response (the connection failed) or the server sent
-            none.
+            there was no response (the connection failed) or it has no trace id
+            of at most 128 printable ASCII characters without a space.
         error_code: A machine-readable code from the server: the
             ``x-fish-error-code`` header of an error response, else its
             body's ``reason`` or ``code``; or the ``error_type`` of a
-            realtime speech-to-text error. None if the server sent none.
+            realtime speech-to-text error. None if the server sent no short plain
+            token. ``DuplexError`` has its code as ``code`` instead.
     """
 
     trace_id: Optional[str] = None
@@ -272,11 +273,13 @@ class APIError(FishAudioError):
             for a refused WebSocket handshake
         body: Response body, if it was read
         headers: Headers of the error response (empty if there are none)
-        trace_id: ``headers["x-fish-trace-id"]``, or None
-        error_code: ``headers["x-fish-error-code"]``, else the body's ``reason``
-            or ``code``, such as ``invalid_api_key`` or ``invalid_audio``, or
-            None. Only a short plain token (at most 64 letters, digits and
-            ``_.:-``) counts; ``reason`` and ``headers`` have the value as sent
+        trace_id: ``headers["x-fish-trace-id"]``, or None when it is not sent or
+            not a trace id (see ``FishAudioError``)
+        error_code: ``headers["x-fish-error-code"]``, else the ``reason`` or
+            ``code`` of a body that was read, such as ``invalid_api_key`` or
+            ``invalid_audio``, or None. Only a short plain token (at most 64
+            letters, digits and ``_.:-``) counts; ``reason`` and ``headers`` have
+            the value as sent
         data: The body parsed as JSON, or None if it is not JSON
         reason: Machine-readable reason from the body's ``reason`` or ``code``,
             such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
@@ -511,7 +514,8 @@ class TTSStreamError(FishAudioError):
             in the middle of an event, so the audio is incomplete, and
             ``"closed"`` when ``collect()`` cannot return the whole result,
             because the stream was closed before its end.
-        trace_id: The ``x-fish-trace-id`` of the stream's response, or None
+        trace_id: The ``x-fish-trace-id`` of the stream's response, or None, as on
+            ``APIError``
     """
 
     def __init__(
@@ -522,7 +526,7 @@ class TTSStreamError(FishAudioError):
         trace_id: Optional[str] = None,
     ):
         self.kind = kind
-        self.trace_id = trace_id
+        self.trace_id = _token(_TRACE_ID, trace_id)
         super().__init__(message)
 
     def __reduce__(self) -> Any:
