@@ -35,8 +35,9 @@ from fishaudio.core.iterators import (
     AudioStream,
     TTSTimestampStream,
 )
+from fishaudio.core.models import _endpoint
 from fishaudio.core.websocket_options import httpx_ws_kwargs
-from fishaudio.exceptions import FishAudioError
+from fishaudio.exceptions import APIError, TTSStreamError
 from fishaudio.types import (
     AudioFormat,
     FlushEvent,
@@ -199,10 +200,13 @@ def _parse_timestamp_event(
 
     An error carries the trace id from ``headers``, the stream's response.
     """
+    trace_id = (headers or {}).get("x-fish-trace-id")
     if sse.event == "error":
-        error = FishAudioError(f"Text-to-speech stream failed: {sse.data}")
-        error.trace_id = (headers or {}).get("x-fish-trace-id")
-        raise error
+        raise TTSStreamError(
+            "server_error",
+            f"Text-to-speech stream failed: {sse.data}",
+            trace_id=trace_id,
+        )
     if sse.event != "message":
         return None
     try:
@@ -212,11 +216,62 @@ def _parse_timestamp_event(
         payload["audio"] = base64.b64decode(payload.pop("audio_base64"), validate=True)
         return TTSTimestampEvent.model_validate(payload)
     except (ValueError, KeyError, TypeError, binascii.Error) as exc:
-        error = FishAudioError(
-            f"Unexpected event in text-to-speech stream: {sse.data[:200]}"
+        raise TTSStreamError(
+            "malformed_event",
+            f"Unexpected event in text-to-speech stream: {sse.data[:200]}",
+            trace_id=trace_id,
+        ) from exc
+
+
+def _check_stream_end(decoder: SSEDecoder, headers: httpx.Headers) -> None:
+    """Raise if the body ended inside an event.
+
+    The API sends no final event, so a body cut off cleanly (by a proxy or the
+    server) would otherwise look like a complete stream with shorter audio.
+    """
+    if decoder.in_event:
+        raise TTSStreamError(
+            "incomplete",
+            "Text-to-speech stream ended in the middle of an event; "
+            "the audio is incomplete.",
+            trace_id=headers.get("x-fish-trace-id"),
         )
-        error.trace_id = (headers or {}).get("x-fish-trace-id")
-        raise error from exc
+
+
+def _is_event_stream(response: httpx.Response) -> bool:
+    content_type = response.headers.get("content-type", "")
+    return content_type.split(";")[0].strip().lower() == "text/event-stream"
+
+
+def _not_event_stream(response: httpx.Response) -> APIError:
+    """The error for a 2xx that is not an event stream, such as a proxy's
+    sign-in page. Built from the headers alone: the body is not read, so a
+    body that never ends cannot hold the call."""
+    content_type = response.headers.get("content-type", "")
+    what = f"content type {content_type}" if content_type else "no content type"
+    return APIError(
+        response.status_code,
+        f"{_endpoint(response)} answered {response.status_code} with {what}, "
+        "not an event stream.",
+        None,
+        response.headers,
+    )
+
+
+def _refuse_non_event_stream(response: httpx.Response) -> None:
+    if not _is_event_stream(response):
+        # A failed close must not replace the error.
+        with contextlib.suppress(Exception):
+            response.close()
+        raise _not_event_stream(response)
+
+
+async def _arefuse_non_event_stream(response: httpx.Response) -> None:
+    if not _is_event_stream(response):
+        # A failed close must not replace the error.
+        with contextlib.suppress(Exception):
+            await response.aclose()
+        raise _not_event_stream(response)
 
 
 class TTSClient:
@@ -439,8 +494,10 @@ class TTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402). Raised by
-                this call, before the stream is returned.
+                it (for example ``PaymentRequiredError`` for 402), or a 2xx
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read). Raised by this call, before the stream
+                is returned.
             APIConnectionError: The connection failed or timed out
                 (``APITimeoutError``) before the answer, raised by this call;
                 or it broke or timed out between chunks, raised while you
@@ -449,9 +506,14 @@ class TTSClient:
                 generated the audio; sending it again is safe, but may bill it
                 twice." Audio you read before a break is yours; ``collect()``
                 raises and drops it.
-            FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read; raised while you iterate
-                the stream or call ``collect()``, with the trace id.
+            TTSStreamError: The server reported an error inside the stream
+                (``kind`` "server_error"), sent an event the SDK cannot read
+                ("malformed_event"), or the stream ended in the middle of an
+                event ("incomplete": the audio is incomplete); raised while you
+                iterate the stream or call ``collect()``, after the audio that
+                arrived before it, with the trace id. A cut between two
+                complete events cannot be detected: the API sends no final
+                event.
 
         Example:
             ```python
@@ -486,6 +548,7 @@ class TTSClient:
             _TIMESTAMP_PATH,
             **_send_tts(_TIMESTAMP_PATH, payload, model, request_options),
         )
+        _refuse_non_event_stream(response)
 
         def _events():
             decoder = SSEDecoder()
@@ -495,6 +558,7 @@ class TTSClient:
                         event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
+            _check_stream_end(decoder, response.headers)
 
         return TTSTimestampStream(
             _events(), on_close=response.close, headers=response.headers
@@ -550,14 +614,20 @@ class TTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402).
+                it (for example ``PaymentRequiredError`` for 402), or a 2xx
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read).
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the
                 message ends with "The API may have generated the audio;
                 sending it again is safe, but may bill it twice."
-            FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read, with the trace id.
+            TTSStreamError: The server reported an error inside the stream
+                (``kind`` "server_error"), sent an event the SDK cannot read
+                ("malformed_event"), or the stream ended in the middle of an
+                event ("incomplete": the audio is incomplete), with the trace
+                id. The audio received before it is dropped; to keep it, use
+                stream_with_timestamps() and keep what it yielded.
 
         Example:
             ```python
@@ -1021,8 +1091,10 @@ class AsyncTTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402). Raised by
-                this call, before the stream is returned.
+                it (for example ``PaymentRequiredError`` for 402), or a 2xx
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read). Raised by this call, before the stream
+                is returned.
             APIConnectionError: The connection failed or timed out
                 (``APITimeoutError``) before the answer, raised by this call;
                 or it broke or timed out between chunks, raised while you
@@ -1031,9 +1103,14 @@ class AsyncTTSClient:
                 generated the audio; sending it again is safe, but may bill it
                 twice." Audio you read before a break is yours; ``collect()``
                 raises and drops it.
-            FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read; raised while you iterate
-                the stream or call ``collect()``, with the trace id.
+            TTSStreamError: The server reported an error inside the stream
+                (``kind`` "server_error"), sent an event the SDK cannot read
+                ("malformed_event"), or the stream ended in the middle of an
+                event ("incomplete": the audio is incomplete); raised while you
+                iterate the stream or call ``collect()``, after the audio that
+                arrived before it, with the trace id. A cut between two
+                complete events cannot be detected: the API sends no final
+                event.
 
         Example:
             ```python
@@ -1069,6 +1146,7 @@ class AsyncTTSClient:
             _TIMESTAMP_PATH,
             **_send_tts(_TIMESTAMP_PATH, payload, model, request_options),
         )
+        await _arefuse_non_event_stream(response)
 
         async def _events():
             decoder = SSEDecoder()
@@ -1079,6 +1157,7 @@ class AsyncTTSClient:
                         event = _parse_timestamp_event(sse, response.headers)
                         if event is not None:
                             yield event
+                _check_stream_end(decoder, response.headers)
             finally:
                 await chunks.aclose()
 
@@ -1136,14 +1215,20 @@ class AsyncTTSClient:
 
         Raises:
             APIError: The API answered with an error status, as the class for
-                it (for example ``PaymentRequiredError`` for 402).
+                it (for example ``PaymentRequiredError`` for 402), or a 2xx
+                that is not ``text/event-stream`` (``APIError`` itself; its
+                body is not read).
             APIConnectionError: The connection failed, broke or timed out
                 (``APITimeoutError``), before the answer or while the audio
                 arrives. When the request may have reached the API, the
                 message ends with "The API may have generated the audio;
                 sending it again is safe, but may bill it twice."
-            FishAudioError: The server reported an error inside the stream,
-                or sent an event the SDK cannot read, with the trace id.
+            TTSStreamError: The server reported an error inside the stream
+                (``kind`` "server_error"), sent an event the SDK cannot read
+                ("malformed_event"), or the stream ended in the middle of an
+                event ("incomplete": the audio is incomplete), with the trace
+                id. The audio received before it is dropped; to keep it, use
+                stream_with_timestamps() and keep what it yielded.
 
         Example:
             ```python
