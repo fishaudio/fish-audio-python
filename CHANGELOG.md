@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.21.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.20.0...fish-audio-sdk-v1.21.0) (2026-12-22)
+
+
+### Features
+
+* **asr:** change language_hints mid-session with configure ([#310](https://github.com/fishaudio/fish-audio-python/issues/310)) ([9037d72](https://github.com/fishaudio/fish-audio-python/commit/9037d722fd26f2bb2a05d0a7a0264a16ff7eb807))
+
+
+### Bug Fixes
+
+* **tts:** raise when a timestamps stream ends in the middle of an event ([#312](https://github.com/fishaudio/fish-audio-python/issues/312)) ([2f79085](https://github.com/fishaudio/fish-audio-python/commit/2f790856185a47156827de9eff3c2e6416e81fe9))
+
+
+### Documentation
+
+* correct the note on a repeated knowledge source update ([#309](https://github.com/fishaudio/fish-audio-python/issues/309)) ([33a2bd3](https://github.com/fishaudio/fish-audio-python/commit/33a2bd32d942a69aee45f96755bd866a7bb4d337))
+
 ## [1.20.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.19.0...fish-audio-sdk-v1.20.0) (2026-12-21)
 
 

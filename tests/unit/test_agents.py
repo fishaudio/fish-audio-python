@@ -142,6 +142,11 @@ class TestResending:
         assert error.value.retry_after == 61
         assert waits == []
 
+    def test_a_retry_after_too_big_for_a_float_is_not_a_wait(self, waits):
+        api = API((503, {"retry_after": 2}, {"Retry-After": "9" * 400}), (200, {}))
+        api.client().agents.sessions.get("s")
+        assert waits == [2]
+
     def test_retry_after_can_be_a_date(self, waits):
         date = format_datetime(
             datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True
