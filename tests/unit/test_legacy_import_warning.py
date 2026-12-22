@@ -1,5 +1,6 @@
-"""Importing the legacy ``fish_audio_sdk`` package warns and points to
-``fishaudio``; importing ``fishaudio`` does not warn."""
+"""Importing the legacy ``fish_audio_sdk`` package warns the developer who
+wrote the import and points to ``fishaudio``; importing it from a library, or
+importing ``fishaudio``, shows nothing under Python's default filters."""
 
 import subprocess
 import sys
@@ -33,8 +34,15 @@ def test_legacy_import_warns_once_at_the_callers_line(tmp_path):
         tmp_path, "import fish_audio_sdk\nfrom fish_audio_sdk import Session\n"
     )
 
-    assert stderr.count(f"FutureWarning: {MESSAGE}") == 1
-    assert f"{tmp_path / 'app.py'}:1: FutureWarning" in stderr
+    assert stderr.count(f"DeprecationWarning: {MESSAGE}") == 1
+    assert f"{tmp_path / 'app.py'}:1: DeprecationWarning" in stderr
+
+
+@pytest.mark.skipif(sys.version_info < (3, 10), reason="needs 3.10")
+def test_legacy_import_inside_a_library_is_not_shown_to_its_users(tmp_path):
+    (tmp_path / "library.py").write_text("import fish_audio_sdk\n")
+
+    assert _stderr_of(tmp_path, "import library\n") == ""
 
 
 def test_new_package_import_does_not_warn(tmp_path):

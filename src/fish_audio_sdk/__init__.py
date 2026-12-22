@@ -20,7 +20,7 @@ warnings.warn(
     "fish_audio_sdk is deprecated: use the fishaudio package, which the same "
     "fish-audio-sdk install provides (from fishaudio import FishAudio). "
     "Migration guide: https://docs.fish.audio/archive/python-sdk-legacy/migration-guide",
-    FutureWarning,
+    DeprecationWarning,
     stacklevel=2,
 )
 
