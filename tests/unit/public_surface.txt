@@ -58,7 +58,7 @@ class fishaudio.ASRRealtimeStream
   def add_context(self, items: list[ASRContextItem], *, reset_history: bool = False) -> None
   def agent_speaking(self, speaking: bool) -> None
   def close(self) -> None
-  def configure(self, *, turn_detection: Optional[ASRTurnDetection] = None, results: Optional[ASRResults] = None, terms: Optional[list[str]] = None) -> None
+  def configure(self, *, turn_detection: Optional[ASRTurnDetection] = None, results: Optional[ASRResults] = None, terms: Optional[list[str]] = None, language_hints: Optional[list[str]] = None) -> None
   def finalize(self) -> None
   property headers: httpx.Headers
   def keepalive(self) -> None
@@ -91,7 +91,7 @@ class fishaudio.AsyncASRRealtimeStream
   async def aclose(self) -> None
   async def add_context(self, items: list[ASRContextItem], *, reset_history: bool = False) -> None
   async def agent_speaking(self, speaking: bool) -> None
-  async def configure(self, *, turn_detection: Optional[ASRTurnDetection] = None, results: Optional[ASRResults] = None, terms: Optional[list[str]] = None) -> None
+  async def configure(self, *, turn_detection: Optional[ASRTurnDetection] = None, results: Optional[ASRResults] = None, terms: Optional[list[str]] = None, language_hints: Optional[list[str]] = None) -> None
   async def finalize(self) -> None
   property headers: httpx.Headers
   async def keepalive(self) -> None
@@ -421,6 +421,7 @@ class fishaudio.types.ASRConfigureEvent
   field turn_detection: Optional[ASRTurnDetection] = None
   field results: Optional[ASRResults] = None
   field context: Optional[ASRContext] = None
+  field language_hints: Optional[list[str]] = None
 
 class fishaudio.types.ASRConfiguredEvent
   field seq: Optional[int] = None
