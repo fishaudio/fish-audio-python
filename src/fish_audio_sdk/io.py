@@ -94,10 +94,11 @@ class RemoteCall:
 
 def _error_message(resp: httpx.Response) -> str:
     """The message of an error answer: its JSON "message" or "detail", else the
-    reason phrase. A streamed body is not read; a proxy's page is not JSON."""
+    reason phrase. A streamed body is there only if ``_has_small_json_body``;
+    a proxy's page is not JSON."""
     try:
         data = resp.json()
-    except (httpx.ResponseNotRead, ValueError):
+    except (httpx.ResponseNotRead, ValueError, RecursionError):
         data = None
     if isinstance(data, dict):
         for key in ("message", "detail"):
@@ -107,6 +108,19 @@ def _error_message(resp: httpx.Response) -> str:
             if value:
                 return json.dumps(value)
     return http_responses.get(resp.status_code, "")
+
+
+def _has_small_json_body(resp: httpx.Response) -> bool:
+    """Whether a streamed answer is an error as the API sends it: JSON of a
+    declared, small length. Only that is read for its message; a proxy's page
+    or a body without an end is not."""
+    length = resp.headers.get("content-length", "")
+    return (
+        not resp.is_success
+        and resp.headers.get("content-type", "").startswith("application/json")
+        and length.isdecimal()
+        and int(length) <= 64 * 1024
+    )
 
 
 _NOT_THE_API = (
@@ -273,6 +287,9 @@ def convert_stream(
         # caller that stops iterating early. Else the connection is held.
         try:
             try:
+                if _has_small_json_body(resp):
+                    with contextlib.suppress(httpx.HTTPError):
+                        await resp.aread()
                 self._try_raise_http_exception(resp)
             except BaseException:
                 # Closed here, so that a failing close cannot hide the API error.
@@ -309,6 +326,9 @@ def convert_stream(
         # caller that stops iterating early. Else the connection is held.
         try:
             try:
+                if _has_small_json_body(resp):
+                    with contextlib.suppress(httpx.HTTPError):
+                        resp.read()
                 self._try_raise_http_exception(resp)
             except BaseException:
                 # Closed here, so that a failing close cannot hide the API error.
