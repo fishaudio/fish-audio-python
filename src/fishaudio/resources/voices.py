@@ -210,7 +210,9 @@ class VoicesClient:
             cover_image: Cover image bytes
             visibility: "private" (default) or "unlist" (anyone with the
                 link). The API does not publish voices: "public" is stored
-                as "private". Publish a voice in the Fish Audio web app.
+                as "private", and a voice created here cannot be made
+                public later. To publish one, create it in the Fish Audio
+                web app.
             train_mode: Training mode (currently only "fast" supported)
             enhance_audio_quality: Whether to enhance audio quality
             request_options: Request-level overrides
@@ -293,8 +295,9 @@ class VoicesClient:
             title: New title
             description: New description
             cover_image: New cover image bytes
-            visibility: "private" or "unlist". The API refuses "public"
-                with a 400: publish a voice in the Fish Audio web app.
+            visibility: "private" or "unlist". The API refuses to make a
+                voice "public", with a 400: create and publish it in the
+                Fish Audio web app.
             tags: New tags
             request_options: Request-level overrides
 

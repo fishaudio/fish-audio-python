@@ -2,6 +2,7 @@
 wrote the import and points to ``fishaudio``; importing it from a library, or
 importing ``fishaudio``, shows nothing under Python's default filters."""
 
+import os
 import subprocess
 import sys
 
@@ -23,7 +24,7 @@ def _stderr_of(tmp_path, code: str) -> str:
         capture_output=True,
         text=True,
         check=True,
-        env={"PYTHONWARNINGS": ""},
+        env={**os.environ, "PYTHONWARNINGS": ""},
     )
     return done.stderr
 
