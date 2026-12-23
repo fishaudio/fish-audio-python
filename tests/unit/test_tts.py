@@ -4,6 +4,7 @@ import typing
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import ValidationError
 
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
@@ -443,6 +444,21 @@ class TestTTSClient:
         call_args = mock_client_wrapper.send.call_args
         payload = call_args[1]["msgpack"]
         assert payload["prosody"]["speed"] == 1.5
+
+    @pytest.mark.parametrize("speed", [3, 0.1, float("nan"), "fast"])
+    def test_convert_speed_out_of_range_names_the_parameter(
+        self, tts_client, mock_client_wrapper, speed
+    ):
+        """A bad speed= names the parameter and its range, not an internal class."""
+        with pytest.raises(ValueError) as caught:
+            tts_client.convert(text="Hello", speed=speed)
+
+        assert str(caught.value) == (
+            f"speed must be a number from 0.5 to 2.0, not {speed!r}"
+        )
+        assert not isinstance(caught.value, ValidationError)
+        assert caught.value.__cause__ is None
+        mock_client_wrapper.send.assert_not_called()
 
     def test_convert_parameter_format_overrides_config(
         self, tts_client, mock_client_wrapper

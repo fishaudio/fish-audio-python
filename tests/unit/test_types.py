@@ -234,6 +234,18 @@ class TestTTSTypes:
         assert overridden.normalize_loudness is False
         assert overridden.volume == -3.0
 
+    def test_speed_override_out_of_range_keeps_base_and_names_speed(self):
+        base = Prosody(volume=-3, normalize_loudness=False)
+        with pytest.raises(
+            ValueError, match=r"^speed must be a number from 0\.5 to 2\.0, not 3$"
+        ):
+            Prosody.from_speed_override(3, base=base)
+
+    def test_speed_override_other_field_error_is_not_blamed_on_speed(self):
+        base = Prosody.model_construct(volume=99.0, normalize_loudness=None)
+        with pytest.raises(ValidationError, match="volume"):
+            Prosody.from_speed_override(1.0, base=base)
+
     def test_tts_config_defaults(self):
         """Test TTSConfig default values including new parameters."""
         config = TTSConfig()
