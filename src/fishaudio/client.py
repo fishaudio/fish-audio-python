@@ -193,7 +193,9 @@ class FishAudio:
             query=query,
             body=body,
             form=form,
-            files=files,
+            # Without a file a form is still multipart, as in the other SDKs:
+            # some endpoints refuse a urlencoded one.
+            files={} if form is not None and files is None else files,
             retry="read" if method.upper() == "GET" else "never",
             request_options=request_options,
             lost=OTHER,
@@ -368,7 +370,9 @@ class AsyncFishAudio:
             query=query,
             body=body,
             form=form,
-            files=files,
+            # Without a file a form is still multipart, as in the other SDKs:
+            # some endpoints refuse a urlencoded one.
+            files={} if form is not None and files is None else files,
             retry="read" if method.upper() == "GET" else "never",
             request_options=request_options,
             lost=OTHER,

@@ -1357,6 +1357,8 @@ def _field_parts(fields: Mapping[str, Any]) -> list[tuple[str, Any]]:
         (name, (None, _field_text(item)))
         for name, value in fields.items()
         for item in (value if isinstance(value, (list, tuple)) else [value])
+        # None is no value, in a list too.
+        if item is not None
     ]
 
 
