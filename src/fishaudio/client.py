@@ -169,7 +169,7 @@ class FishAudio:
             path: Path of the endpoint, such as ``/v1/agent/agents``
             query: Query parameters
             body: JSON body. Not together with a form or files
-            form: Form fields
+            form: Form fields, sent as multipart/form-data
             files: Files to upload, by form field: a ``Path``, an open binary
                 file with a file name, or a tuple of file name, content and
                 optionally content type, such as ``("faq.md", stream)``. The API
@@ -346,7 +346,7 @@ class AsyncFishAudio:
             path: Path of the endpoint, such as ``/v1/agent/agents``
             query: Query parameters
             body: JSON body. Not together with a form or files
-            form: Form fields
+            form: Form fields, sent as multipart/form-data
             files: Files to upload, by form field: a ``Path``, an open binary
                 file with a file name, or a tuple of file name, content and
                 optionally content type, such as ``("faq.md", stream)``. The API
