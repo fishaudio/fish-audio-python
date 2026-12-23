@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.22.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.21.0...fish-audio-sdk-v1.22.0) (2026-12-23)
+
+
+### Features
+
+* **errors:** read error_code from the response body when the header is missing ([#314](https://github.com/fishaudio/fish-audio-python/issues/314)) ([d980947](https://github.com/fishaudio/fish-audio-python/commit/d9809475ea9ec5d28b8151cd8020906768848c13))
+
+
+### Bug Fixes
+
+* clearer signals: legacy package warning, speed error, visibility docstring ([#316](https://github.com/fishaudio/fish-audio-python/issues/316)) ([ce91940](https://github.com/fishaudio/fish-audio-python/commit/ce919409eb25fc3373d2d7d8b6a4bd7ad00f1117))
+* ignore non-finite Retry-After values in APIError ([#313](https://github.com/fishaudio/fish-audio-python/issues/313)) ([f7ee941](https://github.com/fishaudio/fish-audio-python/commit/f7ee941a62d964516c5fe3a4ccff6dda852fc721))
+
 ## [1.21.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.20.0...fish-audio-sdk-v1.21.0) (2026-12-22)
 
 
