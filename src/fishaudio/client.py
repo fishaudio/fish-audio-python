@@ -169,7 +169,7 @@ class FishAudio:
             path: Path of the endpoint, such as ``/v1/agent/agents``
             query: Query parameters
             body: JSON body. Not together with a form or files
-            form: Form fields
+            form: Form fields, sent as multipart/form-data
             files: Files to upload, by form field: a ``Path``, an open binary
                 file with a file name, or a tuple of file name, content and
                 optionally content type, such as ``("faq.md", stream)``. The API
@@ -193,7 +193,9 @@ class FishAudio:
             query=query,
             body=body,
             form=form,
-            files=files,
+            # Without a file a form is still multipart, as in the other SDKs:
+            # some endpoints refuse a urlencoded one.
+            files={} if form is not None and files is None else files,
             retry="read" if method.upper() == "GET" else "never",
             request_options=request_options,
             lost=OTHER,
@@ -344,7 +346,7 @@ class AsyncFishAudio:
             path: Path of the endpoint, such as ``/v1/agent/agents``
             query: Query parameters
             body: JSON body. Not together with a form or files
-            form: Form fields
+            form: Form fields, sent as multipart/form-data
             files: Files to upload, by form field: a ``Path``, an open binary
                 file with a file name, or a tuple of file name, content and
                 optionally content type, such as ``("faq.md", stream)``. The API
@@ -368,7 +370,9 @@ class AsyncFishAudio:
             query=query,
             body=body,
             form=form,
-            files=files,
+            # Without a file a form is still multipart, as in the other SDKs:
+            # some endpoints refuse a urlencoded one.
+            files={} if form is not None and files is None else files,
             retry="read" if method.upper() == "GET" else "never",
             request_options=request_options,
             lost=OTHER,
