@@ -1,10 +1,9 @@
 """``Session.tts`` of the legacy ``fish_audio_sdk`` against a local HTTP server
 that answers with an error status.
 
-Both calls read the error body for the API's message, then raise
-``HttpCodeErr`` with the real status and close the connection. The async read
-is bounded in size and time. A blocking read cannot be stopped from outside,
-so the sync call reads only JSON of a declared, small length.
+Both calls read an error body that is JSON of a declared, small length for the
+API's message, then raise ``HttpCodeErr`` with the real status and close the
+connection. Any other body is not read and leaves the reason phrase.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ if sys.version_info < (3, 10):
         allow_module_level=True,
     )
 
-from fish_audio_sdk import Session, TTSRequest, io
+from fish_audio_sdk import Session, TTSRequest
 from fish_audio_sdk.exceptions import HttpCodeErr
 
 if TYPE_CHECKING:
@@ -52,6 +51,10 @@ def _complete(status: str, body: bytes, content_type: str) -> Callable:
 
 def _json(status: str, data: object) -> Callable:
     return _complete(status, json.dumps(data).encode(), "application/json")
+
+
+def _json_bytes(status: str, body: bytes) -> Callable:
+    return _complete(status, body, "application/json")
 
 
 def _stalled(conn: socket.socket) -> None:
@@ -151,12 +154,6 @@ def server() -> Iterator[_Server]:
     srv.close()
 
 
-@pytest.fixture
-def short_deadline(monkeypatch: pytest.MonkeyPatch) -> float:
-    monkeypatch.setattr(io, "_ERROR_BODY_SECONDS", 0.5, raising=False)
-    return 0.5
-
-
 def _sync_error(server: _Server) -> HttpCodeErr:
     with (
         Session("k", base_url=server.url) as session,
@@ -235,25 +232,28 @@ _NO_MESSAGE = [
         "Bad Request",
         id="too-long",
     ),
-    pytest.param(_stalled, 400, "Bad Request", id="stalled"),
+    pytest.param(
+        _json_bytes("400 Bad Request", b"[" * 60_000),
+        400,
+        "Bad Request",
+        id="deeply-nested",
+    ),
 ]
 
 
 @pytest.mark.parametrize(("answer", "status", "message"), _NO_MESSAGE)
 async def test_async_tts_error_without_a_message_raises_soon(
-    server: _Server, short_deadline: float, answer: Callable, status: int, message: str
+    server: _Server, answer: Callable, status: int, message: str
 ) -> None:
     server.answer = answer
     started = time.monotonic()
     error = await _async_error(server)
-    assert time.monotonic() - started < short_deadline + 2
+    assert time.monotonic() - started < 2
     assert (error.status, error.message) == (status, message)
     assert server.closed.wait(2)
 
 
-# Not "stalled": the sync call waits for that body, like the calls that do not
-# stream (see ``_read_error_body``).
-@pytest.mark.parametrize(("answer", "status", "message"), _NO_MESSAGE[:-1])
+@pytest.mark.parametrize(("answer", "status", "message"), _NO_MESSAGE)
 def test_sync_tts_error_without_a_message_raises_soon(
     server: _Server, answer: Callable, status: int, message: str
 ) -> None:
@@ -298,17 +298,6 @@ async def test_async_tts_is_cancelled_while_the_error_body_stalls(
             await task
         assert time.monotonic() - started < 1
     assert server.closed.wait(2)
-
-
-async def test_async_tts_still_raises_at_the_default_deadline(
-    server: _Server,
-) -> None:
-    server.answer = _stalled
-    started = time.monotonic()
-    error = await _async_error(server)
-    elapsed = time.monotonic() - started
-    assert io._ERROR_BODY_SECONDS <= elapsed < io._ERROR_BODY_SECONDS + 2
-    assert (error.status, error.message) == (400, "Bad Request")
 
 
 def _audio(conn: socket.socket) -> None:
