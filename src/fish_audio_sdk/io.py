@@ -13,6 +13,7 @@ from typing import (
     TypeVar,
 )
 
+import anyio
 import httpx
 import httpx._client
 import httpx._types
@@ -94,11 +95,17 @@ class RemoteCall:
 
 def _error_message(resp: httpx.Response) -> str:
     """The message of an error answer: its JSON "message" or "detail", else the
-    reason phrase. A streamed body is not read; a proxy's page is not JSON."""
+    reason phrase. A streamed body is not read here; a proxy's page is not
+    JSON."""
     try:
         data = resp.json()
     except (httpx.ResponseNotRead, ValueError):
         data = None
+    return _message(resp.status_code, data)
+
+
+def _message(status: int, data: Any) -> str:
+    """The JSON "message" or "detail" of ``data``, else the reason phrase."""
     if isinstance(data, dict):
         for key in ("message", "detail"):
             value = data.get(key)
@@ -106,7 +113,62 @@ def _error_message(resp: httpx.Response) -> str:
                 return value
             if value:
                 return json.dumps(value)
-    return http_responses.get(resp.status_code, "")
+    return http_responses.get(status, "")
+
+
+_ERROR_BODY_LIMIT = 64 * 1024
+"""The most bytes of a streamed error answer read for its message. The API's
+own error bodies are a few hundred bytes."""
+
+_ERROR_BODY_SECONDS = 5.0
+"""How long the body of a streamed error answer may take in all. The clients
+have no timeout, and an error status must still raise when the body stalls."""
+
+
+async def _aread_error_body(resp: httpx.Response) -> bytes | None:
+    """The whole body of a streamed error answer, or None if it is longer than
+    ``_ERROR_BODY_LIMIT``, breaks off, or has not ended after
+    ``_ERROR_BODY_SECONDS``. The caller's cancellation propagates."""
+    body = bytearray()
+    with anyio.move_on_after(_ERROR_BODY_SECONDS):
+        try:
+            async for chunk in resp.aiter_bytes():
+                body += chunk
+                if len(body) > _ERROR_BODY_LIMIT:
+                    return None
+        except Exception:  # noqa: BLE001 - a broken body gives no message
+            return None
+        return bytes(body)
+    return None  # the deadline passed
+
+
+def _read_error_body(resp: httpx.Response) -> bytes | None:
+    """The body of a streamed error answer if it is JSON of a declared, small
+    length, as the API sends; else, or if it breaks off, None.
+
+    A blocking read cannot be stopped from outside, so a body that stalls is
+    waited for, as in the calls that do not stream. The checks keep out a
+    proxy's page and a body without an end."""
+    length = resp.headers.get("content-length", "")
+    if (
+        not resp.headers.get("content-type", "").startswith("application/json")
+        or not length.isdecimal()
+        or int(length) > _ERROR_BODY_LIMIT
+    ):
+        return None
+    try:
+        return resp.read()
+    except Exception:  # noqa: BLE001 - a broken body gives no message
+        return None
+
+
+def _body_message(status: int, body: bytes | None) -> str:
+    """``_message`` of an error answer's body as read; the reason phrase for a
+    body that is missing or not JSON."""
+    try:
+        return _message(status, json.loads(body) if body else None)
+    except Exception:  # noqa: BLE001 - any body still raises the status error
+        return http_responses.get(status, "")
 
 
 _NOT_THE_API = (
@@ -273,7 +335,11 @@ def convert_stream(
         # caller that stops iterating early. Else the connection is held.
         try:
             try:
-                self._try_raise_http_exception(resp)
+                if not resp.is_success:
+                    # Read for its message, bounded in size and time.
+                    body = await _aread_error_body(resp)
+                    message = _body_message(resp.status_code, body)
+                    raise HttpCodeErr(status=resp.status_code, message=message)
             except BaseException:
                 # Closed here, so that a failing close cannot hide the API error.
                 with contextlib.suppress(Exception):
@@ -309,7 +375,10 @@ def convert_stream(
         # caller that stops iterating early. Else the connection is held.
         try:
             try:
-                self._try_raise_http_exception(resp)
+                if not resp.is_success:
+                    body = _read_error_body(resp)
+                    message = _body_message(resp.status_code, body)
+                    raise HttpCodeErr(status=resp.status_code, message=message)
             except BaseException:
                 # Closed here, so that a failing close cannot hide the API error.
                 with contextlib.suppress(Exception):
