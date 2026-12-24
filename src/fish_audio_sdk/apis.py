@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Literal
 
 import ormsgpack
 
-from fishaudio.core.client_wrapper import _fill_path
+from fishaudio.core.client_wrapper import _fill_path, _form_fields
 
 from .io import (
     G,
@@ -125,7 +125,7 @@ class Session(RemoteCall):
         response = yield Request(
             method="POST",
             url="/model",
-            data=filter_none(
+            data=_form_fields(
                 {
                     "visibility": visibility,
                     "type": type,
@@ -165,7 +165,7 @@ class Session(RemoteCall):
         response = yield Request(
             method="PATCH",
             url=url,
-            data=filter_none(
+            data=_form_fields(
                 {
                     "title": title,
                     "description": description,
