@@ -823,7 +823,7 @@ if outdated.calls:
         print(f"Charged ${charged.amount_usd}")
 ```
 
-`update` replaces `outcomes` whole: send back the `id` of each outcome you keep (`campaigns.get(campaign_id).outcomes`), or it counts as a new one. A call that was already sorted keeps its outcome until `rejudge_outcomes`. That returns before the calls are sorted: the counts still move while `campaigns.get(campaign_id).outcomes_judging` is true.
+`update` replaces `outcomes` whole: send back the `id` of each outcome you keep (`campaigns.get(campaign_id).outcomes`), or it counts as a new one. It sorts only the earlier calls that were never sorted, at no charge; a call that was sorted keeps its outcome until `rejudge_outcomes`. That returns how many calls it sorts again and what was charged, before they are sorted: the counts still move while `campaigns.get(campaign_id).outcomes_judging` is true.
 
 If the connection breaks during `rejudge_outcomes`, it may have started: read `get_report(campaign_id).outcomes.outdated.calls` before you call it again. It is 0 when the first call was taken. Two calls for the same outcomes are charged once; the second one returns 0 calls.
 

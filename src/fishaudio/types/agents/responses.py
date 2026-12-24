@@ -5182,8 +5182,9 @@ class Campaign(APIModel):
     outcomes: CampaignOutcomes
     outcomes_judging: Optional[bool] = None
     """
-    `outcomes` changed and the calls answered before the change are being sorted again.
-    The report moves until it is false.
+    Calls answered earlier are being sorted: the ones never sorted, after `outcomes`
+    changed, or the ones agents.campaigns.rejudge_outcomes sorts again. The report moves
+    until it is false.
     """
     contact_fields: list[str]
     status: Union[
@@ -5352,20 +5353,25 @@ class CampaignContactsAddResult(APIModel):
 
 class CampaignOutcomesOutdated(APIModel):
     """
-    The calls sorted under other outcomes than the campaign holds now, and what sorting
-    them again costs.
+    Calls sorted under other outcomes than the campaign holds now. In a report: the ones
+    that can be sorted again, and what that would cost.
+    From agents.campaigns.rejudge_outcomes: the ones it sorts again, and what it
+    charged.
     """
 
     calls: int
     """
-    Calls that keep the outcome they were sorted into under outcomes the campaign has
-    changed since. 0 when there is none, and 0 again once the outcomes are put back as
-    they were when the calls were sorted.
+    The number of these calls, at most one for each contact. 0 when there is none, once
+    you had them sorted again, and once the outcomes are put back as they were when the
+    calls were sorted.
     """
     rate_usd: str
     """USD for one call sorted again."""
     amount_usd: str
-    """`calls` times `rate_usd`."""
+    """
+    In a report, `calls` times `rate_usd`. From agents.campaigns.rejudge_outcomes, what
+    was charged.
+    """
 
 
 class CampaignCallResultCount(APIModel):
@@ -5434,8 +5440,8 @@ class CampaignOutcomeCounts(APIModel):
     """Answered contacts who asked not to be called again."""
     outdated: CampaignOutcomesOutdated
     """
-    The calls sorted under other outcomes than the campaign holds now. They are sorted
-    again by `POST /campaigns/{campaign_id}/outcomes/rejudge`.
+    The calls sorted under other outcomes than the campaign holds now.
+    agents.campaigns.rejudge_outcomes sorts them again.
     """
 
 
@@ -5474,8 +5480,17 @@ class CampaignReport(APIModel):
     a callback and one who asked not to be called again are among them.
     """
     call_results: list[CampaignCallResultCount]
+    """The calls by what they reached. A result no call has is left out."""
     calls_by_attempt: list[CampaignAttemptCount]
+    """
+    The calls by which call to their contact they were. Calls with no result yet are
+    left out.
+    """
     calls_by_hour: list[CampaignHourCount]
+    """
+    The calls by the hour they started in. Calls with no result yet, and hours with no
+    call, are left out.
+    """
     analysis_fields: list[AgentAnalysisDataField]
     """
     The data fields of the agent's published post-call analysis: what the campaign's
