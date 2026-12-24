@@ -1105,7 +1105,7 @@ class BaseClientWrapper:
             # unchanged, as in the ElevenLabs SDK.
             if part == "data":
                 # A form leaves None out; a field replaces a file of its name.
-                kwargs["data"] = _given(kwargs["data"], none=False)
+                kwargs["data"] = _form_fields(kwargs["data"])
                 files = kwargs.get("files")
                 if isinstance(files, dict):
                     kwargs["files"] = {n: f for n, f in files.items() if n not in extra}
@@ -1204,8 +1204,7 @@ class BaseClientWrapper:
         if body is not None:
             kwargs["json"] = _given(body) if isinstance(body, dict) else body
         if form is not None:
-            # A form has no null: None is not sent.
-            kwargs["data"] = _given(form, none=False)
+            kwargs["data"] = _form_fields(form)
         if files is not None:
             kwargs["files"] = {
                 name: _file_part(file)
@@ -1259,6 +1258,24 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
         for name, value in (values or {}).items()
         if value is not OMIT and (none or value is not None)
     }
+
+
+_ONE_PER_VOICE = frozenset({"texts", "voice_design_signatures"})
+"""The form fields the API pairs with the voices by position."""
+
+
+def _form_fields(form: Mapping[str, Any]) -> dict[str, Any]:
+    """``form`` without what is not given. A form has no null, so None is not
+    sent, in a list either; in a list with one item per voice it is sent blank,
+    so that the others keep their places."""
+    fields = _given(form, none=False)
+    for name, value in fields.items():
+        if isinstance(value, (list, tuple)):
+            if name in _ONE_PER_VOICE:
+                fields[name] = ["" if item is None else item for item in value]
+            else:
+                fields[name] = [item for item in value if item is not None]
+    return fields
 
 
 Only = Mapping[str, Sequence[str]]

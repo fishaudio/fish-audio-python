@@ -29,6 +29,8 @@ class _Record(BaseHTTPRequestHandler):
         self.send_header("content-length", "0")
         self.end_headers()
 
+    do_PATCH = do_POST
+
     def log_message(self, *args):
         pass
 
