@@ -67,6 +67,14 @@ class Agent(APIModel):
             ]
         ]
     ] = None
+    """
+    What a visitor without an API key may override when the agent is public: `voice_id`
+    lets it pick the voice (`overrides.voice.voice_id`), `language` the language
+    (`overrides.voice.speaking_language`). Sessions created with an API key are not
+    limited by this list. `first_message`, `system_prompt`, `asr.model` and
+    `llm.fallback` are deprecated: still accepted and returned, they no longer do
+    anything.
+    """
     avatar: Optional[
         Annotated[
             Union[AgentOrbAvatar, AgentImageAvatar],
@@ -307,6 +315,23 @@ class AgentVoiceConfig(APIModel):
     """
     live3 only. The situation the speech model speaks in: P2 (phone support), DT
     (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
+    """
+    live3_fallback: Optional[Union[Literal["fish_tts", "none"], str]] = None
+    """
+    live3 only. What happens to a session live3 cannot speak. fish_tts (default): the
+    session runs on Fish TTS in the agent's voice, and the session lists why in
+    engine_fallbacks. none: no Fish TTS. What can be known before the call is refused
+    with 422: publishing, making an older version live, or creating a session (web or
+    outbound call, the console test call too), when the language is not one live3 speaks
+    (en, ja, zh, ko, es, fr, de, pt), when one of the speech model's own voices meets a
+    language other than English, or when the agent's voice is not a Voice Library voice
+    or clone the team can use. A session's overrides are checked the same way, once laid
+    over the config. Draft saves are not checked. An inbound call's conversation-init
+    webhook voice override that live3 cannot run is left out, and the call runs on the
+    agent's own voice and language. A session live3 still cannot run (an inbound call,
+    or a voice the engine refuses when the call starts) ends with conversation_status
+    error and end_reason internal_error, and the session's engine_refusal says why.
+    Ignored on fish_tts.
     """
     effect: Optional[Union[Literal["none", "phone", "intercom"], str]] = None
     """
@@ -1136,7 +1161,7 @@ class AgentLLMFallbackModelRedacted(APIModel):
                 "google/gemini-4-hydrogen-priority",
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
-                "google/gemma-4-26b-a4b-it",
+                "fishaudio/realtime-1-mini",
                 "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
@@ -1161,6 +1186,7 @@ class AgentLLMFallbackModelRedacted(APIModel):
                 "openai/gpt-6.2-sol-fast",
                 "openai/gpt-4o-fast",
                 "openai/gpt-4.1-fast",
+                "google/gemma-4-26b-a4b-it",
             ],
             str,
         ]
@@ -1199,7 +1225,7 @@ class AgentLLMConfigRedacted(APIModel):
                 "google/gemini-4-hydrogen-priority",
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
-                "google/gemma-4-26b-a4b-it",
+                "fishaudio/realtime-1-mini",
                 "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
@@ -1224,6 +1250,7 @@ class AgentLLMConfigRedacted(APIModel):
                 "openai/gpt-6.2-sol-fast",
                 "openai/gpt-4o-fast",
                 "openai/gpt-4.1-fast",
+                "google/gemma-4-26b-a4b-it",
             ],
             str,
         ]
@@ -1532,6 +1559,27 @@ class SessionCampaign(APIModel):
     """Which call to this contact this is, from 1."""
     callback: bool
     """A call to this contact before this one asked to be called back."""
+
+
+class AgentSessionInitWebhookIgnored(APIModel):
+    """
+    Something the inbound call's conversation-init webhook answered that the session
+    left out. The call connected without it.
+    """
+
+    path: str
+    """
+    Where it was in the answer: `overrides.<section>` for an override (a section is left
+    out whole), `dynamic_variables.<name>` for a variable, else the field's name.
+    """
+    reason: Union[Literal["invalid", "not_supported", "conflict", "too_large"], str]
+    """
+    invalid: the wrong shape, or refused as a session creation would refuse
+    it. not_supported: a section a session cannot override. conflict: a deprecated field
+    sent beside the section it belongs to. too_large: over its size limit.
+    """
+    message: Optional[str] = None
+    """Why, for people to read. Not a stable value."""
 
 
 class AgentSessionSilenceWindow(APIModel):
@@ -2041,6 +2089,33 @@ class AgentSessionEngineFallback(APIModel):
     message: Optional[str] = None
 
 
+class AgentSessionEngineRefusal(APIModel):
+    """
+    Why the session ended without running: the agent's `voice.engine` is live3 with
+    `voice.live3_fallback` set to none, and live3 could not run the session. No
+    text-to-speech model spoke in its place, so the session ended with
+    conversation_status error and end_reason internal_error. `from` is what the session
+    was set up to speak with. The fields read as an `engine_fallbacks` item's.
+
+    - unsupported_language: live3 does not speak the session's language, or
+      the session is in another language than English and uses one of
+      live3's own voices. `detail` is the session's language.
+    - invalid_config: live3 refused the agent's voice. `detail` names the
+      cause (for example no_clip, silent, too_short or not_found) and
+      `message` is what the engine said.
+    - engine_unavailable: live3 does not offer the agent's own voices to its
+      workspace.
+    """
+
+    occurred_at: Optional[str] = None
+    from_: AgentSessionEngineRef = Field(alias="from")
+    reason: Union[
+        Literal["unsupported_language", "invalid_config", "engine_unavailable"], str
+    ]
+    detail: Optional[str] = None
+    message: Optional[str] = None
+
+
 class AgentSessionLatencySummary(APIModel):
     """
     First-response latency of one turn, in whole milliseconds; null when it could not be
@@ -2221,6 +2296,20 @@ class AgentSession(APIModel):
     The outbound campaign that placed this call and the contact it called. Null on every
     other session.
     """
+    overrides: Optional[dict[str, Any]] = None
+    """
+    The overrides the session ran with, in the shape of
+    `PATCH /v1/agent/agents/{agent_id}/config`: only what was overridden. Deprecated
+    flat fields come back at their new paths. Credentials (`api_key`, `auth_password`,
+    the custom LLM's `headers`) are never returned. `{}` when nothing was overridden,
+    null once the session's content is deleted under its data retention.
+    """
+    init_webhook_ignored: Optional[list[AgentSessionInitWebhookIgnored]] = None
+    """
+    What the agent's conversation-init webhook answered that this inbound call left out,
+    in order. Null when no webhook was asked, and once the session's content is deleted
+    under its data retention.
+    """
     silence_windows: Optional[list[AgentSessionSilenceWindow]] = None
     """
     The stretches of the session that were billed at the silence rate, oldest first,
@@ -2255,6 +2344,14 @@ class AgentSession(APIModel):
     llm_endpoint_errors: Optional[list[AgentSessionLlmEndpointError]] = None
     llm_fallbacks: Optional[list[AgentSessionLlmFallback]] = None
     engine_fallbacks: Optional[list[AgentSessionEngineFallback]] = None
+    engine_refusal: Optional[AgentSessionEngineRefusal] = None
+    """
+    Why the session ended without running. Set only when the agent's `voice.engine` is
+    live3, its `voice.live3_fallback` is none and live3 could not run the session, which
+    then ended with conversation_status error and end_reason internal_error. Null for
+    every other session. Same fields as an `engine_fallbacks` item without `to`, since
+    nothing spoke instead.
+    """
     turns: Optional[list[AgentSessionTurn]] = None
     """
     Per-turn latency, ascending by `turn_id`. Only returned when `include=turns` is set;
@@ -2557,9 +2654,10 @@ class AgentDisclosurePatch(APIModel):
 class AgentPromptPatch(APIModel):
     system_prompt: Optional[str] = None
     """
-    Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-    `google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`;
-    keeping it under 2000 tokens is recommended for latency and cost.
+    Limited to 64000 tokens (o200k_base), fewer on a model that lists a smaller
+    `max_system_prompt_tokens` (`GET /v1/agent/llm-models`), 32000 on `realtime-1-mini`
+    when `mode` is `realtime`; keeping it under 2000 tokens is recommended for latency
+    and cost.
     """
     first_message_mode: Optional[Union[Literal["off", "fixed", "prompt"], str]] = None
     first_message: Optional[str] = None
@@ -2724,6 +2822,23 @@ class AgentVoicePatch(APIModel):
     """
     live3 only. The situation the speech model speaks in: P2 (phone support), DT
     (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
+    """
+    live3_fallback: Optional[Union[Literal["fish_tts", "none"], str]] = None
+    """
+    live3 only. What happens to a session live3 cannot speak. fish_tts (default): the
+    session runs on Fish TTS in the agent's voice, and the session lists why in
+    engine_fallbacks. none: no Fish TTS. What can be known before the call is refused
+    with 422: publishing, making an older version live, or creating a session (web or
+    outbound call, the console test call too), when the language is not one live3 speaks
+    (en, ja, zh, ko, es, fr, de, pt), when one of the speech model's own voices meets a
+    language other than English, or when the agent's voice is not a Voice Library voice
+    or clone the team can use. A session's overrides are checked the same way, once laid
+    over the config. Draft saves are not checked. An inbound call's conversation-init
+    webhook voice override that live3 cannot run is left out, and the call runs on the
+    agent's own voice and language. A session live3 still cannot run (an inbound call,
+    or a voice the engine refuses when the call starts) ends with conversation_status
+    error and end_reason internal_error, and the session's engine_refusal says why.
+    Ignored on fish_tts.
     """
     effect: Optional[Union[Literal["none", "phone", "intercom"], str]] = None
     """
@@ -3318,8 +3433,8 @@ class ConversationInitWebhookPayload(APIModel):
     """
     timeout_seconds: Optional[float] = None
     """
-    How long the platform waits for the endpoint before connecting the call without
-    variables.
+    How long the platform waits for the endpoint before connecting the call without its
+    answer.
     """
 
 
@@ -3344,9 +3459,16 @@ class PostCallWebhookPayload(APIModel):
 class AgentWebhooksPatch(APIModel):
     conversation_init: Optional[ConversationInitWebhookPayload] = None
     """
-    Pre-call webhook for inbound phone calls: called while the call is being set up; the
-    response's dynamic_variables render into the published prompt before the agent
-    speaks. An explicit null removes it. Takes effect after the next publish.
+    Pre-call webhook for inbound phone calls: called while the call is being set up. The
+    response's `dynamic_variables` render into the published prompt before the agent
+    speaks. It can also carry `overrides`, `end_user_id`, `metadata` and
+    `llm_extra_body`, same names and shapes as on `POST /v1/agent/sessions`, as an API
+    key with every scope would send them. A field the call cannot use is left out and
+    the call still connects. An override is left out a section at a time (`voice`,
+    `prompt`, ...). On a live3 agent with `voice.live3_fallback` `none`, that includes a
+    `voice` override live3 cannot run: the call runs on the agent's own language and
+    voice. The session detail's `init_webhook_ignored` lists what was left out and why.
+    An explicit null removes the webhook. Takes effect after the next publish.
     """
     post_call: Optional[list[PostCallWebhookPayload]] = None
     """
@@ -3516,7 +3638,7 @@ class AgentLLMFallbackModel(APIModel):
                 "google/gemini-4-hydrogen-priority",
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
-                "google/gemma-4-26b-a4b-it",
+                "fishaudio/realtime-1-mini",
                 "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
@@ -3541,6 +3663,7 @@ class AgentLLMFallbackModel(APIModel):
                 "openai/gpt-6.2-sol-fast",
                 "openai/gpt-4o-fast",
                 "openai/gpt-4.1-fast",
+                "google/gemma-4-26b-a4b-it",
             ],
             str,
         ]
@@ -3613,7 +3736,7 @@ class AgentLLMPatch(APIModel):
                 "google/gemini-4-hydrogen-priority",
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
-                "google/gemma-4-26b-a4b-it",
+                "fishaudio/realtime-1-mini",
                 "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
@@ -3638,6 +3761,7 @@ class AgentLLMPatch(APIModel):
                 "openai/gpt-6.2-sol-fast",
                 "openai/gpt-4o-fast",
                 "openai/gpt-4.1-fast",
+                "google/gemma-4-26b-a4b-it",
             ],
             str,
         ]
@@ -4781,6 +4905,7 @@ class WebhookSession(APIModel):
     dial_sip_status: Optional[int]
     dial_sip_reason: Optional[str]
     answered_by: Optional[Union[Literal["human", "voicemail", "unknown"], str]]
+    """Deprecated."""
     do_not_call_requested: Optional[bool] = None
     callback_requested: Optional[bool] = None
     callback_at: Optional[str] = None
@@ -4808,13 +4933,29 @@ class WebhookSession(APIModel):
     config_hash: str
     keypad_menu: Optional[AgentSessionKeypadMenu] = None
     id: str
-    """Use `session_id`."""
+    """
+    Use `session_id`.
+
+    Deprecated.
+    """
     branch_id: str
-    """Internal identifier."""
+    """
+    Internal identifier.
+
+    Deprecated.
+    """
     conversation_started_at: Optional[str]
-    """Use `started_at`."""
+    """
+    Use `started_at`.
+
+    Deprecated.
+    """
     conversation_ended_at: Optional[str]
-    """Use `ended_at`."""
+    """
+    Use `ended_at`.
+
+    Deprecated.
+    """
 
 
 class WebhookAnalysis(APIModel):
@@ -4984,6 +5125,21 @@ class CampaignRetry(APIModel):
     """Seconds after the call before it ended."""
 
 
+class CampaignOutcome(APIModel):
+    id: str
+    name: str
+    prompt: str
+
+
+class CampaignFunnel(APIModel):
+    steps: list[CampaignOutcome]
+
+
+class CampaignOutcomes(APIModel):
+    funnels: Optional[list[CampaignFunnel]] = None
+    others: Optional[list[CampaignOutcome]] = None
+
+
 class CampaignCounts(APIModel):
     total: Optional[int] = None
     pending: Optional[int] = None
@@ -5023,6 +5179,13 @@ class Campaign(APIModel):
     max_concurrency: int
     voicemail_message_on: Union[Literal["last_call", "every_call"], str]
     default_dynamic_variables: dict[str, Union[str, int, float, bool]]
+    outcomes: CampaignOutcomes
+    outcomes_judging: Optional[bool] = None
+    """
+    `outcomes` changed and the calls answered before the change are being sorted again.
+    The report moves until it is false.
+    """
+    contact_fields: list[str]
     status: Union[
         Literal["draft", "scheduled", "running", "paused", "completed", "stopped"], str
     ]
@@ -5066,6 +5229,24 @@ class CampaignCall(APIModel):
     """
 
 
+class CampaignContactOutcome(APIModel):
+    id: str
+    """
+    The id of one of the campaign's outcomes, `other` (the call fits none of them) or
+    `do_not_call` (the person asked not to be called again).
+    """
+    name: Optional[str] = None
+    """Null for `other` and `do_not_call`."""
+
+
+class CampaignContactAnalysis(APIModel):
+    """The post-call analysis of the contact's last call a person answered."""
+
+    session_id: str
+    summary: Optional[str] = None
+    data: list[AgentSessionAnalysisDataValue]
+
+
 class CampaignContact(APIModel):
     id: str
     campaign_id: str
@@ -5097,9 +5278,18 @@ class CampaignContact(APIModel):
     next_attempt_callback: Optional[bool] = None
     removal_pending: Optional[bool] = None
     last_call: Optional[CampaignCall] = None
+    outcome: Optional[CampaignContactOutcome] = None
+    """
+    What the contact's last call a person answered was sorted into. Null when nobody
+    answered yet, the campaign has no outcomes and the person did not ask to be left
+    alone, the call is not sorted yet, or its content is past its retention.
+    """
+    fields: Optional[dict[str, Optional[Union[bool, float, str]]]] = None
+    """The campaign's `contact_fields` on that same call, by name."""
     created_at: str
     callback_summary: Optional[str] = None
     calls: list[CampaignCall]
+    analysis: Optional[CampaignContactAnalysis] = None
 
 
 class CampaignContactSummary(APIModel):
@@ -5133,6 +5323,14 @@ class CampaignContactSummary(APIModel):
     next_attempt_callback: Optional[bool] = None
     removal_pending: Optional[bool] = None
     last_call: Optional[CampaignCall] = None
+    outcome: Optional[CampaignContactOutcome] = None
+    """
+    What the contact's last call a person answered was sorted into. Null when nobody
+    answered yet, the campaign has no outcomes and the person did not ask to be left
+    alone, the call is not sorted yet, or its content is past its retention.
+    """
+    fields: Optional[dict[str, Optional[Union[bool, float, str]]]] = None
+    """The campaign's `contact_fields` on that same call, by name."""
     created_at: str
 
 
@@ -5150,6 +5348,145 @@ class CampaignContactRejection(APIModel):
 class CampaignContactsAddResult(APIModel):
     added: int
     rejected: list[CampaignContactRejection]
+
+
+class CampaignOutcomesOutdated(APIModel):
+    """
+    The calls sorted under other outcomes than the campaign holds now, and what sorting
+    them again costs.
+    """
+
+    calls: int
+    """
+    Calls that keep the outcome they were sorted into under outcomes the campaign has
+    changed since. 0 when there is none, and 0 again once the outcomes are put back as
+    they were when the calls were sorted.
+    """
+    rate_usd: str
+    """USD for one call sorted again."""
+    amount_usd: str
+    """`calls` times `rate_usd`."""
+
+
+class CampaignCallResultCount(APIModel):
+    result: Union[
+        Literal[
+            "conversation",
+            "voicemail_message",
+            "voicemail",
+            "no_conversation",
+            "no_answer",
+            "busy",
+            "failed",
+            "in_progress",
+        ],
+        str,
+    ]
+    """
+    `conversation`: a person answered. `voicemail_message`: a voicemail answered and the
+    agent left its message. `voicemail`: a voicemail answered and the agent hung
+    up. `no_conversation`: answered with nothing to read. `in_progress`: no result yet.
+    """
+    calls: int
+
+
+class CampaignAttemptCount(APIModel):
+    attempt: int
+    """Which call to its contact, from 1."""
+    calls: int
+    conversations: int
+    """The calls a person answered."""
+
+
+class CampaignHourCount(APIModel):
+    hour: int
+    """The hour the calls started in, on each contact's own clock."""
+    calls: int
+    conversations: int
+    """The calls a person answered."""
+
+
+class CampaignOutcomeCount(APIModel):
+    id: str
+    name: str
+    contacts: int
+
+
+class CampaignFunnelCounts(APIModel):
+    steps: list[CampaignOutcomeCount]
+    """Each with the contacts at that step or a later one."""
+
+
+class CampaignOutcomeCounts(APIModel):
+    """
+    The contacts a person answered, by what their last such call was sorted into. Each
+    is in one place.
+    """
+
+    funnels: list[CampaignFunnelCounts]
+    others: list[CampaignOutcomeCount]
+    other: int
+    """
+    Answered contacts in none of the campaign's outcomes, the ones not sorted yet among
+    them.
+    """
+    do_not_call: int
+    """Answered contacts who asked not to be called again."""
+    outdated: CampaignOutcomesOutdated
+    """
+    The calls sorted under other outcomes than the campaign holds now. They are sorted
+    again by `POST /campaigns/{campaign_id}/outcomes/rejudge`.
+    """
+
+
+class CampaignNotAnsweredCount(APIModel):
+    called: bool
+    """Whether a call was placed to them."""
+    status: Union[
+        Literal[
+            "pending",
+            "in_progress",
+            "reached",
+            "not_reached",
+            "do_not_call",
+            "invalid",
+            "removed",
+            "canceled",
+        ],
+        str,
+    ]
+    contacts: int
+
+
+class CampaignReport(APIModel):
+    """
+    What a campaign's calls reached and what came of its contacts. A removed contact
+    leaves the contact counts. One removed after the content of its call was gone stays
+    in them: what it was counted as cannot be taken out any more. The calls of a removed
+    contact stay in the call counts.
+    """
+
+    called: int
+    """Contacts called at least once."""
+    answered: int
+    """
+    Contacts a person answered at least once, whatever their status now: one waiting for
+    a callback and one who asked not to be called again are among them.
+    """
+    call_results: list[CampaignCallResultCount]
+    calls_by_attempt: list[CampaignAttemptCount]
+    calls_by_hour: list[CampaignHourCount]
+    analysis_fields: list[AgentAnalysisDataField]
+    """
+    The data fields of the agent's published post-call analysis: what the campaign's
+    `contact_fields` can name.
+    """
+    outcomes: CampaignOutcomeCounts
+    not_answered: list[CampaignNotAnsweredCount]
+    """
+    The contacts no person has answered, by whether a call was placed to them and by
+    their status. With `answered` they are every contact of the campaign.
+    """
 
 
 class DependentAgent(APIModel):
@@ -5434,7 +5771,7 @@ class LLMModel(APIModel):
             "google/gemini-4-hydrogen-priority",
             "google/gemini-4-neon-priority",
             "google/gemini-2.5-flash",
-            "google/gemma-4-26b-a4b-it",
+            "fishaudio/realtime-1-mini",
             "anthropic/claude-haiku-5.5",
             "anthropic/claude-haiku-4.5",
             "anthropic/claude-sonnet-4.6",
@@ -5459,6 +5796,7 @@ class LLMModel(APIModel):
             "openai/gpt-6.2-sol-fast",
             "openai/gpt-4o-fast",
             "openai/gpt-4.1-fast",
+            "google/gemma-4-26b-a4b-it",
         ],
         str,
     ]
@@ -5516,6 +5854,8 @@ class PhoneCallDialFinishedEvent(APIModel):
     """
     Answering-machine detection has been removed. `unknown` once the call is answered,
     null before.
+
+    Deprecated.
     """
 
 

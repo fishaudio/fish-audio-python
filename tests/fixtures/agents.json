@@ -3313,7 +3313,8 @@
       "options": {
         "key": null
       },
-      "provider_key": "provider_key /?&é"
+      "provider_key": "provider_key /?&é",
+      "workspace_id": "workspace_id /?&é"
     },
     "request": {
       "method": "POST",
@@ -3325,7 +3326,8 @@
         "options": {
           "key": null
         },
-        "provider_key": "provider_key /?&é"
+        "provider_key": "provider_key /?&é",
+        "workspace_id": "workspace_id /?&é"
       }
     },
     "response": {
@@ -3784,6 +3786,15 @@
           "attempt": 7,
           "callback": true
         },
+        "overrides": {
+          "key": null
+        },
+        "init_webhook_ignored": [
+          {
+            "path": "path /?&é",
+            "reason": "invalid"
+          }
+        ],
         "silence_windows": [
           {
             "started_at": "started_at /?&é",
@@ -3830,6 +3841,12 @@
             "reason": "unsupported_language"
           }
         ],
+        "engine_refusal": {
+          "from": {
+            "engine": "fish_tts"
+          },
+          "reason": "unsupported_language"
+        },
         "turns": [
           {
             "turn_id": 7
@@ -4234,6 +4251,10 @@
             "default_dynamic_variables": {
               "key": "default_dynamic_variables /?&é"
             },
+            "outcomes": {},
+            "contact_fields": [
+              "contact_fields /?&é"
+            ],
             "status": "draft",
             "counts": {},
             "started_at": "started_at /?&é",
@@ -4270,7 +4291,11 @@
       "voicemail_message_on": "last_call",
       "default_dynamic_variables": {
         "key": "default_dynamic_variables /?&é"
-      }
+      },
+      "outcomes": {},
+      "contact_fields": [
+        "contact_fields /?&é"
+      ]
     },
     "request": {
       "method": "POST",
@@ -4296,7 +4321,11 @@
         "voicemail_message_on": "last_call",
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
-        }
+        },
+        "outcomes": {},
+        "contact_fields": [
+          "contact_fields /?&é"
+        ]
       }
     },
     "response": {
@@ -4324,6 +4353,11 @@
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
         },
+        "outcomes": {},
+        "outcomes_judging": true,
+        "contact_fields": [
+          "contact_fields /?&é"
+        ],
         "status": "draft",
         "pause_reason": "pause_reason /?&é",
         "pause_details": {
@@ -4378,6 +4412,11 @@
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
         },
+        "outcomes": {},
+        "outcomes_judging": true,
+        "contact_fields": [
+          "contact_fields /?&é"
+        ],
         "status": "draft",
         "pause_reason": "pause_reason /?&é",
         "pause_details": {
@@ -4421,7 +4460,11 @@
       "voicemail_message_on": "last_call",
       "default_dynamic_variables": {
         "key": "default_dynamic_variables /?&é"
-      }
+      },
+      "outcomes": {},
+      "contact_fields": [
+        "contact_fields /?&é"
+      ]
     },
     "request": {
       "method": "PATCH",
@@ -4447,7 +4490,11 @@
         "voicemail_message_on": "last_call",
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
-        }
+        },
+        "outcomes": {},
+        "contact_fields": [
+          "contact_fields /?&é"
+        ]
       }
     },
     "response": {
@@ -4475,6 +4522,11 @@
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
         },
+        "outcomes": {},
+        "outcomes_judging": true,
+        "contact_fields": [
+          "contact_fields /?&é"
+        ],
         "status": "draft",
         "pause_reason": "pause_reason /?&é",
         "pause_details": {
@@ -4544,6 +4596,11 @@
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
         },
+        "outcomes": {},
+        "outcomes_judging": true,
+        "contact_fields": [
+          "contact_fields /?&é"
+        ],
         "status": "draft",
         "pause_reason": "pause_reason /?&é",
         "pause_details": {
@@ -4598,6 +4655,11 @@
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
         },
+        "outcomes": {},
+        "outcomes_judging": true,
+        "contact_fields": [
+          "contact_fields /?&é"
+        ],
         "status": "draft",
         "pause_reason": "pause_reason /?&é",
         "pause_details": {
@@ -4652,6 +4714,11 @@
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
         },
+        "outcomes": {},
+        "outcomes_judging": true,
+        "contact_fields": [
+          "contact_fields /?&é"
+        ],
         "status": "draft",
         "pause_reason": "pause_reason /?&é",
         "pause_details": {
@@ -4706,6 +4773,11 @@
         "default_dynamic_variables": {
           "key": "default_dynamic_variables /?&é"
         },
+        "outcomes": {},
+        "outcomes_judging": true,
+        "contact_fields": [
+          "contact_fields /?&é"
+        ],
         "status": "draft",
         "pause_reason": "pause_reason /?&é",
         "pause_details": {
@@ -4729,15 +4801,121 @@
     "path_params": [
       "campaign_id /?&é"
     ],
-    "arguments": {},
+    "arguments": {
+      "status": "pending",
+      "outcome": "outcome /?&é",
+      "funnel_step": "funnel_step /?&é"
+    },
     "request": {
       "method": "GET",
       "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/export",
-      "query": {}
+      "query": {
+        "status": "pending",
+        "outcome": "outcome /?&é",
+        "funnel_step": "funnel_step /?&é"
+      }
     },
     "response": {
       "status": 200,
       "body": "id,status\n1,pending\n"
+    }
+  },
+  {
+    "name": "agents.campaigns.get_report",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "GET",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/report",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "called": 7,
+        "answered": 7,
+        "call_results": [
+          {
+            "result": "conversation",
+            "calls": 7
+          }
+        ],
+        "calls_by_attempt": [
+          {
+            "attempt": 7,
+            "calls": 7,
+            "conversations": 7
+          }
+        ],
+        "calls_by_hour": [
+          {
+            "hour": 7,
+            "calls": 7,
+            "conversations": 7
+          }
+        ],
+        "analysis_fields": [
+          {
+            "name": "name /?&é"
+          }
+        ],
+        "outcomes": {
+          "funnels": [
+            {
+              "steps": [
+                {
+                  "id": "id /?&é",
+                  "name": "name /?&é",
+                  "contacts": 7
+                }
+              ]
+            }
+          ],
+          "others": [
+            {
+              "id": "id /?&é",
+              "name": "name /?&é",
+              "contacts": 7
+            }
+          ],
+          "other": 7,
+          "do_not_call": 7,
+          "outdated": {
+            "calls": 7,
+            "rate_usd": "rate_usd /?&é",
+            "amount_usd": "amount_usd /?&é"
+          }
+        },
+        "not_answered": [
+          {
+            "called": true,
+            "status": "pending",
+            "contacts": 7
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agents.campaigns.rejudge_outcomes",
+    "path_params": [
+      "campaign_id /?&é"
+    ],
+    "arguments": {},
+    "request": {
+      "method": "POST",
+      "path": "/v1/agent/campaigns/campaign_id%20%2F%3F%26%C3%A9/outcomes/rejudge",
+      "query": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "calls": 7,
+        "rate_usd": "rate_usd /?&é",
+        "amount_usd": "amount_usd /?&é"
+      }
     }
   },
   {
@@ -4748,6 +4926,8 @@
     "arguments": {
       "status": "pending",
       "to_number": "to_number /?&é",
+      "outcome": "outcome /?&é",
+      "funnel_step": "funnel_step /?&é",
       "page_size": 7,
       "cursor": "cursor /?&é"
     },
@@ -4757,6 +4937,8 @@
       "query": {
         "status": "pending",
         "to_number": "to_number /?&é",
+        "outcome": "outcome /?&é",
+        "funnel_step": "funnel_step /?&é",
         "page_size": "7",
         "cursor": "cursor /?&é"
       }
@@ -4862,6 +5044,12 @@
           "session_id": "session_id /?&é",
           "attempt": 7
         },
+        "outcome": {
+          "id": "id /?&é"
+        },
+        "fields": {
+          "key": true
+        },
         "created_at": "created_at /?&é",
         "callback_summary": "callback_summary /?&é",
         "calls": [
@@ -4869,7 +5057,16 @@
             "session_id": "session_id /?&é",
             "attempt": 7
           }
-        ]
+        ],
+        "analysis": {
+          "session_id": "session_id /?&é",
+          "data": [
+            {
+              "name": "name /?&é",
+              "type": "boolean"
+            }
+          ]
+        }
       }
     }
   },

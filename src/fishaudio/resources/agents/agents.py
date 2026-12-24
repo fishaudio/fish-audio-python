@@ -284,8 +284,13 @@ class AgentsClient:
                 agent that never chose it turns the restriction on.
             restrict_origins: Limit public access to allowed_origins. With an empty
                 list, every public request is rejected.
-            overrides_allowed: Which session-creation overrides callers may use. An
-                empty list rejects all overrides.
+            overrides_allowed: What a visitor without an API key may override when
+                the agent is public: `voice_id` lets it pick the voice
+                (`overrides.voice.voice_id`), `language` the language
+                (`overrides.voice.speaking_language`). Sessions created with an API key
+                are not limited by this list. `first_message`, `system_prompt`,
+                `asr.model` and `llm.fallback` are deprecated: still accepted and
+                returned, they no longer do anything.
             avatar: Custom avatar for the agent: either a two-color gradient orb or
                 an HTTPS image URL. Omit to keep the current value; send null to reset
                 to the default avatar.
@@ -485,6 +490,13 @@ class AgentsClient:
         - With both, `expected_config_hash` is checked against the draft before
           `config` is applied.
         - `version_title` and `version_description` label a new version.
+
+        An agent whose `voice.engine` is `live3` with `voice.live3_fallback` `none` is
+        not published when live3 cannot run its draft: 422 with `reason:
+        "live3_setup_unsupported"` when the language is not one live3 speaks, one of
+        live3's own voices meets a language other than English, or the voice is no Voice
+        Library voice or clone of the workspace. `mismatches` lists each one as
+        `{reason, detail, message}`. Nothing is written.
 
         Args:
             version_title: Optional label shown in the version history.
@@ -742,8 +754,13 @@ class AsyncAgentsClient:
                 agent that never chose it turns the restriction on.
             restrict_origins: Limit public access to allowed_origins. With an empty
                 list, every public request is rejected.
-            overrides_allowed: Which session-creation overrides callers may use. An
-                empty list rejects all overrides.
+            overrides_allowed: What a visitor without an API key may override when
+                the agent is public: `voice_id` lets it pick the voice
+                (`overrides.voice.voice_id`), `language` the language
+                (`overrides.voice.speaking_language`). Sessions created with an API key
+                are not limited by this list. `first_message`, `system_prompt`,
+                `asr.model` and `llm.fallback` are deprecated: still accepted and
+                returned, they no longer do anything.
             avatar: Custom avatar for the agent: either a two-color gradient orb or
                 an HTTPS image URL. Omit to keep the current value; send null to reset
                 to the default avatar.
@@ -943,6 +960,13 @@ class AsyncAgentsClient:
         - With both, `expected_config_hash` is checked against the draft before
           `config` is applied.
         - `version_title` and `version_description` label a new version.
+
+        An agent whose `voice.engine` is `live3` with `voice.live3_fallback` `none` is
+        not published when live3 cannot run its draft: 422 with `reason:
+        "live3_setup_unsupported"` when the language is not one live3 speaks, one of
+        live3's own voices meets a language other than English, or the voice is no Voice
+        Library voice or clone of the workspace. `mismatches` lists each one as
+        `{reason, detail, message}`. Nothing is written.
 
         Args:
             version_title: Optional label shown in the version history.

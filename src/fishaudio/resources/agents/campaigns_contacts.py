@@ -46,6 +46,8 @@ class AgentsCampaignsContactsClient:
             str,
         ] = OMIT,
         to_number: str = OMIT,
+        outcome: str = OMIT,
+        funnel_step: str = OMIT,
         page_size: int = OMIT,
         cursor: str = OMIT,
         request_options: Optional[RequestOptions] = None,
@@ -55,6 +57,10 @@ class AgentsCampaignsContactsClient:
 
         Args:
             to_number: A whole number in E.164 or its first digits.
+            outcome: The id of one of the campaign's outcomes, `other` or
+                `do_not_call`.
+            funnel_step: The id of a funnel step: the contacts at that step or at a
+                later one of its funnel.
             cursor: `next_cursor` of the page before.
             request_options: Request-level overrides
         """
@@ -66,6 +72,8 @@ class AgentsCampaignsContactsClient:
             query={
                 "status": status,
                 "to_number": to_number,
+                "outcome": outcome,
+                "funnel_step": funnel_step,
                 "page_size": page_size,
                 "cursor": cursor,
             },
@@ -189,6 +197,8 @@ class AsyncAgentsCampaignsContactsClient:
             str,
         ] = OMIT,
         to_number: str = OMIT,
+        outcome: str = OMIT,
+        funnel_step: str = OMIT,
         page_size: int = OMIT,
         cursor: str = OMIT,
         request_options: Optional[RequestOptions] = None,
@@ -198,6 +208,10 @@ class AsyncAgentsCampaignsContactsClient:
 
         Args:
             to_number: A whole number in E.164 or its first digits.
+            outcome: The id of one of the campaign's outcomes, `other` or
+                `do_not_call`.
+            funnel_step: The id of a funnel step: the contacts at that step or at a
+                later one of its funnel.
             cursor: `next_cursor` of the page before.
             request_options: Request-level overrides
         """
@@ -209,6 +223,8 @@ class AsyncAgentsCampaignsContactsClient:
             query={
                 "status": status,
                 "to_number": to_number,
+                "outcome": outcome,
+                "funnel_step": funnel_step,
                 "page_size": page_size,
                 "cursor": cursor,
             },

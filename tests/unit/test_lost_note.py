@@ -102,7 +102,7 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 79
+    assert len(sync) == 80
 
 
 def test_the_tags_match_the_tested_table() -> None:
@@ -114,7 +114,7 @@ def test_the_tags_match_the_tested_table() -> None:
         "create": 7,
         "update": 16,
         "delete": 11,
-        "other": 39,
+        "other": 40,
     }
 
 
@@ -129,6 +129,7 @@ def test_the_campaign_and_do_not_call_tags() -> None:
         ("POST", f"{c}/pause"): "other",
         ("POST", f"{c}/resume"): "other",
         ("POST", f"{c}/stop"): "other",
+        ("POST", f"{c}/outcomes/rejudge"): "other",
         ("POST", f"{c}/contacts"): "update",
         ("DELETE", f"{c}/contacts"): "other",
         ("DELETE", f"{c}/contacts/{{contact_id}}"): "other",
@@ -262,6 +263,14 @@ CASES: dict[str, tuple[Callable[[Any], Any], str]] = {
         (
             "The API may have processed POST /v1/agent/knowledge-folders: check "
             "before you send it again."
+        ),
+    ),
+    "other (a rejudge may have started, and charged)": (
+        lambda c: c.agents.campaigns.rejudge_outcomes("c"),
+        (
+            "The API may have processed POST "
+            "/v1/agent/campaigns/{campaign_id}/outcomes/rejudge: check before you "
+            "send it again."
         ),
     ),
     "other (client.request on a create)": (

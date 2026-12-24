@@ -153,9 +153,10 @@ class AgentDisclosurePatchParam(TypedDict, total=False):
 class AgentPromptPatchParam(TypedDict, total=False):
     system_prompt: Optional[str]
     """
-    Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-    `google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`;
-    keeping it under 2000 tokens is recommended for latency and cost.
+    Limited to 64000 tokens (o200k_base), fewer on a model that lists a smaller
+    `max_system_prompt_tokens` (`GET /v1/agent/llm-models`), 32000 on `realtime-1-mini`
+    when `mode` is `realtime`; keeping it under 2000 tokens is recommended for latency
+    and cost.
     """
     first_message_mode: Optional[Union[Literal["off", "fixed", "prompt"], str]]
     first_message: Optional[str]
@@ -316,6 +317,23 @@ class AgentVoicePatchParam(TypedDict, total=False):
     """
     live3 only. The situation the speech model speaks in: P2 (phone support), DT
     (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
+    """
+    live3_fallback: Optional[Union[Literal["fish_tts", "none"], str]]
+    """
+    live3 only. What happens to a session live3 cannot speak. fish_tts (default): the
+    session runs on Fish TTS in the agent's voice, and the session lists why in
+    engine_fallbacks. none: no Fish TTS. What can be known before the call is refused
+    with 422: publishing, making an older version live, or creating a session (web or
+    outbound call, the console test call too), when the language is not one live3 speaks
+    (en, ja, zh, ko, es, fr, de, pt), when one of the speech model's own voices meets a
+    language other than English, or when the agent's voice is not a Voice Library voice
+    or clone the team can use. A session's overrides are checked the same way, once laid
+    over the config. Draft saves are not checked. An inbound call's conversation-init
+    webhook voice override that live3 cannot run is left out, and the call runs on the
+    agent's own voice and language. A session live3 still cannot run (an inbound call,
+    or a voice the engine refuses when the call starts) ends with conversation_status
+    error and end_reason internal_error, and the session's engine_refusal says why.
+    Ignored on fish_tts.
     """
     effect: Optional[Union[Literal["none", "phone", "intercom"], str]]
     """
@@ -877,8 +895,8 @@ class ConversationInitWebhookParam(TypedDict, total=False):
     """
     timeout_seconds: float
     """
-    How long the platform waits for the endpoint before connecting the call without
-    variables.
+    How long the platform waits for the endpoint before connecting the call without its
+    answer.
     """
 
 
@@ -903,9 +921,16 @@ class PostCallWebhookParam(TypedDict, total=False):
 class AgentWebhooksPatchParam(TypedDict, total=False):
     conversation_init: Optional[ConversationInitWebhookParam]
     """
-    Pre-call webhook for inbound phone calls: called while the call is being set up; the
-    response's dynamic_variables render into the published prompt before the agent
-    speaks. An explicit null removes it. Takes effect after the next publish.
+    Pre-call webhook for inbound phone calls: called while the call is being set up. The
+    response's `dynamic_variables` render into the published prompt before the agent
+    speaks. It can also carry `overrides`, `end_user_id`, `metadata` and
+    `llm_extra_body`, same names and shapes as on `POST /v1/agent/sessions`, as an API
+    key with every scope would send them. A field the call cannot use is left out and
+    the call still connects. An override is left out a section at a time (`voice`,
+    `prompt`, ...). On a live3 agent with `voice.live3_fallback` `none`, that includes a
+    `voice` override live3 cannot run: the call runs on the agent's own language and
+    voice. The session detail's `init_webhook_ignored` lists what was left out and why.
+    An explicit null removes the webhook. Takes effect after the next publish.
     """
     post_call: Optional[Sequence[PostCallWebhookParam]]
     """
@@ -993,7 +1018,7 @@ class AgentLLMFallbackModelParam(TypedDict, total=False):
                 "google/gemini-4-hydrogen-priority",
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
-                "google/gemma-4-26b-a4b-it",
+                "fishaudio/realtime-1-mini",
                 "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
@@ -1018,6 +1043,7 @@ class AgentLLMFallbackModelParam(TypedDict, total=False):
                 "openai/gpt-6.2-sol-fast",
                 "openai/gpt-4o-fast",
                 "openai/gpt-4.1-fast",
+                "google/gemma-4-26b-a4b-it",
             ],
             str,
         ]
@@ -1090,7 +1116,7 @@ class AgentLLMPatchParam(TypedDict, total=False):
                 "google/gemini-4-hydrogen-priority",
                 "google/gemini-4-neon-priority",
                 "google/gemini-2.5-flash",
-                "google/gemma-4-26b-a4b-it",
+                "fishaudio/realtime-1-mini",
                 "anthropic/claude-haiku-5.5",
                 "anthropic/claude-haiku-4.5",
                 "anthropic/claude-sonnet-4.6",
@@ -1115,6 +1141,7 @@ class AgentLLMPatchParam(TypedDict, total=False):
                 "openai/gpt-6.2-sol-fast",
                 "openai/gpt-4o-fast",
                 "openai/gpt-4.1-fast",
+                "google/gemma-4-26b-a4b-it",
             ],
             str,
         ]
@@ -1306,191 +1333,44 @@ class AgentSessionContextParam(TypedDict, total=False):
     """
 
 
-class AgentSessionAsrOverridesParam(TypedDict, total=False):
-    """Per-session subset of the agent config's asr section, same field names."""
+class AgentSessionToolsOverridesParam(TypedDict, total=False):
+    """The tools section of a session's overrides: the built-in tools only."""
 
-    model: Optional[
-        Union[
-            Literal[
-                "deepgram:nova-3",
-                "elevenlabs:scribe_v2_realtime",
-                "elevenlabs:scribe_v2_medical",
-                "fish_audio:transcribe-stream-1",
-                "fish_audio:transcribe-stream-2",
-                "fish_audio:transcribe-stream-1-dev",
-            ],
-            str,
-        ]
-    ]
-    """
-    Speech recognition model for this session, same values as the agent's `asr.model`.
-    """
-
-
-class AgentLLMCustomParam(TypedDict, total=False):
-    """Write model: full base_url policy + caps; stored values come only from here."""
-
-    base_url: Required[str]
-    model: Required[str]
-    api_key: Optional[str]
-    """
-    Sent to your endpoint as the Authorization bearer token; write-only, reads return
-    null. Required when introducing `custom`; omit to keep the stored key when updating.
-    """
-    headers: Optional[Mapping[str, str]]
-    """
-    Extra headers sent on every request to your endpoint, such as
-    `x-vercel-protection-bypass`. Reads return the stored map. Omit to keep the stored
-    headers, `{}` clears them.
-    """
-    response_timeout_ms: Optional[int]
-    """
-    Milliseconds each request waits for your endpoint to start its response (the
-    response headers, not the first token), 1000 to 60000. Past it the request fails as
-    a `timeout` and is sent once more; once the response has started nothing limits it.
-    Default 10000 (10 seconds). Omit to keep the stored value; send 10000 to go back to
-    the default. With `llm.fallback.mode` `manual` the endpoint's
-    `llm.fallback.primary.ttft_timeout_ms` applies instead.
-    """
-
-
-class AgentLLMFallbackModelPayloadParam(TypedDict, total=False):
-    """
-    One fallback, write model: `model` or `custom`, under the same rules as llm.model /
-    llm.custom.
-    """
-
-    model: Optional[
-        Union[
-            Literal[
-                "google/gemini-3.5-flash-lite",
-                "google/gemini-3.6-flash",
-                "google/gemini-3.8-flash",
-                "google/gemini-3.6-flash-priority",
-                "google/gemini-3.8-flash-priority",
-                "google/gemini-3.5-flash-lite-priority",
-                "google/gemini-4-hydrogen",
-                "google/gemini-4-neon",
-                "google/gemini-4-hydrogen-priority",
-                "google/gemini-4-neon-priority",
-                "google/gemini-2.5-flash",
-                "google/gemma-4-26b-a4b-it",
-                "anthropic/claude-haiku-5.5",
-                "anthropic/claude-haiku-4.5",
-                "anthropic/claude-sonnet-4.6",
-                "anthropic/claude-sonnet-5.5",
-                "anthropic/claude-opus-5.5",
-                "anthropic/claude-fable-5.1",
-                "anthropic/claude-fable-5.2",
-                "openai/gpt-5.6-luna",
-                "openai/gpt-6-luna",
-                "openai/gpt-5",
-                "openai/gpt-6.1-sol",
-                "openai/gpt-6.1-terra",
-                "openai/gpt-6-astra",
-                "openai/gpt-6.2-sol",
-                "openai/gpt-4o",
-                "openai/gpt-4.1",
-                "openai/gpt-5.6-luna-fast",
-                "openai/gpt-6-luna-fast",
-                "openai/gpt-6.1-terra-fast",
-                "openai/gpt-6.1-sol-fast",
-                "openai/gpt-6-astra-fast",
-                "openai/gpt-6.2-sol-fast",
-                "openai/gpt-4o-fast",
-                "openai/gpt-4.1-fast",
-            ],
-            str,
-        ]
-    ]
-    custom: Optional[AgentLLMCustomParam]
-    """
-    A customer endpoint, with the same rules as `llm.custom`. Omit `api_key` to keep the
-    stored key of the fallback with the same `base_url` and `model`.
-    """
-    ttft_timeout_ms: Optional[int]
-    """
-    Milliseconds the model gets to start its reply (first text or tool call). Past it,
-    the reply moves to the next fallback model. Not set: defaults to 5000 ms (5
-    seconds).
-    """
-    total_timeout_ms: Optional[int]
-    """
-    Milliseconds the model gets to finish its reply. Past it, a reply nothing of which
-    was spoken yet moves to the next fallback model; one already being spoken fails like
-    any failed reply. At least `ttft_timeout_ms` when both are set. Not set: no limit.
-    """
-    parallel: Optional[AgentLLMParallelParam]
-    """
-    First entry only: request this model together with the agent's own model. Both
-    requests bill their tokens.
-    """
-
-
-class AgentLLMFallbackPayloadParam(TypedDict, total=False):
-    """Replaces the whole fallback: `mode` and `models` travel together."""
-
-    mode: Required[Union[Literal["platform", "manual", "off"], str]]
-    models: Optional[Sequence[AgentLLMFallbackModelPayloadParam]]
-    """Fallback models in order, 1 to 3. Only with mode `manual`."""
-    primary: Optional[AgentLLMTimeoutsParam]
-    """The agent's own model's timeouts. Only with mode `manual`."""
-
-
-class AgentSessionLlmOverridesParam(TypedDict, total=False):
-    """Per-session subset of the agent config's llm section, same field names."""
-
-    fallback: Optional[AgentLLMFallbackPayloadParam]
-    """
-    Replaces the agent's `llm.fallback` for this session, same shape and rules. Each
-    `custom` entry needs its `api_key`.
-    """
+    system_tools: Optional[SystemToolsPatchParam]
 
 
 class AgentSessionOverridesParam(TypedDict, total=False):
     """
-    Agent settings to change for this session only. The agent's `overrides_allowed` must
-    cover each override; if one is not covered, session creation fails with 400. Without
-    an API key, only `language` and `voice_id` can be overridden.
+    The agent config this session runs instead of the published one, with the shape and
+    rules of `PATCH /v1/agent/agents/{agent_id}/config`: each section sent is laid over
+    the published config, a field left out keeps the agent's value.
+
+    The flat fields from before (`system_prompt`, `first_message*`, `voice_id`,
+    `language`) are deprecated aliases of their `prompt` and `voice` paths. A section
+    and an alias of it in one request is a 422.
     """
 
+    prompt: Optional[AgentPromptPatchParam]
+    """
+    Replaces prompt fields for this session. Sending only `first_message` speaks it as a
+    fixed opener and only `first_message_prompt` generates the opener, unless
+    `first_message_mode` says otherwise. Both without a mode is a 422.
+    """
+    voice: Optional[AgentVoicePatchParam]
     first_message: Optional[str]
+    """Deprecated: use `prompt.first_message`."""
     first_message_prompt: Optional[str]
+    """Deprecated: use `prompt.first_message_prompt`."""
     first_message_start: Optional[Union[Literal["agent_first", "wait_for_caller"], str]]
-    """
-    When the opener plays in this session instead of the
-    agent's `prompt.first_message_start`: `agent_first` or `wait_for_caller`. Rides the
-    same `first_message` override switch. `wait_for_caller` is rejected with 422 when
-    the agent's opener is off and the session brings no `first_message` or
-    `first_message_prompt`.
-    """
+    """Deprecated: use `prompt.first_message_start`."""
     first_message_max_wait_ms: Optional[int]
-    """
-    Milliseconds (1000-5000) a `wait_for_caller` session waits before it speaks anyway,
-    instead of the agent's `prompt.first_message_max_wait_ms`.
-    """
+    """Deprecated: use `prompt.first_message_max_wait_ms`."""
     first_message_interruptible: Optional[bool]
-    """
-    Whether the caller can cut the opener off in this session, instead of the agent's
-    `prompt.first_message_interruptible`. `false` protects it: it always plays to the
-    end and what the caller says meanwhile is dropped. Omit it or send `null` to keep
-    the agent's value.
-    """
+    """Deprecated: use `prompt.first_message_interruptible`."""
     system_prompt: Optional[str]
-    """
-    Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-    `google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`
-    (the agent's), same budget as the configured prompt it replaces.
-    """
+    """Deprecated: use `prompt.system_prompt`."""
     voice_id: Optional[str]
-    """
-    The voice this session speaks instead of the agent's: a Voice Library voice or one
-    of your clones by id, or one of the live3 speech model's own voices by its lowercase
-    name (clara, nora, ...). A name on a session that runs on Fish TTS speaks the Voice
-    Library counterpart of that voice. An id the agent's workspace cannot use (not in
-    the Voice Library, private to another workspace, taken down, or not a trained
-    text-to-speech voice) is rejected with 422 `voice_unavailable`.
-    """
+    """Deprecated: use `voice.voice_id`."""
     language: Optional[
         Union[
             Literal[
@@ -1550,8 +1430,17 @@ class AgentSessionOverridesParam(TypedDict, total=False):
             str,
         ]
     ]
-    asr: Optional[AgentSessionAsrOverridesParam]
-    llm: Optional[AgentSessionLlmOverridesParam]
+    """Deprecated: use `voice.speaking_language`."""
+    asr: Optional[AgentAsrPatchParam]
+    conversation: Optional[AgentConversationPatchParam]
+    """
+    `keypad_menu` applies to inbound calls, `outbound` to outbound calls and
+    `transfer_destinations` to phone calls.
+    """
+    guardrails: Optional[AgentGuardrailsPatchParam]
+    context: Optional[AgentContextPatchParam]
+    llm: Optional[AgentLLMPatchParam]
+    tools: Optional[AgentSessionToolsOverridesParam]
 
 
 class AgentTestJudgeParam(TypedDict, total=False):
@@ -1757,6 +1646,44 @@ class CampaignContactInputParam(TypedDict, total=False):
     """The contact's earliest call, with an offset or Z."""
 
 
+class CampaignOutcomeInputParam(TypedDict, total=False):
+    id: Optional[str]
+    """
+    Given by the server. Sent back, it keeps the outcome and the contacts counted under
+    it. An outcome sent without an id of this campaign is a new one.
+    """
+    name: Required[str]
+    prompt: str
+    """
+    When a call counts for this outcome, in your own words. Empty: the outcome is read
+    from its name.
+    """
+
+
+class CampaignFunnelInputParam(TypedDict, total=False):
+    steps: Required[Sequence[CampaignOutcomeInputParam]]
+    """
+    The steps a contact goes through, first step first. A contact at a later step counts
+    for the earlier ones too.
+    """
+
+
+class CampaignOutcomesInputParam(TypedDict, total=False):
+    """
+    What a call of the campaign can end with. Each call a person answered is sorted into
+    one of them, or into none. It changes nothing about the calls, and may change in
+    every status.
+    """
+
+    funnels: Sequence[CampaignFunnelInputParam]
+    """
+    The most important first: a call that fits steps of two funnels counts for the one
+    listed first.
+    """
+    others: Sequence[CampaignOutcomeInputParam]
+    """Outcomes that are no step of a funnel."""
+
+
 class CampaignRetryParam(TypedDict, total=False):
     after_seconds: Required[int]
     """Seconds after the call before it ended."""
@@ -1802,3 +1729,23 @@ class WhatsAppSettingsParam(TypedDict, total=False):
     """Reply with voice notes (`true`) or text (`false`)."""
     typing_indicator_enabled: Optional[bool]
     """Show or hide the typing indicator."""
+
+
+AgentSessionAsrOverridesParam = AgentAsrPatchParam
+"""Deprecated: use `AgentAsrPatchParam`."""
+
+
+AgentLLMCustomParam = AgentLLMCustomConfigParam
+"""Deprecated: use `AgentLLMCustomConfigParam`."""
+
+
+AgentLLMFallbackModelPayloadParam = AgentLLMFallbackModelParam
+"""Deprecated: use `AgentLLMFallbackModelParam`."""
+
+
+AgentLLMFallbackPayloadParam = AgentLLMFallbackParam
+"""Deprecated: use `AgentLLMFallbackParam`."""
+
+
+AgentSessionLlmOverridesParam = AgentLLMPatchParam
+"""Deprecated: use `AgentLLMPatchParam`."""

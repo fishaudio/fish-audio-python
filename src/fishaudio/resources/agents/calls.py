@@ -47,6 +47,18 @@ class AgentsCallsClient:
         Errors carry a machine-readable `reason` (e.g. `destination_not_allowed`,
         `insufficient_credit`, `concurrency_limit_exceeded`).
 
+        `overrides` works as on `POST /v1/agent/sessions`: the agent config this call
+        runs instead of the published one, in the shape of `PATCH
+        /v1/agent/agents/{agent_id}/config`. Overriding `llm.custom`, `llm.fallback` or
+        `conversation.transfer_destinations` needs the `agents:write` scope.
+
+        An agent whose `voice.engine` is `live3` with `voice.live3_fallback` `none`
+        answers 422 with `reason: "live3_setup_unsupported"` when live3 cannot run the
+        call with its overrides applied: a language live3 does not speak, one of live3's
+        own voices with a language other than English, or a voice that is no Voice
+        Library voice or clone of the workspace. `mismatches` lists each one as
+        `{reason, detail, message}`. Nothing is dialed.
+
         Args:
             phone_number_id: The team-owned number to dial from (twilio provider
                 only).
@@ -115,6 +127,18 @@ class AsyncAgentsCallsClient:
 
         Errors carry a machine-readable `reason` (e.g. `destination_not_allowed`,
         `insufficient_credit`, `concurrency_limit_exceeded`).
+
+        `overrides` works as on `POST /v1/agent/sessions`: the agent config this call
+        runs instead of the published one, in the shape of `PATCH
+        /v1/agent/agents/{agent_id}/config`. Overriding `llm.custom`, `llm.fallback` or
+        `conversation.transfer_destinations` needs the `agents:write` scope.
+
+        An agent whose `voice.engine` is `live3` with `voice.live3_fallback` `none`
+        answers 422 with `reason: "live3_setup_unsupported"` when live3 cannot run the
+        call with its overrides applied: a language live3 does not speak, one of live3's
+        own voices with a language other than English, or a voice that is no Voice
+        Library voice or clone of the workspace. `mismatches` lists each one as
+        `{reason, detail, message}`. Nothing is dialed.
 
         Args:
             phone_number_id: The team-owned number to dial from (twilio provider

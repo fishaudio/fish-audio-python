@@ -7,9 +7,12 @@ import time
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
+from typing_extensions import get_type_hints
 
 from fishaudio import webhooks
 from fishaudio.core.models import APIModel
+from fishaudio.resources.agents.sessions import AgentsSessionsClient
 from fishaudio.types.agents import (
     AgentSessionLlmFallback,
     CallAnalyzedEvent,
@@ -124,6 +127,51 @@ def test_nested_fields_are_models_too():
         if kind == "call.inbound":
             assert isinstance(payload.call, InboundCall)
             assert payload.call.caller_number == "+1555"
+
+
+def test_the_inbound_answer_takes_what_a_session_takes():
+    """Its type is hand-written, and the contract gives these fields the types of
+    session creation, which are generated: a change there shows up here."""
+    answer = get_type_hints(webhooks.InboundCallResponse)
+    session = get_type_hints(AgentsSessionsClient.create)
+    shared = {"overrides", "end_user_id", "metadata", "llm_extra_body"}
+    assert set(answer) == {"dynamic_variables", *shared}
+    assert {name: answer[name] for name in shared} == {
+        name: session[name] for name in shared
+    }
+    assert webhooks.InboundCallResponse.__required_keys__ == frozenset()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"dynamic_variables": {"name": "Ada", "orders": 2, "vip": True}},
+        {
+            "dynamic_variables": {"name": "Ada"},
+            "overrides": {
+                "prompt": {"first_message": "Welcome back, {{name}}."},
+                "voice": {"voice_id": "v", "speaking_language": "ja"},
+            },
+            "end_user_id": "customer-42",
+            "metadata": {"tier": "pro", "tags": ["a", {"b": None}]},
+            "llm_extra_body": {"seed": 1},
+        },
+        {
+            "overrides": None,
+            "end_user_id": None,
+            "metadata": None,
+            "llm_extra_body": None,
+        },
+    ],
+    ids=["empty", "variables", "all", "null"],
+)
+def test_a_framework_sends_the_inbound_answer_as_it_is(answer):
+    """FastAPI builds the response from the return type of the handler, with
+    pydantic, and drops a field the type does not have."""
+    adapter = TypeAdapter(webhooks.InboundCallResponse)
+    sent = adapter.dump_json(adapter.validate_python(answer))
+    assert json.loads(sent) == answer
 
 
 def test_an_event_without_a_model_arrives_as_it_was_sent():
