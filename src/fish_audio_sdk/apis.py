@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Literal
 
 import ormsgpack
 
-from fishaudio.core.client_wrapper import _fill_path
+from fishaudio.core.client_wrapper import _fill_path, _form_fields, _voice_texts
 
 from .io import (
     G,
@@ -113,9 +113,6 @@ class Session(RemoteCall):
         tags: list[str] | None = None,
         enhance_audio_quality: bool = True,
     ) -> G[ModelEntity]:
-        if texts is None:
-            texts = []
-
         if tags is None:
             tags = []
 
@@ -125,14 +122,14 @@ class Session(RemoteCall):
         response = yield Request(
             method="POST",
             url="/model",
-            data=filter_none(
+            data=_form_fields(
                 {
                     "visibility": visibility,
                     "type": type,
                     "title": title,
                     "description": description,
                     "train_mode": train_mode,
-                    "texts": texts,
+                    "texts": _voice_texts(texts),
                     "tags": tags,
                     "enhance_audio_quality": enhance_audio_quality,
                 }
@@ -165,7 +162,7 @@ class Session(RemoteCall):
         response = yield Request(
             method="PATCH",
             url=url,
-            data=filter_none(
+            data=_form_fields(
                 {
                     "title": title,
                     "description": description,

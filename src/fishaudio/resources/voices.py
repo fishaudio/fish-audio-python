@@ -9,6 +9,7 @@ from fishaudio.core import (
     ClientWrapper,
     RequestOptionsLike,
 )
+from fishaudio.core.client_wrapper import _voice_texts
 from fishaudio.core.models import json_object, no_content
 from fishaudio.types import PaginatedResponse, Visibility, Voice
 
@@ -242,7 +243,7 @@ class VoicesClient:
                 "visibility": visibility,
                 "type": "tts",
                 "train_mode": train_mode,
-                "texts": texts or [],
+                "texts": _voice_texts(texts),
                 "tags": tags or [],
                 "enhance_audio_quality": enhance_audio_quality,
             }
@@ -466,7 +467,7 @@ class AsyncVoicesClient:
                 "visibility": visibility,
                 "type": "tts",
                 "train_mode": train_mode,
-                "texts": texts or [],
+                "texts": _voice_texts(texts),
                 "tags": tags or [],
                 "enhance_audio_quality": enhance_audio_quality,
             }

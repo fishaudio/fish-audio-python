@@ -1105,7 +1105,7 @@ class BaseClientWrapper:
             # unchanged, as in the ElevenLabs SDK.
             if part == "data":
                 # A form leaves None out; a field replaces a file of its name.
-                kwargs["data"] = _given(kwargs["data"], none=False)
+                kwargs["data"] = _form_fields(kwargs["data"])
                 files = kwargs.get("files")
                 if isinstance(files, dict):
                     kwargs["files"] = {n: f for n, f in files.items() if n not in extra}
@@ -1204,8 +1204,7 @@ class BaseClientWrapper:
         if body is not None:
             kwargs["json"] = _given(body) if isinstance(body, dict) else body
         if form is not None:
-            # A form has no null: None is not sent.
-            kwargs["data"] = _given(form, none=False)
+            kwargs["data"] = _form_fields(form)
         if files is not None:
             kwargs["files"] = {
                 name: _file_part(file)
@@ -1259,6 +1258,25 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
         for name, value in (values or {}).items()
         if value is not OMIT and (none or value is not None)
     }
+
+
+def _form_fields(form: Mapping[str, Any]) -> dict[str, Any]:
+    """``form`` without what is not given. A form has no null, so None is not
+    sent, in a list either: httpx would send it as an empty value."""
+    return {
+        name: [item for item in value if item is not None]
+        if isinstance(value, (list, tuple))
+        else value
+        for name, value in _given(form, none=False).items()
+    }
+
+
+def _voice_texts(texts: Any) -> Any:
+    """The ``texts`` of a new voice with a blank text for None: the API pairs
+    them with the voices by position and refuses a list of another length."""
+    if isinstance(texts, (list, tuple)):
+        return ["" if text is None else text for text in texts]
+    return texts or []
 
 
 Only = Mapping[str, Sequence[str]]
@@ -1357,8 +1375,6 @@ def _field_parts(fields: Mapping[str, Any]) -> list[tuple[str, Any]]:
         (name, (None, _field_text(item)))
         for name, value in fields.items()
         for item in (value if isinstance(value, (list, tuple)) else [value])
-        # None is no value, in a list too.
-        if item is not None
     ]
 
 
