@@ -834,20 +834,26 @@ for funnel in report.outcomes.funnels:
 
 **Filter by id, not by name.** In `campaigns.contacts.list` and `campaigns.export`, `outcome` is the `id` of one of the campaign's outcomes, `other` or `do_not_call`, and `funnel_step` is the `id` of a funnel step: the contacts at that step or at a later one of its funnel. A name matches nothing: the result has no contacts, and there is no error.
 
-**Send each existing outcome back with its `id`.** `outcomes` is replaced whole, so read them, change what you want, and send all of them:
+**Send each existing outcome back with its `id`.** Names must differ within a campaign, funnel steps included and ignoring case. `outcomes` is replaced whole, so read them, change what you want, and send all of them:
 
 <!-- example: skip changes the outcomes of a campaign -->
 ```python
 import os
+from typing import cast
 
 from fishaudio import FishAudio
+from fishaudio.types.agents import CampaignOutcomesInputParam
 
 campaigns = FishAudio().agents.campaigns
 campaign_id = os.environ["FISH_CAMPAIGN_ID"]
 
-outcomes = campaigns.get(campaign_id).outcomes.to_dict()  # each with its id
-outcomes["others"].append({"name": "Call later"})  # a new one has no id
-campaigns.update(campaign_id, outcomes=outcomes)
+current = campaigns.get(campaign_id).outcomes.to_dict()  # each with its id
+outcomes = cast(CampaignOutcomesInputParam, current)
+others = list(outcomes.get("others", []))
+if not any(other["name"] == "Call later" for other in others):
+    others.append({"name": "Call later"})  # a new one has no id
+    outcomes["others"] = others
+    campaigns.update(campaign_id, outcomes=outcomes)
 ```
 
 One without an `id` becomes a new outcome, also under the same name, and the contacts already sorted under the old one fall to `other`. Sorting them again is a paid `campaigns.rejudge_outcomes`. `outcomes={}` removes all outcomes; `None` changes nothing.
