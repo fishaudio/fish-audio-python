@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.22.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.22.0...fish-audio-sdk-v1.22.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* older package says why a streamed call failed ([#319](https://github.com/fishaudio/fish-audio-python/issues/319)) ([59223f4](https://github.com/fishaudio/fish-audio-python/commit/59223f452a85fe58b082a174d156f6a887111d29))
+* **request:** send a form without files as multipart, as TypeScript and Go do ([#317](https://github.com/fishaudio/fish-audio-python/issues/317)) ([e016d72](https://github.com/fishaudio/fish-audio-python/commit/e016d7232fdd9f597c697a2970cdf6817ecbb2ba))
+
+
+### Documentation
+
+* Go sends voice and account reads again, in the shared error table ([#318](https://github.com/fishaudio/fish-audio-python/issues/318)) ([67cde79](https://github.com/fishaudio/fish-audio-python/commit/67cde79d6c4b49c73c144cf793cad576b5317569))
+
 ## [1.22.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.21.0...fish-audio-sdk-v1.22.0) (2026-12-23)
 
 
