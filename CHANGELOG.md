@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.23.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.22.1...fish-audio-sdk-v1.23.0) (2026-12-24)
+
+
+### Features
+
+* **agents:** campaign report, rejudge and more fields in the inbound call answer ([#322](https://github.com/fishaudio/fish-audio-python/issues/322)) ([0ad66d0](https://github.com/fishaudio/fish-audio-python/commit/0ad66d08fc715aab735f1e4cd4d49be1d5e353a9))
+
+
+### Bug Fixes
+
+* leave None in a list out of a form that has a file ([#321](https://github.com/fishaudio/fish-audio-python/issues/321)) ([49cb3c0](https://github.com/fishaudio/fish-audio-python/commit/49cb3c0e5a84244aad6bf13d8f7892e4911c3ec7))
+
+
+### Documentation
+
+* make the campaign outcomes example safe to run again ([#324](https://github.com/fishaudio/fish-audio-python/issues/324)) ([21ea2f3](https://github.com/fishaudio/fish-audio-python/commit/21ea2f396331eb31d47b8665916bd2d67278b987))
+
 ## [1.22.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.22.0...fish-audio-sdk-v1.22.1) (2026-12-23)
 
 
