@@ -9,11 +9,11 @@ it received.
 
 import asyncio
 import contextlib
+import sys
 from urllib.parse import parse_qsl
 
 import pytest
 
-from fish_audio_sdk import Session
 from fishaudio import AsyncFishAudio, FishAudio, RequestOptions
 
 from .test_request_form import fields, recording_server
@@ -102,12 +102,17 @@ def test_none_in_texts_keeps_its_place(kind):
 
 
 def _legacy(call):
+    from fish_audio_sdk import Session
+
     with recording_server() as (url, received), Session("k", base_url=url) as session:
         _ignore_answer(lambda: call(session))
     assert len(received) == 1
     return received[0]
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 10), reason="fish_audio_sdk needs Python 3.10"
+)
 def test_the_older_package_sends_the_same():
     created = _legacy(
         lambda s: s.create_model(
