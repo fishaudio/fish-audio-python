@@ -547,7 +547,7 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | Sort a campaign's answered calls by what came of them (Beta) | `campaigns.create(outcomes=...)`, `campaigns.update(campaign_id, outcomes=...)` |
 | See what a campaign's calls reached and what came of its contacts (Beta) | `campaigns.get_report` |
 | Sort earlier calls again after the outcomes changed, charged per call (Beta) | `campaigns.rejudge_outcomes` |
-| Download a campaign's contacts as a CSV string, all or by status or outcome (Beta) | `campaigns.export` |
+| Download a campaign's contacts as a CSV string, all of them or by status, outcome or funnel step (Beta) | `campaigns.export` |
 | Manage the workspace do-not-call list | `do_not_call.list`, `do_not_call.add`, `do_not_call.remove`, `do_not_call.delete` |
 
 What the docs call a conversation is a `session` here. `sessions.create` returns the token that the browser SDK takes.
@@ -789,9 +789,29 @@ except ConflictError as e:
 
 #### See what came of a campaign
 
-Give a campaign `outcomes`, and each call a person answers is sorted into one of them. `get_report` has the counts.
+Give a campaign `outcomes`, and each call a person answers is sorted into one of them. Do this once, with `campaigns.update` or already in `campaigns.create`:
 
-<!-- example: skip needs a campaign with answered calls, and a rejudge is charged -->
+<!-- example: skip changes the outcomes of a campaign -->
+```python
+import os
+
+from fishaudio import FishAudio
+
+campaigns = FishAudio().agents.campaigns
+
+campaigns.update(
+    os.environ["FISH_CAMPAIGN_ID"],
+    outcomes={
+        # steps in order: a contact at Booked counts for Interested too
+        "funnels": [{"steps": [{"name": "Interested"}, {"name": "Booked"}]}],
+        "others": [{"name": "Not interested", "prompt": "Said no to the offer."}],
+    },
+)
+```
+
+`get_report` has the counts, and the `id` of each outcome:
+
+<!-- example: skip needs a campaign with answered calls -->
 ```python
 import os
 
@@ -800,32 +820,57 @@ from fishaudio import FishAudio
 campaigns = FishAudio().agents.campaigns
 campaign_id = os.environ["FISH_CAMPAIGN_ID"]
 
-campaigns.update(
-    campaign_id,
-    outcomes={
-        # steps in order: a contact at Booked counts for Interested too
-        "funnels": [{"steps": [{"name": "Interested"}, {"name": "Booked"}]}],
-        "others": [{"name": "Not interested", "prompt": "Said no to the offer."}],
-    },
-)
-
+if campaigns.get(campaign_id).outcomes_judging:
+    print("Calls are still being sorted: the counts will change.")
 report = campaigns.get_report(campaign_id)
 print(f"{report.answered} of {report.called} contacts answered")
 for funnel in report.outcomes.funnels:
     for step in funnel.steps:
         print(step.name, step.contacts)
-
-outdated = report.outcomes.outdated  # calls sorted before the outcomes changed
-if outdated.calls:
-    print(f"Sorting {outdated.calls} calls again costs ${outdated.amount_usd}")
-    if input("Sort them again? [y/N] ") == "y":
-        charged = campaigns.rejudge_outcomes(campaign_id)
-        print(f"Charged ${charged.amount_usd}")
+        # The filters take the id. A name finds nothing, without an error.
+        for contact in campaigns.contacts.list(campaign_id, funnel_step=step.id):
+            print("  ", contact.to_number)
 ```
 
-`update` replaces `outcomes` whole: send back the `id` of each outcome you keep (`campaigns.get(campaign_id).outcomes`), or it counts as a new one. It sorts only the earlier calls that were never sorted, at no charge; a call that was sorted keeps its outcome until `rejudge_outcomes`. That returns how many calls it sorts again and what was charged, before they are sorted: the counts still move while `campaigns.get(campaign_id).outcomes_judging` is true.
+**Filter by id, not by name.** `outcome` and `funnel_step` of `campaigns.contacts.list` and `campaigns.export` take the `id` of an outcome (`outcome` also takes `other` and `do_not_call`). `outcome="Booked"` is not an error: the list is empty, and the CSV has no contacts.
 
-If the connection breaks during `rejudge_outcomes`, it may have started: read `get_report(campaign_id).outcomes.outdated.calls` before you call it again. It is 0 when the first call was taken. Two calls for the same outcomes are charged once; the second one returns 0 calls.
+**To change outcomes, send them back with their ids.** `update` replaces `outcomes` whole. Read them, change what you want, and send all of them:
+
+<!-- example: skip changes the outcomes of a campaign -->
+```python
+import os
+
+from fishaudio import FishAudio
+
+campaigns = FishAudio().agents.campaigns
+campaign_id = os.environ["FISH_CAMPAIGN_ID"]
+
+outcomes = campaigns.get(campaign_id).outcomes.to_dict()  # each with its id
+outcomes["others"].append({"name": "Call later"})  # a new one has no id
+campaigns.update(campaign_id, outcomes=outcomes)
+```
+
+An outcome sent without its `id` is a new one, also when its name is the same. The contacts sorted into the old one then count as `other`, and only a rejudge, which is charged, sorts their calls again. `outcomes={}` removes all outcomes; `None` changes nothing.
+
+After a change, `update` sorts the earlier calls that were never sorted, at no charge. A call that was sorted keeps its outcome until you call `rejudge_outcomes`, which sorts it again and is charged per call:
+
+<!-- example: skip a rejudge is charged -->
+```python
+import os
+
+from fishaudio import FishAudio
+
+campaigns = FishAudio().agents.campaigns
+campaign_id = os.environ["FISH_CAMPAIGN_ID"]
+
+outdated = campaigns.get_report(campaign_id).outcomes.outdated
+print(f"Sorting {outdated.calls} calls again costs ${outdated.amount_usd}")
+if outdated.calls and input("Sort them again? [y/N] ") == "y":
+    charged = campaigns.rejudge_outcomes(campaign_id)
+    print(f"Charged ${charged.amount_usd} for {charged.calls} calls")
+```
+
+It returns before the calls are sorted: the counts move while `campaigns.get(campaign_id).outcomes_judging` is true. If the connection breaks or times out, the rejudge may have started. Do not change the outcomes, and call it again if you are not sure: the same outcomes are charged once. The second answer has 0 calls, or repeats the first charge when the two overlap.
 
 #### Good to know
 

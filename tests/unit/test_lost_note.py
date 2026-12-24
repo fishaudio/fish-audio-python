@@ -112,9 +112,9 @@ def test_the_tags_match_the_tested_table() -> None:
         "billed": 3,
         "keyed": 2,
         "create": 7,
-        "update": 16,
+        "update": 15,
         "delete": 11,
-        "other": 40,
+        "other": 41,
     }
 
 
@@ -123,7 +123,7 @@ def test_the_campaign_and_do_not_call_tags() -> None:
     c = "/v1/agent/campaigns/{campaign_id}"
     assert {k: v.kind for k, v in LOST.items() if "campaigns" in k[1]} == {
         ("POST", "/v1/agent/campaigns"): "keyed",
-        ("PATCH", c): "update",
+        ("PATCH", c): "other",
         ("DELETE", c): "delete",
         ("POST", f"{c}/start"): "update",
         ("POST", f"{c}/pause"): "other",
@@ -263,6 +263,15 @@ CASES: dict[str, tuple[Callable[[Any], Any], str]] = {
         (
             "The API may have processed POST /v1/agent/knowledge-folders: check "
             "before you send it again."
+        ),
+    ),
+    "other (a campaign update can make its outcomes new again)": (
+        lambda c: c.agents.campaigns.update(
+            "c", outcomes={"others": [{"name": "Booked"}]}
+        ),
+        (
+            "The API may have processed PATCH /v1/agent/campaigns/{campaign_id}: "
+            "check before you send it again."
         ),
     ),
     "other (a rejudge may have started, and charged)": (

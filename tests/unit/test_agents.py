@@ -37,10 +37,25 @@ from fishaudio.types.agents import (
     AgentDataRetentionUpdateResult,
     AgentDisclosureClip,
     AgentKnowledgeSourceSnapshot,
+    AgentSession,
+    AgentSessionEngineRef,
+    AgentSessionEngineRefusal,
+    AgentSessionInitWebhookIgnored,
     AgentSessionMessageItem,
+    AgentSessionOverridesParam,
+    Campaign,
+    CampaignAttemptCount,
+    CampaignCallResultCount,
     CampaignContact,
+    CampaignContactAnalysis,
+    CampaignContactOutcome,
     CampaignContactSummary,
+    CampaignHourCount,
     CampaignNextCall,
+    CampaignNotAnsweredCount,
+    CampaignOutcome,
+    CampaignOutcomeCount,
+    CampaignOutcomeCounts,
     CampaignOutcomesOutdated,
     CampaignReport,
     KnowledgeSource,
@@ -597,6 +612,76 @@ class TestReceiving:
         campaigns.export("c", **filters)
         campaigns.contacts.list("c", **filters)
         assert [dict(r.url.params) for r in api.requests] == [filters] * 2
+
+    def test_a_contact_has_its_outcome_fields_and_analysis_as_models(self):
+        contact = {
+            "id": "p",
+            "outcome": {"id": "o1", "name": "Booked"},
+            "fields": {"budget": 10.5, "vip": None},
+            "analysis": {"session_id": "s", "summary": "Fine.", "data": []},
+        }
+        api = API((200, contact), (200, {"contacts": [contact]}))
+        contacts = api.client().agents.campaigns.contacts
+        whole, listed = contacts.get("c", "p"), contacts.list("c").items[0]
+        for one in (whole, listed):
+            assert type(one.outcome) is CampaignContactOutcome
+            assert (one.outcome.id, one.outcome.name) == ("o1", "Booked")
+            assert one.fields == {"budget": 10.5, "vip": None}
+        assert type(whole.analysis) is CampaignContactAnalysis
+        assert whole.analysis.summary == "Fine."
+
+    def test_a_session_says_what_was_left_out_and_why_it_did_not_run(self):
+        ignored = {"path": "overrides.voice", "reason": "invalid", "message": None}
+        refusal = {
+            "from": {"engine": "live3"},
+            "reason": "unsupported_language",
+            "detail": "it",
+        }
+        body = {"init_webhook_ignored": [ignored], "engine_refusal": refusal}
+        session = API((200, body)).client().agents.sessions.get("s")
+        assert type(session.init_webhook_ignored[0]) is AgentSessionInitWebhookIgnored
+        assert session.init_webhook_ignored[0].path == "overrides.voice"
+        assert type(session.engine_refusal) is AgentSessionEngineRefusal
+        assert type(session.engine_refusal.from_) is AgentSessionEngineRef
+        assert session.engine_refusal.detail == "it"
+
+    def test_outcomes_go_back_with_their_ids(self):
+        """The guide's way to change them: an outcome without its id is a new one."""
+        held = {
+            "funnels": [{"steps": [{"id": "o1", "name": "Booked", "prompt": ""}]}],
+            "others": [{"id": "o2", "name": "Not interested", "prompt": "No."}],
+        }
+        api = API((200, {"id": "c", "outcomes": held}), (200, {"id": "c"}))
+        campaigns = api.client().agents.campaigns
+        outcomes = campaigns.get("c").outcomes.to_dict()
+        assert outcomes == held
+        outcomes["others"].append({"name": "Call later"})
+        campaigns.update("c", outcomes=outcomes, contact_fields=["budget"])
+        assert json.loads(api.requests[1].content) == {
+            "outcomes": {
+                "funnels": held["funnels"],
+                "others": [*held["others"], {"name": "Call later"}],
+            },
+            "contact_fields": ["budget"],
+        }
+
+    def test_the_released_session_overrides_are_still_typed_and_sent(self):
+        flat = {
+            "first_message": "Hi",
+            "first_message_prompt": "Say hi",
+            "first_message_start": "wait_for_caller",
+            "first_message_max_wait_ms": 1500,
+            "first_message_interruptible": False,
+            "system_prompt": "Be brief.",
+            "voice_id": "v",
+            "language": "ja",
+        }
+        # The sections are new; without them this is what 1.22.1 already did.
+        overrides = {**flat, "voice": {"speaking_language": "ja"}}
+        assert set(overrides) <= set(AgentSessionOverridesParam.__annotations__)
+        api = API((200, {}))
+        api.client().agents.sessions.create(agent_id="a", overrides=overrides)
+        assert json.loads(api.requests[0].content)["overrides"] == overrides
 
     def test_an_error_takes_any_body(self):
         body = {"reason": 1, "errors": [None, {"field": 1}], "retry_after": 10**400}
@@ -1291,8 +1376,27 @@ class TestAWebPageSource:
         (CampaignNextCall, {"reason", "timezone"}),
         (CampaignReport, set(REPORT)),
         (CampaignOutcomesOutdated, {"calls", "rate_usd", "amount_usd"}),
-        (CampaignContact, {"resolved_timezone"}),
-        (CampaignContactSummary, {"resolved_timezone"}),
+        (
+            CampaignContact,
+            {"resolved_timezone", "outcome", "fields", "analysis"},
+        ),
+        (CampaignContactSummary, {"resolved_timezone", "outcome", "fields"}),
+        (Campaign, {"outcomes", "outcomes_judging", "contact_fields"}),
+        (CampaignOutcomeCounts, set(REPORT["outcomes"])),
+        (CampaignOutcomeCount, {"id", "name", "contacts"}),
+        (CampaignCallResultCount, {"result", "calls"}),
+        (CampaignAttemptCount, {"attempt", "calls", "conversations"}),
+        (CampaignHourCount, {"hour", "calls", "conversations"}),
+        (CampaignNotAnsweredCount, {"called", "status", "contacts"}),
+        (CampaignOutcome, {"id", "name", "prompt"}),
+        (CampaignContactOutcome, {"id", "name"}),
+        (CampaignContactAnalysis, {"session_id", "summary", "data"}),
+        (AgentSession, {"overrides", "init_webhook_ignored", "engine_refusal"}),
+        (AgentSessionInitWebhookIgnored, {"path", "reason", "message"}),
+        (
+            AgentSessionEngineRefusal,
+            {"occurred_at", "from_", "reason", "detail", "message"},
+        ),
         (AgentKnowledgeSourceSnapshot, {"follows_latest"}),
         (
             KnowledgeSource,

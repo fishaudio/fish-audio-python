@@ -4905,7 +4905,6 @@ class WebhookSession(APIModel):
     dial_sip_status: Optional[int]
     dial_sip_reason: Optional[str]
     answered_by: Optional[Union[Literal["human", "voicemail", "unknown"], str]]
-    """Deprecated."""
     do_not_call_requested: Optional[bool] = None
     callback_requested: Optional[bool] = None
     callback_at: Optional[str] = None
@@ -4933,29 +4932,13 @@ class WebhookSession(APIModel):
     config_hash: str
     keypad_menu: Optional[AgentSessionKeypadMenu] = None
     id: str
-    """
-    Use `session_id`.
-
-    Deprecated.
-    """
+    """Deprecated: use `session_id`."""
     branch_id: str
-    """
-    Internal identifier.
-
-    Deprecated.
-    """
+    """Deprecated: an internal identifier, safe to ignore."""
     conversation_started_at: Optional[str]
-    """
-    Use `started_at`.
-
-    Deprecated.
-    """
+    """Deprecated: use `started_at`."""
     conversation_ended_at: Optional[str]
-    """
-    Use `ended_at`.
-
-    Deprecated.
-    """
+    """Deprecated: use `ended_at`."""
 
 
 class WebhookAnalysis(APIModel):
@@ -5867,10 +5850,8 @@ class PhoneCallDialFinishedEvent(APIModel):
     dial_sip_reason: Optional[str]
     answered_by: Optional[Union[Literal["human", "voicemail", "unknown"], str]]
     """
-    Answering-machine detection has been removed. `unknown` once the call is answered,
-    null before.
-
-    Deprecated.
+    Nobody has spoken yet, so `unknown` on an answered call. Null when the call was not
+    answered. `call.analyzed` carries the final value.
     """
 
 
