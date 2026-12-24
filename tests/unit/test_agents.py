@@ -20,6 +20,8 @@ from fishaudio import (
     BatchTimeoutError,
     ConflictError,
     FishAudio,
+    NotFoundError,
+    PaymentRequiredError,
     RateLimitError,
     RequestOptions,
     ServerError,
@@ -35,10 +37,27 @@ from fishaudio.types.agents import (
     AgentDataRetentionUpdateResult,
     AgentDisclosureClip,
     AgentKnowledgeSourceSnapshot,
+    AgentSession,
+    AgentSessionEngineRef,
+    AgentSessionEngineRefusal,
+    AgentSessionInitWebhookIgnored,
     AgentSessionMessageItem,
+    AgentSessionOverridesParam,
+    Campaign,
+    CampaignAttemptCount,
+    CampaignCallResultCount,
     CampaignContact,
+    CampaignContactAnalysis,
+    CampaignContactOutcome,
     CampaignContactSummary,
+    CampaignHourCount,
     CampaignNextCall,
+    CampaignNotAnsweredCount,
+    CampaignOutcome,
+    CampaignOutcomeCount,
+    CampaignOutcomeCounts,
+    CampaignOutcomesOutdated,
+    CampaignReport,
     KnowledgeSource,
     KnowledgeSourceSummary,
 )
@@ -110,6 +129,22 @@ CAMPAIGN = {
     "agent_id": "a",
     "phone_number_ids": ["p"],
     "calling_hours": {"timezone": "America/New_York"},
+}
+REPORT = {
+    "called": 3,
+    "answered": 2,
+    "call_results": [{"result": "conversation", "calls": 2}],
+    "calls_by_attempt": [{"attempt": 1, "calls": 3, "conversations": 2}],
+    "calls_by_hour": [{"hour": 9, "calls": 3, "conversations": 2}],
+    "analysis_fields": [{"name": "budget", "type": "number", "description": "USD"}],
+    "outcomes": {
+        "funnels": [{"steps": [{"id": "o1", "name": "Booked", "contacts": 1}]}],
+        "others": [{"id": "o2", "name": "Not interested", "contacts": 1}],
+        "other": 0,
+        "do_not_call": 0,
+        "outdated": {"calls": 2, "rate_usd": "0.01", "amount_usd": "0.02"},
+    },
+    "not_answered": [{"called": True, "status": "pending", "contacts": 1}],
 }
 QUEUED = (201, {"session_id": "s", "status": "queued"})
 IN_FLIGHT = (409, {"reason": "idempotency_key_conflict", "message": "in flight"})
@@ -493,6 +528,160 @@ class TestReceiving:
         with pytest.raises(APIError) as error:
             campaigns.export("c")
         assert error.value.status == 404
+
+    @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+    async def test_a_campaign_report_is_read_again_and_parsed_whole(self, is_async):
+        api = API(503, (200, REPORT))
+        client = api.async_client() if is_async else api.client()
+        report = client.agents.campaigns.get_report("c/1")
+        if is_async:
+            report = await report
+
+        assert [(r.method, r.url.raw_path, r.content) for r in api.requests] == [
+            ("GET", b"/v1/agent/campaigns/c%2F1/report", b"")
+        ] * 2
+        assert type(report) is CampaignReport
+        assert report.to_dict() == REPORT
+        assert (report.called, report.answered) == (3, 2)
+        assert report.call_results[0].result == "conversation"
+        assert report.calls_by_attempt[0].conversations == 2
+        assert report.calls_by_hour[0].hour == 9
+        assert report.analysis_fields[0].name == "budget"
+        assert report.outcomes.funnels[0].steps[0].name == "Booked"
+        assert report.outcomes.others[0].contacts == 1
+        assert (report.outcomes.other, report.outcomes.do_not_call) == (0, 0)
+        assert type(report.outcomes.outdated) is CampaignOutcomesOutdated
+        assert report.outcomes.outdated.amount_usd == "0.02"
+        assert report.not_answered[0].called is True
+
+    @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+    async def test_a_rejudge_posts_no_body_and_returns_the_charge(self, is_async):
+        api = API((200, REPORT["outcomes"]["outdated"]))
+        client = api.async_client() if is_async else api.client()
+        charged = client.agents.campaigns.rejudge_outcomes("c")
+        if is_async:
+            charged = await charged
+
+        (request,) = api.requests
+        assert request.method == "POST"
+        assert request.url.path == "/v1/agent/campaigns/c/outcomes/rejudge"
+        assert request.content == b""
+        assert "Idempotency-Key" not in request.headers
+        assert type(charged) is CampaignOutcomesOutdated
+        assert (charged.calls, charged.rate_usd, charged.amount_usd) == (
+            2,
+            "0.01",
+            "0.02",
+        )
+
+    @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+    @pytest.mark.parametrize(
+        ("status", "reason", "error"),
+        [
+            (402, "insufficient_credit", PaymentRequiredError),
+            (404, "campaign_not_found", NotFoundError),
+            (409, "outcomes_changed", ConflictError),
+            (503, "billing_maintenance", ServerError),
+        ],
+    )
+    async def test_a_refused_rejudge_is_sent_once(
+        self, status, reason, error, is_async
+    ):
+        body = {"status": status, "reason": reason, "message": "No."}
+        api = API((status, body), (200, {}))
+        client = api.async_client() if is_async else api.client()
+        with pytest.raises(error) as caught:
+            call = client.agents.campaigns.rejudge_outcomes(
+                "c", request_options=RequestOptions(max_retries=5)
+            )
+            if is_async:
+                await call
+        assert caught.value.reason == reason
+        assert len(api.requests) == 1
+
+    def test_a_report_of_no_campaign_is_a_404(self):
+        body = {"status": 404, "reason": "campaign_not_found", "message": "No."}
+        with pytest.raises(NotFoundError) as error:
+            API((404, body)).client().agents.campaigns.get_report("c")
+        assert error.value.reason == "campaign_not_found"
+
+    def test_export_and_contacts_filter_by_outcome(self):
+        api = API(httpx.Response(200, text="a\n"), (200, {"contacts": []}))
+        campaigns = api.client().agents.campaigns
+        filters = {"status": "reached", "outcome": "o", "funnel_step": "f"}
+        campaigns.export("c", **filters)
+        campaigns.contacts.list("c", **filters)
+        assert [dict(r.url.params) for r in api.requests] == [filters] * 2
+
+    def test_a_contact_has_its_outcome_fields_and_analysis_as_models(self):
+        contact = {
+            "id": "p",
+            "outcome": {"id": "o1", "name": "Booked"},
+            "fields": {"budget": 10.5, "vip": None},
+            "analysis": {"session_id": "s", "summary": "Fine.", "data": []},
+        }
+        api = API((200, contact), (200, {"contacts": [contact]}))
+        contacts = api.client().agents.campaigns.contacts
+        whole, listed = contacts.get("c", "p"), contacts.list("c").items[0]
+        for one in (whole, listed):
+            assert type(one.outcome) is CampaignContactOutcome
+            assert (one.outcome.id, one.outcome.name) == ("o1", "Booked")
+            assert one.fields == {"budget": 10.5, "vip": None}
+        assert type(whole.analysis) is CampaignContactAnalysis
+        assert whole.analysis.summary == "Fine."
+
+    def test_a_session_says_what_was_left_out_and_why_it_did_not_run(self):
+        ignored = {"path": "overrides.voice", "reason": "invalid", "message": None}
+        refusal = {
+            "from": {"engine": "live3"},
+            "reason": "unsupported_language",
+            "detail": "it",
+        }
+        body = {"init_webhook_ignored": [ignored], "engine_refusal": refusal}
+        session = API((200, body)).client().agents.sessions.get("s")
+        assert type(session.init_webhook_ignored[0]) is AgentSessionInitWebhookIgnored
+        assert session.init_webhook_ignored[0].path == "overrides.voice"
+        assert type(session.engine_refusal) is AgentSessionEngineRefusal
+        assert type(session.engine_refusal.from_) is AgentSessionEngineRef
+        assert session.engine_refusal.detail == "it"
+
+    def test_outcomes_go_back_with_their_ids(self):
+        """The guide's way to change them: an outcome without its id is a new one."""
+        held = {
+            "funnels": [{"steps": [{"id": "o1", "name": "Booked", "prompt": ""}]}],
+            "others": [{"id": "o2", "name": "Not interested", "prompt": "No."}],
+        }
+        api = API((200, {"id": "c", "outcomes": held}), (200, {"id": "c"}))
+        campaigns = api.client().agents.campaigns
+        outcomes = campaigns.get("c").outcomes.to_dict()
+        assert outcomes == held
+        outcomes["others"].append({"name": "Call later"})
+        campaigns.update("c", outcomes=outcomes, contact_fields=["budget"])
+        assert json.loads(api.requests[1].content) == {
+            "outcomes": {
+                "funnels": held["funnels"],
+                "others": [*held["others"], {"name": "Call later"}],
+            },
+            "contact_fields": ["budget"],
+        }
+
+    def test_the_released_session_overrides_are_still_typed_and_sent(self):
+        flat = {
+            "first_message": "Hi",
+            "first_message_prompt": "Say hi",
+            "first_message_start": "wait_for_caller",
+            "first_message_max_wait_ms": 1500,
+            "first_message_interruptible": False,
+            "system_prompt": "Be brief.",
+            "voice_id": "v",
+            "language": "ja",
+        }
+        # The sections are new; without them this is what 1.22.1 already did.
+        overrides = {**flat, "voice": {"speaking_language": "ja"}}
+        assert set(overrides) <= set(AgentSessionOverridesParam.__annotations__)
+        api = API((200, {}))
+        api.client().agents.sessions.create(agent_id="a", overrides=overrides)
+        assert json.loads(api.requests[0].content)["overrides"] == overrides
 
     def test_an_error_takes_any_body(self):
         body = {"reason": 1, "errors": [None, {"field": 1}], "retry_after": 10**400}
@@ -1185,8 +1374,29 @@ class TestAWebPageSource:
     ("model", "fields"),
     [
         (CampaignNextCall, {"reason", "timezone"}),
-        (CampaignContact, {"resolved_timezone"}),
-        (CampaignContactSummary, {"resolved_timezone"}),
+        (CampaignReport, set(REPORT)),
+        (CampaignOutcomesOutdated, {"calls", "rate_usd", "amount_usd"}),
+        (
+            CampaignContact,
+            {"resolved_timezone", "outcome", "fields", "analysis"},
+        ),
+        (CampaignContactSummary, {"resolved_timezone", "outcome", "fields"}),
+        (Campaign, {"outcomes", "outcomes_judging", "contact_fields"}),
+        (CampaignOutcomeCounts, set(REPORT["outcomes"])),
+        (CampaignOutcomeCount, {"id", "name", "contacts"}),
+        (CampaignCallResultCount, {"result", "calls"}),
+        (CampaignAttemptCount, {"attempt", "calls", "conversations"}),
+        (CampaignHourCount, {"hour", "calls", "conversations"}),
+        (CampaignNotAnsweredCount, {"called", "status", "contacts"}),
+        (CampaignOutcome, {"id", "name", "prompt"}),
+        (CampaignContactOutcome, {"id", "name"}),
+        (CampaignContactAnalysis, {"session_id", "summary", "data"}),
+        (AgentSession, {"overrides", "init_webhook_ignored", "engine_refusal"}),
+        (AgentSessionInitWebhookIgnored, {"path", "reason", "message"}),
+        (
+            AgentSessionEngineRefusal,
+            {"occurred_at", "from_", "reason", "detail", "message"},
+        ),
         (AgentKnowledgeSourceSnapshot, {"follows_latest"}),
         (
             KnowledgeSource,

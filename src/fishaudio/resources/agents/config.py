@@ -80,20 +80,21 @@ class AgentsConfigClient:
         """
         Patch the draft configuration section by section; omitted sections keep their
         value. Changes only affect live sessions after the next publish.
-        `prompt.system_prompt` is limited to 64000 tokens, 32000 when `llm.model` is
-        `google/gemma-4-26b-a4b-it` or the agent runs `realtime-1-mini` in realtime mode
-        (422 beyond); keeping it under 2000 tokens is recommended for latency and cost.
-        `voice.voice_id` accepts any public voice model id. `voice.speaking_language`
-        accepts any of the 52 supported ISO 639-1 codes (the same set the console
-        offers, see the Voice & language docs); anything else is 422. `voice.expressive`
-        (default `true`) enables richer expressive delivery (emotion steering, laughter
-        and sounds, pauses); off keeps the standard delivery. The `asr` section
-        configures speech recognition. `asr.model` picks the model when `voice.engine`
-        is `fish_tts`: `fish_audio:transcribe-stream-2` or
-        `fish_audio:transcribe-stream-1` (Fish realtime recognition, which also decides
-        end of turn and whether the caller is interrupting), or `deepgram:nova-3`. Under
-        `live3`, speech recognition is managed automatically by the platform. Its former
-        id `fish_audio:transcribe-1-pro-realtime` is still accepted and reads back as
+        `prompt.system_prompt` is limited to 64000 tokens, fewer on a model that lists a
+        smaller `max_system_prompt_tokens` (see List LLM Models), and 32000 when the
+        agent runs `realtime-1-mini` in realtime mode (422 beyond). Keeping it under
+        2000 tokens is recommended for latency and cost. `voice.voice_id` accepts any
+        public voice model id. `voice.speaking_language` accepts any of the 52 supported
+        ISO 639-1 codes (the same set the console offers, see the Voice & language
+        docs); anything else is 422. `voice.expressive` (default `true`) enables richer
+        expressive delivery (emotion steering, laughter and sounds, pauses); off keeps
+        the standard delivery. The `asr` section configures speech recognition.
+        `asr.model` picks the model when `voice.engine` is `fish_tts`:
+        `fish_audio:transcribe-stream-2` or `fish_audio:transcribe-stream-1` (Fish
+        realtime recognition, which also decides end of turn and whether the caller is
+        interrupting), or `deepgram:nova-3`. Under `live3`, speech recognition is
+        managed automatically by the platform. Its former id
+        `fish_audio:transcribe-1-pro-realtime` is still accepted and reads back as
         `fish_audio:transcribe-stream-1`. `asr.multilingual` (default `false`) lets
         recognition follow callers who switch language mid-call, off tells the
         recognizer to expect `voice.speaking_language` (models other than
@@ -269,20 +270,21 @@ class AsyncAgentsConfigClient:
         """
         Patch the draft configuration section by section; omitted sections keep their
         value. Changes only affect live sessions after the next publish.
-        `prompt.system_prompt` is limited to 64000 tokens, 32000 when `llm.model` is
-        `google/gemma-4-26b-a4b-it` or the agent runs `realtime-1-mini` in realtime mode
-        (422 beyond); keeping it under 2000 tokens is recommended for latency and cost.
-        `voice.voice_id` accepts any public voice model id. `voice.speaking_language`
-        accepts any of the 52 supported ISO 639-1 codes (the same set the console
-        offers, see the Voice & language docs); anything else is 422. `voice.expressive`
-        (default `true`) enables richer expressive delivery (emotion steering, laughter
-        and sounds, pauses); off keeps the standard delivery. The `asr` section
-        configures speech recognition. `asr.model` picks the model when `voice.engine`
-        is `fish_tts`: `fish_audio:transcribe-stream-2` or
-        `fish_audio:transcribe-stream-1` (Fish realtime recognition, which also decides
-        end of turn and whether the caller is interrupting), or `deepgram:nova-3`. Under
-        `live3`, speech recognition is managed automatically by the platform. Its former
-        id `fish_audio:transcribe-1-pro-realtime` is still accepted and reads back as
+        `prompt.system_prompt` is limited to 64000 tokens, fewer on a model that lists a
+        smaller `max_system_prompt_tokens` (see List LLM Models), and 32000 when the
+        agent runs `realtime-1-mini` in realtime mode (422 beyond). Keeping it under
+        2000 tokens is recommended for latency and cost. `voice.voice_id` accepts any
+        public voice model id. `voice.speaking_language` accepts any of the 52 supported
+        ISO 639-1 codes (the same set the console offers, see the Voice & language
+        docs); anything else is 422. `voice.expressive` (default `true`) enables richer
+        expressive delivery (emotion steering, laughter and sounds, pauses); off keeps
+        the standard delivery. The `asr` section configures speech recognition.
+        `asr.model` picks the model when `voice.engine` is `fish_tts`:
+        `fish_audio:transcribe-stream-2` or `fish_audio:transcribe-stream-1` (Fish
+        realtime recognition, which also decides end of turn and whether the caller is
+        interrupting), or `deepgram:nova-3`. Under `live3`, speech recognition is
+        managed automatically by the platform. Its former id
+        `fish_audio:transcribe-1-pro-realtime` is still accepted and reads back as
         `fish_audio:transcribe-stream-1`. `asr.multilingual` (default `false`) lets
         recognition follow callers who switch language mid-call, off tells the
         recognizer to expect `voice.speaking_language` (models other than

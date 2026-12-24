@@ -79,12 +79,17 @@ LOST: Mapping[tuple[str, str], Lost] = {
     ("POST", "/v1/agent/agents/{agent_id}/versions/{version_number}/rollback"): (OTHER),
     ("POST", "/v1/agent/phone-calls"): KEYED,
     ("POST", "/v1/agent/campaigns"): KEYED,
-    ("PATCH", "/v1/agent/campaigns/{campaign_id}"): UPDATE,
+    # Not safe to send again: an outcome sent without its id is a new one each
+    # time, so the repeat loses what was sorted into the first.
+    ("PATCH", "/v1/agent/campaigns/{campaign_id}"): OTHER,
     ("DELETE", "/v1/agent/campaigns/{campaign_id}"): DELETE,
     ("POST", "/v1/agent/campaigns/{campaign_id}/start"): UPDATE,
     ("POST", "/v1/agent/campaigns/{campaign_id}/pause"): OTHER,
     ("POST", "/v1/agent/campaigns/{campaign_id}/resume"): OTHER,
     ("POST", "/v1/agent/campaigns/{campaign_id}/stop"): OTHER,
+    # It may have started, and charged. The same outcomes are charged once, but
+    # the repeat charges again when the outcomes changed in between.
+    ("POST", "/v1/agent/campaigns/{campaign_id}/outcomes/rejudge"): OTHER,
     ("POST", "/v1/agent/campaigns/{campaign_id}/contacts"): UPDATE,
     # A contact on a call is removed when the call ends, and a removed contact
     # stays listed: a second send may not answer 404.

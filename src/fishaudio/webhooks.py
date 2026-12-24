@@ -16,9 +16,9 @@ import hmac
 import json
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, Union
+from typing import Any, Literal, Optional, Protocol, Union
 
 from typing_extensions import TypedDict
 
@@ -26,6 +26,7 @@ from .core._secret import secret as _secret
 from .core.models import APIModel
 from .exceptions import FishAudioError
 from .types.agents import (
+    AgentSessionOverridesParam,
     CallAnalyzedEvent,
     CallEndedEvent,
     CallInboundEvent,
@@ -112,10 +113,28 @@ _MODELS: dict[str, type[APIModel]] = {
 
 
 class InboundCallResponse(TypedDict, total=False):
-    """What to answer to a ``call.inbound`` request, as JSON with status 200."""
+    """What to answer to a ``call.inbound`` request, as JSON with status 200.
+
+    Every field is optional and sets something for this call only. The platform
+    leaves out what it cannot use and still connects the call;
+    ``init_webhook_ignored`` of the session (``client.agents.sessions.get()``)
+    lists what it left out and why.
+    """
 
     dynamic_variables: dict[str, Union[str, int, float, bool]]
-    """Values for the ``{{placeholders}}`` in the agent's prompt."""
+    """Values for the ``{{placeholders}}`` in the agent's prompt and first message."""
+    overrides: Optional[AgentSessionOverridesParam]
+    """Changes to the agent's config for this call, in the shape of ``overrides``
+    in ``client.agents.sessions.create()``, such as
+    ``{"prompt": {"first_message": "Welcome back."}}``. A section with a value
+    that is not valid is left out whole."""
+    end_user_id: Optional[str]
+    """Your identifier for the caller, up to 256 characters. Find the caller's
+    sessions with ``client.agents.sessions.list(end_user_id=...)``."""
+    metadata: Optional[Mapping[str, Any]]
+    """Your own key-value object, kept with the session, up to 16 KB."""
+    llm_extra_body: Optional[Mapping[str, Any]]
+    """A JSON object, up to 16 KB, forwarded to your custom LLM endpoint."""
 
 
 class _Headers(Protocol):

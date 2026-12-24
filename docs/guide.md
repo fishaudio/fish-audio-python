@@ -544,7 +544,10 @@ audio = client.tts.convert(text="Using my saved voice", reference_id=voice.id)
 | Delete 1 to 100 sessions at once | `sessions.delete(session_ids=[...])` |
 | Call a phone number, or be called | `calls.create`, `phone_numbers`, `whatsapp_accounts` |
 | Run an outbound campaign and manage its contacts (Beta) | `campaigns`, `campaigns.contacts` |
-| Download a campaign's contacts as a CSV string (Beta) | `campaigns.export` |
+| Sort a campaign's answered calls by what came of them (Beta) | `campaigns.create(outcomes=...)`, `campaigns.update(campaign_id, outcomes=...)` |
+| See what a campaign's calls reached and what came of its contacts (Beta) | `campaigns.get_report` |
+| Sort earlier calls again after the outcomes changed, charged per call (Beta) | `campaigns.rejudge_outcomes` |
+| Download a campaign's contacts as a CSV string, all of them or by status, outcome or funnel step (Beta) | `campaigns.export` |
 | Manage the workspace do-not-call list | `do_not_call.list`, `do_not_call.add`, `do_not_call.remove`, `do_not_call.delete` |
 
 What the docs call a conversation is a `session` here. `sessions.create` returns the token that the browser SDK takes.
@@ -753,7 +756,7 @@ for number, track in enumerate(recording.tracks):
             f.write(audio.content)
 ```
 
-For a conversation that was not recorded (`conversation.record_audio` in the agent, or `record_audio` in `sessions.create`), the call raises `NotFoundError`.
+For a conversation that was not recorded (`conversation.record_audio` in the agent, or `overrides={"conversation": {"record_audio": ...}}` in `sessions.create`), the call raises `NotFoundError`.
 
 #### Call a phone number
 
@@ -783,6 +786,91 @@ except ConflictError as e:
 ```
 
 **Pass your own `idempotency_key` when your job may run again.** Without one, the SDK makes a key per call, which covers only its own resends. For 24 hours, the same key with the same body returns the call already placed; with a changed body it is refused (422, `reason` `idempotency_key_reuse`). [All reasons](https://docs.fish.audio/agents/telephony/outbound-calls#errors).
+
+#### See what came of a campaign
+
+Give a campaign `outcomes`, and each call a person answers is sorted into one of them. Do this once, with `campaigns.update` or already in `campaigns.create`:
+
+<!-- example: skip changes the outcomes of a campaign -->
+```python
+import os
+
+from fishaudio import FishAudio
+
+campaigns = FishAudio().agents.campaigns
+
+campaigns.update(
+    os.environ["FISH_CAMPAIGN_ID"],
+    outcomes={
+        # steps in order: a contact at Booked counts for Interested too
+        "funnels": [{"steps": [{"name": "Interested"}, {"name": "Booked"}]}],
+        "others": [{"name": "Not interested", "prompt": "Said no to the offer."}],
+    },
+)
+```
+
+`get_report` has the counts, and the `id` of each outcome:
+
+<!-- example: skip needs a campaign with answered calls -->
+```python
+import os
+
+from fishaudio import FishAudio
+
+campaigns = FishAudio().agents.campaigns
+campaign_id = os.environ["FISH_CAMPAIGN_ID"]
+
+if campaigns.get(campaign_id).outcomes_judging:
+    print("Calls are still being sorted: the counts will change.")
+report = campaigns.get_report(campaign_id)
+print(f"{report.answered} of {report.called} contacts answered")
+for funnel in report.outcomes.funnels:
+    for step in funnel.steps:
+        print(step.name, step.contacts)
+        # The filters take the id. A name matches nothing, and there is no error.
+        for contact in campaigns.contacts.list(campaign_id, funnel_step=step.id):
+            print("  ", contact.to_number)
+```
+
+**Filter by id, not by name.** In `campaigns.contacts.list` and `campaigns.export`, `outcome` is the `id` of one of the campaign's outcomes, `other` or `do_not_call`, and `funnel_step` is the `id` of a funnel step: the contacts at that step or at a later one of its funnel. A name matches nothing: the result has no contacts, and there is no error.
+
+**Send each existing outcome back with its `id`.** `outcomes` is replaced whole, so read them, change what you want, and send all of them:
+
+<!-- example: skip changes the outcomes of a campaign -->
+```python
+import os
+
+from fishaudio import FishAudio
+
+campaigns = FishAudio().agents.campaigns
+campaign_id = os.environ["FISH_CAMPAIGN_ID"]
+
+outcomes = campaigns.get(campaign_id).outcomes.to_dict()  # each with its id
+outcomes["others"].append({"name": "Call later"})  # a new one has no id
+campaigns.update(campaign_id, outcomes=outcomes)
+```
+
+One without an `id` becomes a new outcome, also under the same name, and the contacts already sorted under the old one fall to `other`. Sorting them again is a paid `campaigns.rejudge_outcomes`. `outcomes={}` removes all outcomes; `None` changes nothing.
+
+Calls answered before the change that were never sorted are sorted now, at no charge, as far as their content is still kept. To sort the others again under the new outcomes, call `campaigns.rejudge_outcomes`, which charges for each of them:
+
+<!-- example: skip a rejudge is charged -->
+```python
+import os
+
+from fishaudio import FishAudio
+
+campaigns = FishAudio().agents.campaigns
+campaign_id = os.environ["FISH_CAMPAIGN_ID"]
+
+outdated = campaigns.get_report(campaign_id).outcomes.outdated
+print(f"Sorting {outdated.calls} calls again costs ${outdated.amount_usd}")
+if outdated.calls and input("Sort them again? [y/N] ") == "y":
+    charged = campaigns.rejudge_outcomes(campaign_id)
+    print(f"Charged ${charged.amount_usd} for {charged.calls} calls")
+```
+
+It returns before the calls are sorted: the counts move while `campaigns.get(campaign_id).outcomes_judging` is true. If the connection breaks or times out, the rejudge may have started. If you are not sure, call it again before you change the outcomes: asked again for the same outcomes, it charges nothing more. The second answer has 0 calls, or repeats the first charge when the two overlap.
 
 #### Good to know
 
@@ -852,7 +940,8 @@ from fishaudio.webhooks import (
 )
 
 app = FastAPI()
-customers = {"+15551234567": "Ada"}  # swap for your database
+# swap for your database
+customers = {"+15551234567": {"id": "customer-42", "name": "Ada"}}
 
 
 @app.exception_handler(WebhookSignatureError)
@@ -884,7 +973,13 @@ async def inbound_call(request: Request) -> InboundCallResponse:
     if not isinstance(event.payload, CallInboundEvent):
         return {}
     customer = customers.get(event.payload.call.caller_number)
-    return {"dynamic_variables": {"customer_name": customer} if customer else {}}
+    if customer is None:
+        return {}
+    return {
+        "dynamic_variables": {"customer_name": customer["name"]},
+        "overrides": {"prompt": {"first_message": "Welcome back, {{customer_name}}."}},
+        "end_user_id": customer["id"],
+    }
 
 
 @app.post("/fish/tools/lookup-order")
@@ -927,7 +1022,9 @@ def webhooks():
 
 **Delivery.** Store a webhook, answer 2xx within 10 seconds and do slow work afterwards. After a timeout, a failed connection, 408, 429 or 5xx, the platform sends it again, up to 6 times in about 18 hours. Any other answer, 401 included, ends the delivery, and so does a host name that does not resolve. Each attempt is signed again with its own time, so a late one passes the 5-minute check. The same webhook can arrive more than once: store `payload.event_id` and skip the ones you have seen. The `X-Fish-Webhook-Id` header has the same id, but the signature does not cover headers.
 
-A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeout_seconds` in the config, at most 8) and then connects the call without your variables. With `variables.on_missing` set to `reject` in the agent's config, a placeholder left with no value and no default refuses the call instead, so give those placeholders a default. It tries once more, at once, after a failed connection or an answer that is not 2xx, but not after a timeout. This request has no `event_id`.
+A caller is waiting during `call.inbound`: the platform waits 5 seconds (`timeout_seconds` in the config, at most 8) and then connects the call without your answer. With `variables.on_missing` set to `reject` in the agent's config, a placeholder left with no value and no default refuses the call instead, so give those placeholders a default. It tries once more, at once, after a failed connection or an answer that is not 2xx, but not after a timeout. This request has no `event_id`.
+
+The answer can set `dynamic_variables`, `overrides` (the agent's config for this call, in the shape of `overrides` in `sessions.create`), `end_user_id`, `metadata` and `llm_extra_body`. A part that is not valid is left out and the call still connects: `init_webhook_ignored` of the session (`sessions.get`) lists each one with the reason.
 
 **Rotating a secret.**
 

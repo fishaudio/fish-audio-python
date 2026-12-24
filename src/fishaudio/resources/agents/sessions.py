@@ -144,17 +144,36 @@ class AgentsSessionsClient:
         call, one per call. A session that no client joins before `expires_at` ends as
         `failed`.
 
-        `language` (and `overrides.language`) accepts `en`, `ja`, `zh`, `ko`, `es`,
-        `fr`, `de`, `pt`, `it`, `nl`; anything else is 422. Omit it to use the agent's
-        configured speaking language.
+        `overrides` is the agent config this session runs instead of the published one,
+        in the shape of `PATCH /v1/agent/agents/{agent_id}/config` with the same rules:
+        each section sent is laid over the published config, and a field left out keeps
+        the agent's value. A session can override `prompt`, `voice`, `asr`,
+        `conversation`, `guardrails`, `context`, `llm` and `tools.system_tools`.
+        `variables`, `analysis`, `webhooks`, `knowledge_base` and the other `tools`
+        fields are a 422: code that runs after the call reads them from the published
+        version. Sending only `prompt.first_message` speaks it as a fixed opener, only
+        `prompt.first_message_prompt` generates the opener.
 
-        `overrides.asr.model` picks the speech recognition model for this session,
-        nested like the agent config's `asr` section and with the same values as
-        `asr.model`. It needs an API key.
+        With an API key every section is open. Overriding `llm.custom`, `llm.fallback`
+        or `conversation.transfer_destinations` also needs the `agents:write` scope,
+        else 403. Without credentials only `voice.voice_id` and
+        `voice.speaking_language` can be overridden, each while the agent's
+        `overrides_allowed` has `voice_id` or `language`, and `record_audio` and
+        `llm_extra_body` are a 400.
 
-        `overrides.llm.fallback` replaces the agent's `llm.fallback` for this session,
-        with the same shape and rules; each `custom` model needs its `api_key`. It needs
-        an API key and `llm.fallback` in the agent's `overrides_allowed`.
+        The flat fields from before (`system_prompt`, `first_message*`, `voice_id`,
+        `language`) and the top-level `timezone`, `record_audio` and `context` are
+        deprecated and still accepted. One of them sent with the section it belongs to
+        is a 422.
+
+        The session detail returns the overrides the session ran with.
+
+        An agent whose `voice.engine` is `live3` with `voice.live3_fallback` `none`
+        answers 422 with `reason: "live3_setup_unsupported"` when live3 cannot run the
+        session with its overrides applied: a language live3 does not speak, one of
+        live3's own voices with a language other than English, or a voice that is no
+        Voice Library voice or clone of the workspace. `mismatches` lists each one as
+        `{reason, detail, message}`. Nothing is started.
 
         When every concurrent line of your team is in use the answer is 429 with `code:
         concurrency_limit_exceeded`, a `retry_after` in seconds and a `Retry-After`
@@ -163,25 +182,24 @@ class AgentsSessionsClient:
 
         When the session has no voice it can speak the answer is 422
         with `code: voice_unavailable`: the agent's voice was deleted from the Voice
-        Library or taken down since it was saved, or `overrides.voice_id` names a voice
-        the agent's workspace cannot use. Select another voice.
+        Library or taken down since it was saved, or `overrides.voice.voice_id` names a
+        voice the agent's workspace cannot use. Select another voice.
 
         Args:
-            timezone: IANA timezone (like `Asia/Tokyo`) for the agent's sense of
-                local date and time in this session. Overrides the agent's configured
-                timezone, which defaults to UTC. Invalid names are rejected with 422.
+            timezone: IANA timezone (like `Asia/Tokyo`) for this session. Invalid
+                names are rejected with 422. Deprecated: use
+                `overrides.conversation.timezone`.
             client_timezone: The end user's device timezone as an IANA name (like
                 `Asia/Tokyo`), used as a fallback hint: it applies only when neither
                 `timezone` nor the agent's configured timezone is set, and invalid
                 values are ignored rather than rejected. The Web SDK fills it
                 automatically from the browser for public agents. When your backend
                 creates the session, forward the value from your client.
-            context: Per-session overrides of the agent's context switches
-                (`context.current_time` in the agent config). A switch you leave out
-                follows the agent.
+            context: Deprecated: use `overrides.context`.
             end_user_id: Your identifier for the end user, stored verbatim. Returned
                 on session reads and webhooks, and filterable with `GET
                 /v1/agent/sessions?end_user_id=`.
+            record_audio: Deprecated: use `overrides.conversation.record_audio`.
             request_options: Request-level overrides
         """
         response = self._client.send(
@@ -506,17 +524,36 @@ class AsyncAgentsSessionsClient:
         call, one per call. A session that no client joins before `expires_at` ends as
         `failed`.
 
-        `language` (and `overrides.language`) accepts `en`, `ja`, `zh`, `ko`, `es`,
-        `fr`, `de`, `pt`, `it`, `nl`; anything else is 422. Omit it to use the agent's
-        configured speaking language.
+        `overrides` is the agent config this session runs instead of the published one,
+        in the shape of `PATCH /v1/agent/agents/{agent_id}/config` with the same rules:
+        each section sent is laid over the published config, and a field left out keeps
+        the agent's value. A session can override `prompt`, `voice`, `asr`,
+        `conversation`, `guardrails`, `context`, `llm` and `tools.system_tools`.
+        `variables`, `analysis`, `webhooks`, `knowledge_base` and the other `tools`
+        fields are a 422: code that runs after the call reads them from the published
+        version. Sending only `prompt.first_message` speaks it as a fixed opener, only
+        `prompt.first_message_prompt` generates the opener.
 
-        `overrides.asr.model` picks the speech recognition model for this session,
-        nested like the agent config's `asr` section and with the same values as
-        `asr.model`. It needs an API key.
+        With an API key every section is open. Overriding `llm.custom`, `llm.fallback`
+        or `conversation.transfer_destinations` also needs the `agents:write` scope,
+        else 403. Without credentials only `voice.voice_id` and
+        `voice.speaking_language` can be overridden, each while the agent's
+        `overrides_allowed` has `voice_id` or `language`, and `record_audio` and
+        `llm_extra_body` are a 400.
 
-        `overrides.llm.fallback` replaces the agent's `llm.fallback` for this session,
-        with the same shape and rules; each `custom` model needs its `api_key`. It needs
-        an API key and `llm.fallback` in the agent's `overrides_allowed`.
+        The flat fields from before (`system_prompt`, `first_message*`, `voice_id`,
+        `language`) and the top-level `timezone`, `record_audio` and `context` are
+        deprecated and still accepted. One of them sent with the section it belongs to
+        is a 422.
+
+        The session detail returns the overrides the session ran with.
+
+        An agent whose `voice.engine` is `live3` with `voice.live3_fallback` `none`
+        answers 422 with `reason: "live3_setup_unsupported"` when live3 cannot run the
+        session with its overrides applied: a language live3 does not speak, one of
+        live3's own voices with a language other than English, or a voice that is no
+        Voice Library voice or clone of the workspace. `mismatches` lists each one as
+        `{reason, detail, message}`. Nothing is started.
 
         When every concurrent line of your team is in use the answer is 429 with `code:
         concurrency_limit_exceeded`, a `retry_after` in seconds and a `Retry-After`
@@ -525,25 +562,24 @@ class AsyncAgentsSessionsClient:
 
         When the session has no voice it can speak the answer is 422
         with `code: voice_unavailable`: the agent's voice was deleted from the Voice
-        Library or taken down since it was saved, or `overrides.voice_id` names a voice
-        the agent's workspace cannot use. Select another voice.
+        Library or taken down since it was saved, or `overrides.voice.voice_id` names a
+        voice the agent's workspace cannot use. Select another voice.
 
         Args:
-            timezone: IANA timezone (like `Asia/Tokyo`) for the agent's sense of
-                local date and time in this session. Overrides the agent's configured
-                timezone, which defaults to UTC. Invalid names are rejected with 422.
+            timezone: IANA timezone (like `Asia/Tokyo`) for this session. Invalid
+                names are rejected with 422. Deprecated: use
+                `overrides.conversation.timezone`.
             client_timezone: The end user's device timezone as an IANA name (like
                 `Asia/Tokyo`), used as a fallback hint: it applies only when neither
                 `timezone` nor the agent's configured timezone is set, and invalid
                 values are ignored rather than rejected. The Web SDK fills it
                 automatically from the browser for public agents. When your backend
                 creates the session, forward the value from your client.
-            context: Per-session overrides of the agent's context switches
-                (`context.current_time` in the agent config). A switch you leave out
-                follows the agent.
+            context: Deprecated: use `overrides.context`.
             end_user_id: Your identifier for the end user, stored verbatim. Returned
                 on session reads and webhooks, and filterable with `GET
                 /v1/agent/sessions?end_user_id=`.
+            record_audio: Deprecated: use `overrides.conversation.record_audio`.
             request_options: Request-level overrides
         """
         response = await self._client.send(

@@ -14,7 +14,14 @@ from fishaudio.core import (
     no_content,
     parse,
 )
-from fishaudio.types.agents import CallingHoursParam, Campaign, CampaignRetryParam
+from fishaudio.types.agents import (
+    CallingHoursParam,
+    Campaign,
+    CampaignOutcomesInputParam,
+    CampaignOutcomesOutdated,
+    CampaignReport,
+    CampaignRetryParam,
+)
 
 from .campaigns_contacts import (
     AgentsCampaignsContactsClient,
@@ -81,6 +88,8 @@ class AgentsCampaignsClient:
         default_dynamic_variables: Optional[
             Mapping[str, Union[str, int, float, bool]]
         ] = OMIT,
+        outcomes: Optional[CampaignOutcomesInputParam] = OMIT,
+        contact_fields: Optional[Sequence[str]] = OMIT,
         idempotency_key: Optional[str] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> Campaign:
@@ -97,6 +106,15 @@ class AgentsCampaignsClient:
                 day and 3 days. An empty list: no redial.
             max_concurrency: Calls of this campaign in progress at once. Omitted:
                 half of the team's lines.
+            outcomes: Omitted: none, and no call is sorted. The campaign returned
+                has the `id` of each outcome. In a later agents.campaigns.update, send
+                each existing outcome back with its `id`: one without an `id` becomes a
+                new outcome, the contacts already sorted under the old one fall to
+                `other`, and sorting them again is a paid
+                agents.campaigns.rejudge_outcomes.
+            contact_fields: Up to two fields of the agent's post-call analysis that
+                the contact list returns for each contact, from its last call a person
+                answered.
             idempotency_key: Your own key for this request. For 24 hours, the same
                 key with the same body returns what the first request created instead of
                 acting again; with a changed body it is refused (422, reason
@@ -120,6 +138,8 @@ class AgentsCampaignsClient:
                 "max_concurrency": max_concurrency,
                 "voicemail_message_on": voicemail_message_on,
                 "default_dynamic_variables": default_dynamic_variables,
+                "outcomes": outcomes,
+                "contact_fields": contact_fields,
             },
             retry="idempotency",
             idempotency_key=idempotency_key,
@@ -166,15 +186,27 @@ class AgentsCampaignsClient:
         default_dynamic_variables: Optional[
             Mapping[str, Union[str, int, float, bool]]
         ] = OMIT,
+        outcomes: Optional[CampaignOutcomesInputParam] = OMIT,
+        contact_fields: Optional[Sequence[str]] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> Campaign:
         """
         Change the fields sent. A draft takes any of them. A scheduled, running or
         completed campaign takes `name`, `max_concurrency`, `voicemail_message_on` and
         `calling_hours.excluded_dates`. A paused one also takes `agent_id`,
-        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`.
+        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`. `outcomes`
+        and `contact_fields` can change in every status.
 
         Args:
+            outcomes: Replaced whole. Send each existing outcome back with its `id`:
+                one without an `id` becomes a new outcome, also under the same name, and
+                the contacts already sorted under the old one fall to `other`. Sorting
+                them again is a paid agents.campaigns.rejudge_outcomes. Calls answered
+                before the change that were never sorted are sorted now, as far as their
+                content is still kept.
+            contact_fields: Replaced whole. Up to two fields of the agent's
+                post-call analysis that the contact list returns for each contact, from
+                its last call a person answered.
             request_options: Request-level overrides
         """
         response = self._client.send(
@@ -192,6 +224,8 @@ class AgentsCampaignsClient:
                 "max_concurrency": max_concurrency,
                 "voicemail_message_on": voicemail_message_on,
                 "default_dynamic_variables": default_dynamic_variables,
+                "outcomes": outcomes,
+                "contact_fields": contact_fields,
             },
             retry="never",
             request_options=request_options,
@@ -311,24 +345,104 @@ class AgentsCampaignsClient:
         self,
         campaign_id: str,
         *,
+        status: Union[
+            Literal[
+                "pending",
+                "in_progress",
+                "reached",
+                "not_reached",
+                "do_not_call",
+                "invalid",
+                "removed",
+                "canceled",
+            ],
+            str,
+        ] = OMIT,
+        outcome: str = OMIT,
+        funnel_step: str = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> str:
         """
-        Every contact as a CSV row: its number, status, calls and next call, its own
-        variables as `var.` columns, and the post-call analysis of its last answered
-        call.
+        A CSV row per contact, every contact or the ones `status`, `outcome` and
+        `funnel_step` narrow it to: its number, status, calls, next call and outcome,
+        its own variables as `var.` columns, and the post-call analysis of its last call
+        a person answered (else of its last answered call).
 
         Args:
+            outcome: The `id` of one of the campaign's outcomes, `other` or
+                `do_not_call`. A name matches nothing: the result has no contacts, and
+                there is no error.
+            funnel_step: The `id` of a funnel step: the contacts at that step or at
+                a later one of its funnel. A name matches nothing: the result has no
+                contacts, and there is no error.
             request_options: Request-level overrides
         """
         response = self._client.send(
             "GET",
             "/v1/agent/campaigns/{campaign_id}/export",
             path_params={"campaign_id": campaign_id},
+            query={"status": status, "outcome": outcome, "funnel_step": funnel_step},
             retry="read",
             request_options=request_options,
         )
         return response.text
+
+    def get_report(
+        self,
+        campaign_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> CampaignReport:
+        """
+        What a campaign's calls reached (by result, by which call to the contact it was,
+        by the hour it started) and what came of its contacts: the ones a person
+        answered by the outcome their last such call was sorted into, the others by
+        whether they were called and by status.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "GET",
+            "/v1/agent/campaigns/{campaign_id}/report",
+            path_params={"campaign_id": campaign_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, CampaignReport)
+
+    def rejudge_outcomes(
+        self,
+        campaign_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> CampaignOutcomesOutdated:
+        """
+        Sort the campaign's earlier calls again under its outcomes as they are now, and
+        charge for each of them. These are the calls that kept their outcome when the
+        campaign's outcomes changed: `outcomes.outdated` of agents.campaigns.get_report
+        has their number and price beforehand.
+
+        Returns how many calls it sorts again in `calls` and what was charged for them
+        in `amount_usd`. With no such call, `calls` is 0 and nothing is charged. The
+        calls are sorted after the answer: the campaign's `outcomes_judging` is true
+        until that is done. Asked again for the same outcomes, it charges nothing more.
+        402 `insufficient_credit` when the balance does not cover it, 409
+        `outcomes_changed` when the outcomes changed while it ran, 503
+        `billing_maintenance` while billing is under maintenance: nothing is charged
+        then.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = self._client.send(
+            "POST",
+            "/v1/agent/campaigns/{campaign_id}/outcomes/rejudge",
+            path_params={"campaign_id": campaign_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, CampaignOutcomesOutdated)
 
 
 class AsyncAgentsCampaignsClient:
@@ -390,6 +504,8 @@ class AsyncAgentsCampaignsClient:
         default_dynamic_variables: Optional[
             Mapping[str, Union[str, int, float, bool]]
         ] = OMIT,
+        outcomes: Optional[CampaignOutcomesInputParam] = OMIT,
+        contact_fields: Optional[Sequence[str]] = OMIT,
         idempotency_key: Optional[str] = None,
         request_options: Optional[RequestOptions] = None,
     ) -> Campaign:
@@ -406,6 +522,15 @@ class AsyncAgentsCampaignsClient:
                 day and 3 days. An empty list: no redial.
             max_concurrency: Calls of this campaign in progress at once. Omitted:
                 half of the team's lines.
+            outcomes: Omitted: none, and no call is sorted. The campaign returned
+                has the `id` of each outcome. In a later agents.campaigns.update, send
+                each existing outcome back with its `id`: one without an `id` becomes a
+                new outcome, the contacts already sorted under the old one fall to
+                `other`, and sorting them again is a paid
+                agents.campaigns.rejudge_outcomes.
+            contact_fields: Up to two fields of the agent's post-call analysis that
+                the contact list returns for each contact, from its last call a person
+                answered.
             idempotency_key: Your own key for this request. For 24 hours, the same
                 key with the same body returns what the first request created instead of
                 acting again; with a changed body it is refused (422, reason
@@ -429,6 +554,8 @@ class AsyncAgentsCampaignsClient:
                 "max_concurrency": max_concurrency,
                 "voicemail_message_on": voicemail_message_on,
                 "default_dynamic_variables": default_dynamic_variables,
+                "outcomes": outcomes,
+                "contact_fields": contact_fields,
             },
             retry="idempotency",
             idempotency_key=idempotency_key,
@@ -475,15 +602,27 @@ class AsyncAgentsCampaignsClient:
         default_dynamic_variables: Optional[
             Mapping[str, Union[str, int, float, bool]]
         ] = OMIT,
+        outcomes: Optional[CampaignOutcomesInputParam] = OMIT,
+        contact_fields: Optional[Sequence[str]] = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> Campaign:
         """
         Change the fields sent. A draft takes any of them. A scheduled, running or
         completed campaign takes `name`, `max_concurrency`, `voicemail_message_on` and
         `calling_hours.excluded_dates`. A paused one also takes `agent_id`,
-        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`.
+        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`. `outcomes`
+        and `contact_fields` can change in every status.
 
         Args:
+            outcomes: Replaced whole. Send each existing outcome back with its `id`:
+                one without an `id` becomes a new outcome, also under the same name, and
+                the contacts already sorted under the old one fall to `other`. Sorting
+                them again is a paid agents.campaigns.rejudge_outcomes. Calls answered
+                before the change that were never sorted are sorted now, as far as their
+                content is still kept.
+            contact_fields: Replaced whole. Up to two fields of the agent's
+                post-call analysis that the contact list returns for each contact, from
+                its last call a person answered.
             request_options: Request-level overrides
         """
         response = await self._client.send(
@@ -501,6 +640,8 @@ class AsyncAgentsCampaignsClient:
                 "max_concurrency": max_concurrency,
                 "voicemail_message_on": voicemail_message_on,
                 "default_dynamic_variables": default_dynamic_variables,
+                "outcomes": outcomes,
+                "contact_fields": contact_fields,
             },
             retry="never",
             request_options=request_options,
@@ -620,21 +761,101 @@ class AsyncAgentsCampaignsClient:
         self,
         campaign_id: str,
         *,
+        status: Union[
+            Literal[
+                "pending",
+                "in_progress",
+                "reached",
+                "not_reached",
+                "do_not_call",
+                "invalid",
+                "removed",
+                "canceled",
+            ],
+            str,
+        ] = OMIT,
+        outcome: str = OMIT,
+        funnel_step: str = OMIT,
         request_options: Optional[RequestOptions] = None,
     ) -> str:
         """
-        Every contact as a CSV row: its number, status, calls and next call, its own
-        variables as `var.` columns, and the post-call analysis of its last answered
-        call.
+        A CSV row per contact, every contact or the ones `status`, `outcome` and
+        `funnel_step` narrow it to: its number, status, calls, next call and outcome,
+        its own variables as `var.` columns, and the post-call analysis of its last call
+        a person answered (else of its last answered call).
 
         Args:
+            outcome: The `id` of one of the campaign's outcomes, `other` or
+                `do_not_call`. A name matches nothing: the result has no contacts, and
+                there is no error.
+            funnel_step: The `id` of a funnel step: the contacts at that step or at
+                a later one of its funnel. A name matches nothing: the result has no
+                contacts, and there is no error.
             request_options: Request-level overrides
         """
         response = await self._client.send(
             "GET",
             "/v1/agent/campaigns/{campaign_id}/export",
             path_params={"campaign_id": campaign_id},
+            query={"status": status, "outcome": outcome, "funnel_step": funnel_step},
             retry="read",
             request_options=request_options,
         )
         return response.text
+
+    async def get_report(
+        self,
+        campaign_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> CampaignReport:
+        """
+        What a campaign's calls reached (by result, by which call to the contact it was,
+        by the hour it started) and what came of its contacts: the ones a person
+        answered by the outcome their last such call was sorted into, the others by
+        whether they were called and by status.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "GET",
+            "/v1/agent/campaigns/{campaign_id}/report",
+            path_params={"campaign_id": campaign_id},
+            retry="read",
+            request_options=request_options,
+        )
+        return parse(response, CampaignReport)
+
+    async def rejudge_outcomes(
+        self,
+        campaign_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> CampaignOutcomesOutdated:
+        """
+        Sort the campaign's earlier calls again under its outcomes as they are now, and
+        charge for each of them. These are the calls that kept their outcome when the
+        campaign's outcomes changed: `outcomes.outdated` of agents.campaigns.get_report
+        has their number and price beforehand.
+
+        Returns how many calls it sorts again in `calls` and what was charged for them
+        in `amount_usd`. With no such call, `calls` is 0 and nothing is charged. The
+        calls are sorted after the answer: the campaign's `outcomes_judging` is true
+        until that is done. Asked again for the same outcomes, it charges nothing more.
+        402 `insufficient_credit` when the balance does not cover it, 409
+        `outcomes_changed` when the outcomes changed while it ran, 503
+        `billing_maintenance` while billing is under maintenance: nothing is charged
+        then.
+
+        Args:
+            request_options: Request-level overrides
+        """
+        response = await self._client.send(
+            "POST",
+            "/v1/agent/campaigns/{campaign_id}/outcomes/rejudge",
+            path_params={"campaign_id": campaign_id},
+            retry="never",
+            request_options=request_options,
+        )
+        return parse(response, CampaignOutcomesOutdated)

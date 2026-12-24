@@ -102,7 +102,7 @@ def test_every_write_has_its_own_tag() -> None:
         for name, *rest in (w[1:] for w in writes if w[1].startswith("Async"))
     )
     assert sync == async_
-    assert len(sync) == 79
+    assert len(sync) == 80
 
 
 def test_the_tags_match_the_tested_table() -> None:
@@ -112,9 +112,9 @@ def test_the_tags_match_the_tested_table() -> None:
         "billed": 3,
         "keyed": 2,
         "create": 7,
-        "update": 16,
+        "update": 15,
         "delete": 11,
-        "other": 39,
+        "other": 41,
     }
 
 
@@ -123,12 +123,13 @@ def test_the_campaign_and_do_not_call_tags() -> None:
     c = "/v1/agent/campaigns/{campaign_id}"
     assert {k: v.kind for k, v in LOST.items() if "campaigns" in k[1]} == {
         ("POST", "/v1/agent/campaigns"): "keyed",
-        ("PATCH", c): "update",
+        ("PATCH", c): "other",
         ("DELETE", c): "delete",
         ("POST", f"{c}/start"): "update",
         ("POST", f"{c}/pause"): "other",
         ("POST", f"{c}/resume"): "other",
         ("POST", f"{c}/stop"): "other",
+        ("POST", f"{c}/outcomes/rejudge"): "other",
         ("POST", f"{c}/contacts"): "update",
         ("DELETE", f"{c}/contacts"): "other",
         ("DELETE", f"{c}/contacts/{{contact_id}}"): "other",
@@ -262,6 +263,23 @@ CASES: dict[str, tuple[Callable[[Any], Any], str]] = {
         (
             "The API may have processed POST /v1/agent/knowledge-folders: check "
             "before you send it again."
+        ),
+    ),
+    "other (a campaign update can make its outcomes new again)": (
+        lambda c: c.agents.campaigns.update(
+            "c", outcomes={"others": [{"name": "Booked"}]}
+        ),
+        (
+            "The API may have processed PATCH /v1/agent/campaigns/{campaign_id}: "
+            "check before you send it again."
+        ),
+    ),
+    "other (a rejudge may have started, and charged)": (
+        lambda c: c.agents.campaigns.rejudge_outcomes("c"),
+        (
+            "The API may have processed POST "
+            "/v1/agent/campaigns/{campaign_id}/outcomes/rejudge: check before you "
+            "send it again."
         ),
     ),
     "other (client.request on a create)": (
