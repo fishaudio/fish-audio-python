@@ -827,14 +827,14 @@ print(f"{report.answered} of {report.called} contacts answered")
 for funnel in report.outcomes.funnels:
     for step in funnel.steps:
         print(step.name, step.contacts)
-        # The filters take the id. A name finds nothing, without an error.
+        # The filters take the id. A name matches nothing, and there is no error.
         for contact in campaigns.contacts.list(campaign_id, funnel_step=step.id):
             print("  ", contact.to_number)
 ```
 
-**Filter by id, not by name.** `outcome` and `funnel_step` of `campaigns.contacts.list` and `campaigns.export` take the `id` of an outcome (`outcome` also takes `other` and `do_not_call`). `outcome="Booked"` is not an error: the list is empty, and the CSV has no contacts.
+**Filter by id, not by name.** In `campaigns.contacts.list` and `campaigns.export`, `outcome` is the `id` of one of the campaign's outcomes, `other` or `do_not_call`, and `funnel_step` is the `id` of a funnel step: the contacts at that step or at a later one of its funnel. A name matches nothing: the result has no contacts, and there is no error.
 
-**To change outcomes, send them back with their ids.** `update` replaces `outcomes` whole. Read them, change what you want, and send all of them:
+**Send each existing outcome back with its `id`.** `outcomes` is replaced whole, so read them, change what you want, and send all of them:
 
 <!-- example: skip changes the outcomes of a campaign -->
 ```python
@@ -850,9 +850,9 @@ outcomes["others"].append({"name": "Call later"})  # a new one has no id
 campaigns.update(campaign_id, outcomes=outcomes)
 ```
 
-An outcome sent without its `id` is a new one, also when its name is the same. The contacts sorted into the old one then count as `other`, and only a rejudge, which is charged, sorts their calls again. `outcomes={}` removes all outcomes; `None` changes nothing.
+One without an `id` becomes a new outcome, also under the same name, and the contacts already sorted under the old one fall to `other`. Sorting them again is a paid `campaigns.rejudge_outcomes`. `outcomes={}` removes all outcomes; `None` changes nothing.
 
-After a change, `update` sorts the earlier calls that were never sorted, at no charge. A call that was sorted keeps its outcome until you call `rejudge_outcomes`, which sorts it again and is charged per call:
+Calls answered before the change that were never sorted are sorted now, at no charge, as far as their content is still kept. To sort the others again under the new outcomes, call `campaigns.rejudge_outcomes`, which charges for each of them:
 
 <!-- example: skip a rejudge is charged -->
 ```python
@@ -870,7 +870,7 @@ if outdated.calls and input("Sort them again? [y/N] ") == "y":
     print(f"Charged ${charged.amount_usd} for {charged.calls} calls")
 ```
 
-It returns before the calls are sorted: the counts move while `campaigns.get(campaign_id).outcomes_judging` is true. If the connection breaks or times out, the rejudge may have started. Do not change the outcomes, and call it again if you are not sure: the same outcomes are charged once. The second answer has 0 calls, or repeats the first charge when the two overlap.
+It returns before the calls are sorted: the counts move while `campaigns.get(campaign_id).outcomes_judging` is true. If the connection breaks or times out, the rejudge may have started. If you are not sure, call it again before you change the outcomes: asked again for the same outcomes, it charges nothing more. The second answer has 0 calls, or repeats the first charge when the two overlap.
 
 #### Good to know
 

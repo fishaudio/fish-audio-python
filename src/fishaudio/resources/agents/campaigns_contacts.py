@@ -57,10 +57,12 @@ class AgentsCampaignsContactsClient:
 
         Args:
             to_number: A whole number in E.164 or its first digits.
-            outcome: The id of one of the campaign's outcomes, `other` or
-                `do_not_call`.
-            funnel_step: The id of a funnel step: the contacts at that step or at a
-                later one of its funnel.
+            outcome: The `id` of one of the campaign's outcomes, `other` or
+                `do_not_call`. A name matches nothing: the result has no contacts, and
+                there is no error.
+            funnel_step: The `id` of a funnel step: the contacts at that step or at
+                a later one of its funnel. A name matches nothing: the result has no
+                contacts, and there is no error.
             cursor: `next_cursor` of the page before.
             request_options: Request-level overrides
         """
@@ -208,10 +210,12 @@ class AsyncAgentsCampaignsContactsClient:
 
         Args:
             to_number: A whole number in E.164 or its first digits.
-            outcome: The id of one of the campaign's outcomes, `other` or
-                `do_not_call`.
-            funnel_step: The id of a funnel step: the contacts at that step or at a
-                later one of its funnel.
+            outcome: The `id` of one of the campaign's outcomes, `other` or
+                `do_not_call`. A name matches nothing: the result has no contacts, and
+                there is no error.
+            funnel_step: The `id` of a funnel step: the contacts at that step or at
+                a later one of its funnel. A name matches nothing: the result has no
+                contacts, and there is no error.
             cursor: `next_cursor` of the page before.
             request_options: Request-level overrides
         """

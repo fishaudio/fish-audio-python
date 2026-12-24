@@ -106,9 +106,14 @@ class AgentsCampaignsClient:
                 day and 3 days. An empty list: no redial.
             max_concurrency: Calls of this campaign in progress at once. Omitted:
                 half of the team's lines.
-            outcomes: Omitted: none, and no call is sorted.
-            contact_fields: Fields of the agent's post-call analysis that the
-                contact list returns for each contact, from its last call a person
+            outcomes: Omitted: none, and no call is sorted. The campaign returned
+                has the `id` of each outcome. In a later agents.campaigns.update, send
+                each existing outcome back with its `id`: one without an `id` becomes a
+                new outcome, the contacts already sorted under the old one fall to
+                `other`, and sorting them again is a paid
+                agents.campaigns.rejudge_outcomes.
+            contact_fields: Up to two fields of the agent's post-call analysis that
+                the contact list returns for each contact, from its last call a person
                 answered.
             idempotency_key: Your own key for this request. For 24 hours, the same
                 key with the same body returns what the first request created instead of
@@ -189,13 +194,19 @@ class AgentsCampaignsClient:
         Change the fields sent. A draft takes any of them. A scheduled, running or
         completed campaign takes `name`, `max_concurrency`, `voicemail_message_on` and
         `calling_hours.excluded_dates`. A paused one also takes `agent_id`,
-        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`.
+        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`. `outcomes`
+        and `contact_fields` can change in every status.
 
         Args:
-            outcomes: Replaced whole. The calls answered before the change that were
-                never sorted are sorted now, as far as their content is still kept. A
-                call that was sorted keeps its outcome until you call
-                agents.campaigns.rejudge_outcomes.
+            outcomes: Replaced whole. Send each existing outcome back with its `id`:
+                one without an `id` becomes a new outcome, also under the same name, and
+                the contacts already sorted under the old one fall to `other`. Sorting
+                them again is a paid agents.campaigns.rejudge_outcomes. Calls answered
+                before the change that were never sorted are sorted now, as far as their
+                content is still kept.
+            contact_fields: Replaced whole. Up to two fields of the agent's
+                post-call analysis that the contact list returns for each contact, from
+                its last call a person answered.
             request_options: Request-level overrides
         """
         response = self._client.send(
@@ -358,10 +369,12 @@ class AgentsCampaignsClient:
         a person answered (else of its last answered call).
 
         Args:
-            outcome: The id of one of the campaign's outcomes, `other` or
-                `do_not_call`.
-            funnel_step: The id of a funnel step: the contacts at that step or at a
-                later one of its funnel.
+            outcome: The `id` of one of the campaign's outcomes, `other` or
+                `do_not_call`. A name matches nothing: the result has no contacts, and
+                there is no error.
+            funnel_step: The `id` of a funnel step: the contacts at that step or at
+                a later one of its funnel. A name matches nothing: the result has no
+                contacts, and there is no error.
             request_options: Request-level overrides
         """
         response = self._client.send(
@@ -415,7 +428,9 @@ class AgentsCampaignsClient:
         calls are sorted after the answer: the campaign's `outcomes_judging` is true
         until that is done. Asked again for the same outcomes, it charges nothing more.
         402 `insufficient_credit` when the balance does not cover it, 409
-        `outcomes_changed` when the outcomes changed while it ran, with nothing charged.
+        `outcomes_changed` when the outcomes changed while it ran, 503
+        `billing_maintenance` while billing is under maintenance: nothing is charged
+        then.
 
         Args:
             request_options: Request-level overrides
@@ -507,9 +522,14 @@ class AsyncAgentsCampaignsClient:
                 day and 3 days. An empty list: no redial.
             max_concurrency: Calls of this campaign in progress at once. Omitted:
                 half of the team's lines.
-            outcomes: Omitted: none, and no call is sorted.
-            contact_fields: Fields of the agent's post-call analysis that the
-                contact list returns for each contact, from its last call a person
+            outcomes: Omitted: none, and no call is sorted. The campaign returned
+                has the `id` of each outcome. In a later agents.campaigns.update, send
+                each existing outcome back with its `id`: one without an `id` becomes a
+                new outcome, the contacts already sorted under the old one fall to
+                `other`, and sorting them again is a paid
+                agents.campaigns.rejudge_outcomes.
+            contact_fields: Up to two fields of the agent's post-call analysis that
+                the contact list returns for each contact, from its last call a person
                 answered.
             idempotency_key: Your own key for this request. For 24 hours, the same
                 key with the same body returns what the first request created instead of
@@ -590,13 +610,19 @@ class AsyncAgentsCampaignsClient:
         Change the fields sent. A draft takes any of them. A scheduled, running or
         completed campaign takes `name`, `max_concurrency`, `voicemail_message_on` and
         `calling_hours.excluded_dates`. A paused one also takes `agent_id`,
-        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`.
+        `phone_number_ids`, `calling_hours` and `default_dynamic_variables`. `outcomes`
+        and `contact_fields` can change in every status.
 
         Args:
-            outcomes: Replaced whole. The calls answered before the change that were
-                never sorted are sorted now, as far as their content is still kept. A
-                call that was sorted keeps its outcome until you call
-                agents.campaigns.rejudge_outcomes.
+            outcomes: Replaced whole. Send each existing outcome back with its `id`:
+                one without an `id` becomes a new outcome, also under the same name, and
+                the contacts already sorted under the old one fall to `other`. Sorting
+                them again is a paid agents.campaigns.rejudge_outcomes. Calls answered
+                before the change that were never sorted are sorted now, as far as their
+                content is still kept.
+            contact_fields: Replaced whole. Up to two fields of the agent's
+                post-call analysis that the contact list returns for each contact, from
+                its last call a person answered.
             request_options: Request-level overrides
         """
         response = await self._client.send(
@@ -759,10 +785,12 @@ class AsyncAgentsCampaignsClient:
         a person answered (else of its last answered call).
 
         Args:
-            outcome: The id of one of the campaign's outcomes, `other` or
-                `do_not_call`.
-            funnel_step: The id of a funnel step: the contacts at that step or at a
-                later one of its funnel.
+            outcome: The `id` of one of the campaign's outcomes, `other` or
+                `do_not_call`. A name matches nothing: the result has no contacts, and
+                there is no error.
+            funnel_step: The `id` of a funnel step: the contacts at that step or at
+                a later one of its funnel. A name matches nothing: the result has no
+                contacts, and there is no error.
             request_options: Request-level overrides
         """
         response = await self._client.send(
@@ -816,7 +844,9 @@ class AsyncAgentsCampaignsClient:
         calls are sorted after the answer: the campaign's `outcomes_judging` is true
         until that is done. Asked again for the same outcomes, it charges nothing more.
         402 `insufficient_credit` when the balance does not cover it, 409
-        `outcomes_changed` when the outcomes changed while it ran, with nothing charged.
+        `outcomes_changed` when the outcomes changed while it ran, 503
+        `billing_maintenance` while billing is under maintenance: nothing is charged
+        then.
 
         Args:
             request_options: Request-level overrides

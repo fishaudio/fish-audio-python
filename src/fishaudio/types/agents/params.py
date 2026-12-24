@@ -1653,18 +1653,19 @@ class CampaignOutcomeInputParam(TypedDict, total=False):
     it. An outcome sent without an id of this campaign is a new one.
     """
     name: Required[str]
+    """Up to 40 characters, different for each outcome of the campaign."""
     prompt: str
     """
-    When a call counts for this outcome, in your own words. Empty: the outcome is read
-    from its name.
+    When a call counts for this outcome, in your own words, in up to 500
+    characters. Empty: the outcome is read from its name.
     """
 
 
 class CampaignFunnelInputParam(TypedDict, total=False):
     steps: Required[Sequence[CampaignOutcomeInputParam]]
     """
-    The steps a contact goes through, first step first. A contact at a later step counts
-    for the earlier ones too.
+    One to three steps a contact goes through, first step first. A contact at a later
+    step counts for the earlier ones too.
     """
 
 
@@ -1677,11 +1678,11 @@ class CampaignOutcomesInputParam(TypedDict, total=False):
 
     funnels: Sequence[CampaignFunnelInputParam]
     """
-    The most important first: a call that fits steps of two funnels counts for the one
-    listed first.
+    Up to three, the most important first: a call that fits steps of two funnels counts
+    for the one listed first.
     """
     others: Sequence[CampaignOutcomeInputParam]
-    """Outcomes that are no step of a funnel."""
+    """Up to ten outcomes that are no step of a funnel."""
 
 
 class CampaignRetryParam(TypedDict, total=False):
