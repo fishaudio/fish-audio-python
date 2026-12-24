@@ -1260,23 +1260,22 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
     }
 
 
+_ONE_PER_VOICE = frozenset({"texts", "voice_design_signatures"})
+"""The form fields the API pairs with the voices by position."""
+
+
 def _form_fields(form: Mapping[str, Any]) -> dict[str, Any]:
     """``form`` without what is not given. A form has no null, so None is not
-    sent, in a list either: httpx would send it as an empty value."""
-    return {
-        name: [item for item in value if item is not None]
-        if isinstance(value, (list, tuple))
-        else value
-        for name, value in _given(form, none=False).items()
-    }
-
-
-def _voice_texts(texts: Any) -> Any:
-    """The ``texts`` of a new voice with a blank text for None: the API pairs
-    them with the voices by position and refuses a list of another length."""
-    if isinstance(texts, (list, tuple)):
-        return ["" if text is None else text for text in texts]
-    return texts or []
+    sent, in a list either; in a list with one item per voice it is sent blank,
+    so that the others keep their places."""
+    fields = _given(form, none=False)
+    for name, value in fields.items():
+        if isinstance(value, (list, tuple)):
+            if name in _ONE_PER_VOICE:
+                fields[name] = ["" if item is None else item for item in value]
+            else:
+                fields[name] = [item for item in value if item is not None]
+    return fields
 
 
 Only = Mapping[str, Sequence[str]]

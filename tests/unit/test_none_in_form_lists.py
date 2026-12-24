@@ -1,7 +1,7 @@
 """A ``None`` inside a list of a form is not sent, with a file as without one.
 
-``texts`` of a new voice is the exception: the API wants one text per voice and
-refuses a shorter list, so a ``None`` there keeps its place as a blank text.
+``texts`` and ``voice_design_signatures`` are the exception: they have one item
+per voice, in the same order, so a ``None`` there keeps its place as a blank.
 
 The tests run the real clients against a local HTTP server and read the bytes
 it received.
@@ -92,13 +92,44 @@ def test_none_in_the_tags_of_an_update_without_a_cover_is_left_out(kind):
     assert sent == [("tags", "a"), ("tags", "b")]
 
 
+TWO_VOICES = {"title": "t", "voices": [b"x", b"y"]}
+
+# voices.create() has no parameter for voice_design_signatures.
+BY_POSITION = {
+    "texts, named": (
+        "texts",
+        lambda c: c.voices.create(**TWO_VOICES, texts=[None, "two"]),
+    ),
+    **{
+        f"{name}, {route}": (name, call(name))
+        for name in ("texts", "voice_design_signatures")
+        for route, call in {
+            "additional fields": lambda name: (
+                lambda c: c.voices.create(
+                    **TWO_VOICES,
+                    request_options=RequestOptions(
+                        additional_body_params={name: [None, "two"]}
+                    ),
+                )
+            ),
+            "request with a file": lambda name: (
+                lambda c: c.request(
+                    "POST", "/model", form={name: [None, "two"]}, files={"voices": FILE}
+                )
+            ),
+            "request without a file": lambda name: (
+                lambda c: c.request("POST", "/model", form={name: [None, "two"]})
+            ),
+        }.items()
+    },
+}
+
+
 @pytest.mark.parametrize("kind", KINDS)
-def test_none_in_texts_keeps_its_place(kind):
-    request = _received(
-        kind,
-        lambda c: c.voices.create(title="t", voices=[b"x", b"y"], texts=[None, "two"]),
-    )
-    assert _values(request, "texts") == ["", "two"]
+@pytest.mark.parametrize("case", BY_POSITION)
+def test_none_in_a_list_with_one_item_per_voice_keeps_its_place(kind, case):
+    name, call = BY_POSITION[case]
+    assert _values(_received(kind, call), name) == ["", "two"]
 
 
 def _legacy(call):
