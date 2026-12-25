@@ -682,8 +682,11 @@ async def _in_turn(
     lock: asyncio.Lock, step: Callable[[], Coroutine[Any, Any, _T]]
 ) -> _T:
     """Run ``step`` with the lock held, in the order of the calls. A call that
-    is cancelled while it waits for its turn does nothing; once its turn has
-    begun, the step runs to the end and only then is the lock released."""
+    is cancelled before or while it waits for its turn does nothing; once its
+    turn has begun, the step runs to the end and only then is the lock released."""
+    # A cancel or a timeout that is already due lands here. Taking a free lock
+    # does not give way to the event loop, so it would come after the send.
+    await asyncio.sleep(0)
     await lock.acquire()
     task = asyncio.ensure_future(step())
     # Not in the task: one cancelled before its first step (asyncio.run() ends

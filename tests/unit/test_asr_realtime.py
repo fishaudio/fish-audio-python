@@ -2029,8 +2029,9 @@ class TestAsyncSession:
         assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
 
     async def test_a_call_cancelled_before_its_turn_sends_nothing(self):
-        """A retry after a timeout must not arrive twice, and a call that was
-        cancelled while it wrote keeps its turn until the write is over."""
+        """A retry must not arrive twice when the timeout came before the call's
+        turn, and a call that was cancelled while it wrote keeps its turn until
+        the write is over."""
 
         def script(conn):
             conn.recv()
@@ -2067,6 +2068,36 @@ class TestAsyncSession:
             assert [event.type async for event in stream] == ["session_done"]
             conn = await astop(server)
         assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
+
+    async def test_a_call_that_is_already_cancelled_sends_nothing(self):
+        """As with a deadline that passed before the call: the line is free, but
+        the cancel comes first."""
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("finalize")
+            conn.send(SESSION_DONE)
+            conn.close(1000)
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+
+            async def too_late():
+                asyncio.current_task().cancel()
+                await stream.agent_speaking(True)
+
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.create_task(too_late())
+            await stream.finalize()
+            assert [event.type async for event in stream] == ["session_done"]
+            conn = await astop(server)
+        assert [m["type"] for m in conn.received[1:]] == ["finalize"]
 
     async def test_a_turn_cancelled_before_it_starts_passes_the_turn_on(self):
         """asyncio.run() ends by cancelling every task, also one that has not
