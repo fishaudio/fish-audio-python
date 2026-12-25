@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Literal
 
 import ormsgpack
 
-from fishaudio.core.client_wrapper import _fill_path, _form_fields
+from fishaudio.core.client_wrapper import _fill_path, _form_fields, _query_params
 
 from .io import (
     G,
@@ -77,7 +77,7 @@ class Session(RemoteCall):
         response = yield Request(
             method="GET",
             url="/model",
-            params=filter_none(
+            params=_query_params(
                 {
                     "page_size": page_size,
                     "page_number": page_number,
