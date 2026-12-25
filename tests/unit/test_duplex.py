@@ -2443,9 +2443,11 @@ class TestAsyncDuplex(_DuplexTests):
                 await write(data)
 
             transport.write = yielding_write
-            for call in (
-                stream.pause_listening(),
-                stream.reply_text("r1", "Hi", for_="u1"),
+            wire = stream._link.wire
+            for call, paused in (
+                (stream.pause_listening(), True),
+                (stream.reply_text("r1", "Hi", for_="u1"), True),
+                (stream.resume_listening(), False),
             ):
                 begun.clear()
                 go_on.clear()
@@ -2454,8 +2456,11 @@ class TestAsyncDuplex(_DuplexTests):
                 task.cancel()
                 done, _ = await asyncio.wait({task}, timeout=1)
                 assert done and task.cancelled()
+                with pytest.raises(asyncio.TimeoutError):  # not its turn: not sent
+                    await asyncio.wait_for(stream.cancel_reply("r0"), 0.05)
                 go_on.set()
                 await asyncio.sleep(0.05)
+                assert wire.paused is paused
             await stream.reply_text("r1", "there", for_="u1")
             await stream.cancel_reply("r1")
 
@@ -2463,11 +2468,11 @@ class TestAsyncDuplex(_DuplexTests):
             stream = self.converse(client, Source(Wait()), silence_fill=False)
             self.d.next(stream)
             self.d.run(cancel_while_writing(stream))
-            assert stream._link.wire.paused
             assert self.read_all(stream)[1] is None
             conn = server.stop()
-        pause, first, second, _ = conn.received[1:]
+        pause, first, resume, second, _ = conn.received[1:]
         assert pause == {"type": "listen.pause"}
+        assert resume == {"type": "listen.resume"}
         assert (first["text"], first["for"]) == ("Hi", "u1")
         assert second["text"] == "there" and "for" not in second
 

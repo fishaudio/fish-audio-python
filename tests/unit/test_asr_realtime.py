@@ -2027,6 +2027,46 @@ class TestAsyncSession:
             conn = await astop(server)
         assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
 
+    async def test_a_call_cancelled_before_its_turn_sends_nothing(self):
+        """A retry after a timeout must not arrive twice, and a call that was
+        cancelled while it wrote keeps its turn until the write is over."""
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("finalize")
+            conn.send(SESSION_DONE)
+            conn.close(1000)
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+            transport = stream._link._ws.stream
+            write = transport.write
+            begun, go_on = asyncio.Event(), asyncio.Event()
+
+            async def yielding_write(data):
+                begun.set()
+                await go_on.wait()
+                await write(data)
+
+            transport.write = yielding_write
+            writing = asyncio.create_task(stream.agent_speaking(True))
+            await asyncio.wait_for(begun.wait(), 5)
+            writing.cancel()
+            for _ in range(3):
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(stream.keepalive(), 0.05)
+            go_on.set()
+            await stream.finalize()
+            assert [event.type async for event in stream] == ["session_done"]
+            conn = await astop(server)
+        assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
+
     async def test_aclose_interrupts_a_blocked_write(self):
         release = threading.Event()
         sent = []
