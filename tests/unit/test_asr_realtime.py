@@ -2411,6 +2411,66 @@ class TestAsyncSession:
             clean.set()
             await asyncio.wait({read})
 
+    def test_the_end_of_the_loop_cuts_a_long_cleanup(self, monkeypatch):
+        """Out of time, the source is told, and the rest of its cleanup runs."""
+        steps = []
+
+        @contextlib.asynccontextmanager
+        async def aconnect_ws(*args, **kwargs):
+            await asyncio.sleep(10)
+            yield
+
+        duplex = sys.modules["fishaudio.resources.duplex"]
+        monkeypatch.setattr(duplex, "aconnect_ws", aconnect_ws)
+        monkeypatch.setattr(duplex, "_SENDER_CLEANUP_SECONDS", 0.1)
+
+        async def audio():
+            try:
+                while True:
+                    yield CHUNK
+            finally:
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    steps.append("cut")
+                    raise
+                finally:
+                    steps.append("done")
+
+        async def main():
+            source = audio()
+            await source.__anext__()  # started, so closing it runs its cleanup
+            stream = AsyncFishAudio(api_key="test-key").duplex.converse(
+                source,
+                audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000),
+            )
+            read = asyncio.create_task(stream.__anext__())
+            await asyncio.sleep(0.05)
+            return stream, read
+
+        started = time.monotonic()
+        asyncio.run(main())
+        assert time.monotonic() - started < 3
+        assert steps == ["cut", "done"]
+
+    def test_a_session_collected_after_its_loop_closes_the_source(self):
+        closed = []
+
+        async def audio():
+            try:
+                while True:
+                    yield CHUNK
+            finally:
+                closed.append(True)
+
+        source = audio()
+        with contextlib.suppress(StopIteration):
+            source.__anext__().send(None)
+        stop = sys.modules["fishaudio.resources.duplex"]._astop_source(source)
+        with contextlib.suppress(StopIteration):
+            stop.send(None)
+        assert closed
+
     async def test_the_guard_passes_a_second_cancel_on(self):
         link = _AsyncLink()
         link.stop_requested = True

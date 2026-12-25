@@ -925,6 +925,11 @@ async def _astop_source(audio_stream: AsyncIterable[bytes]) -> None:
 
     A cancel does not cut its cleanup short, and is raised after it: the end of
     ``asyncio.run()`` can cancel the session more than once."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:  # the loop is closed, and the session is collected
+        await _astop_audio_stream(audio_stream)
+        return
     stop = asyncio.ensure_future(_astop_audio_stream(audio_stream))
     _keep(stop)
     stop.add_done_callback(_retrieve_exception)
@@ -936,6 +941,8 @@ async def _astop_source(audio_stream: AsyncIterable[bytes]) -> None:
         except asyncio.CancelledError as e:
             cancelled = e
     if cancelled is not None:
+        if stop.cancel():  # out of time, and the loop may end with the session
+            await asyncio.wait({stop}, timeout=_POLL_SECONDS)
         raise cancelled
     if stop.done():
         stop.result()
