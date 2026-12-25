@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import inspect
 import logging
 import queue
@@ -702,6 +703,8 @@ class _AsyncLink:
         self._ws: Optional[AsyncWebSocketSession] = None
         self._lock: Optional[asyncio.Lock] = None  # made in the session's loop
         self.handshake: Optional[httpx.Response] = None  # once connected
+        self.connecting = False
+        self.stop_requested = False  # the session is to end
 
     @property
     def headers(self) -> httpx.Headers:
@@ -714,6 +717,11 @@ class _AsyncLink:
 
     def close(self) -> None:
         self._ws = None
+
+    def check_stop(self) -> None:
+        """End the session if its cancel was lost (see ``_guard``)."""
+        if self.stop_requested:
+            raise asyncio.CancelledError
 
     async def send(self, data: bytes) -> None:
         ws, lock = self._ws, self._lock
@@ -807,9 +815,12 @@ async def _run_session(
     sender: Optional[asyncio.Task[None]] = None
     error: Optional[BaseException] = None
     try:
+        link.connecting = True
         async with connect() as ws:
+            link.connecting = False
             link.handshake = protocol.handshake = _handshake_response(ws)
             try:
+                link.check_stop()
                 try:
                     await _to_the_end(ws.send_bytes(config))
                 except LocalProtocolError:
@@ -821,6 +832,7 @@ async def _run_session(
                     ) from e
                 drain_until: Optional[float] = None
                 while True:
+                    link.check_stop()
                     failure = _failure(sender, link.handshake)
                     if failure and drain_until is None:
                         # One deadline for the whole drain: events that keep
@@ -901,6 +913,39 @@ async def _run_session(
     await events.put(_End(error))
 
 
+async def _guard(
+    link: _AsyncLink, session: Callable[[], Coroutine[Any, Any, None]]
+) -> None:
+    """Run the session in a task of its own, and end it when this one is cancelled.
+
+    One cancel is not enough for the session: AnyIO (seen with 4.4 and 4.11) can
+    take it for its own while it connects. The session would run on with the
+    caller's audio, and ``aclose()`` or the end of ``asyncio.run()`` would wait
+    for it. The wait here cannot lose a cancel.
+    """
+    task = asyncio.ensure_future(session())
+    del session  # it holds the stream, which must stay free to be collected
+    try:
+        await asyncio.wait({task})
+    except asyncio.CancelledError:
+        if link.stop_requested:
+            task.cancel()
+        # Else it was cancelled as well: asyncio.run() cancels every task. Another
+        # cancel now would cut short the session's cleanup.
+        link.stop_requested = True  # looked at once the session is connected
+        while not task.done():
+            try:
+                await asyncio.wait({task}, timeout=_POLL_SECONDS)
+            except asyncio.CancelledError:
+                task.cancel()
+            else:
+                if link.connecting:
+                    task.cancel()
+        _retrieve_exception(task)
+        raise
+    task.result()
+
+
 class _AsyncSessionStream(Generic[_EventT]):
     """The caller's side of an async realtime session: iteration from one task,
     and aclose(). ``_session`` runs the session in a task of its own and puts
@@ -947,7 +992,8 @@ class _AsyncSessionStream(Generic[_EventT]):
             raise StopAsyncIteration
         if self._events is None:
             self._events = asyncio.Queue[Union[_EventT, _End]](_EVENT_QUEUE_SIZE)
-            self._task = asyncio.create_task(self._session(self._events))
+            session = functools.partial(self._session, self._events)
+            self._task = asyncio.create_task(_guard(self._link, session))
         if self._reading:
             # Events have one order and one reader. Two reads waiting together
             # would be handed the same event, so refuse the second, as Python
@@ -1037,6 +1083,7 @@ class _AsyncSessionStream(Generic[_EventT]):
         self._closed_by_caller = True
         self._drop_getter()
         if self._task is not None:
+            self._link.stop_requested = True
             self._task.cancel()
             while not self._task.done():
                 # The caller has stopped reading: drop what is queued, so that
@@ -1055,6 +1102,7 @@ class _AsyncSessionStream(Generic[_EventT]):
             self._drop_getter()
         task = getattr(self, "_task", None)
         if task is not None and not task.done():
+            self._link.stop_requested = True
             # RuntimeError: the event loop is already closed
             with contextlib.suppress(RuntimeError):
                 task.cancel()

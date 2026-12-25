@@ -936,9 +936,12 @@ async def _run_session(
     error: Optional[BaseException] = None
     started = False
     try:
+        link.connecting = True
         async with connect() as ws:
+            link.connecting = False
             link.handshake = wire.handshake = _handshake_response(ws)
             try:
+                link.check_stop()
                 try:
                     await _to_the_end(ws.send_bytes(start))
                 except LocalProtocolError:
@@ -950,6 +953,7 @@ async def _run_session(
                 close_by: Optional[float] = None
                 late_reads = 0
                 while True:
+                    link.check_stop()
                     now = time.monotonic()
                     failure = _failure(sender, link.handshake)
                     if failure is not None and drain_until is None:
@@ -1055,6 +1059,7 @@ async def _run_session(
             )
         error = error or e
     finally:
+        link.connecting = False  # the guard must not cancel the cleanup below
         if sender is None:  # the sender never took the source: stop it here
             await _astop_audio_stream(audio_stream)
     await events.put(_End(error))

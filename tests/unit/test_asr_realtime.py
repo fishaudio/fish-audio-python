@@ -7,7 +7,9 @@ ordering of messages and how the connection is closed.
 
 import asyncio
 import contextlib
+import gc
 import inspect
+import sys
 import threading
 import time
 import warnings
@@ -15,7 +17,7 @@ from unittest.mock import patch
 
 import ormsgpack
 import pytest
-from httpx_ws import WebSocketNetworkError
+from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError
 
 from fishaudio import (
     APIError,
@@ -32,6 +34,8 @@ from fishaudio.resources.asr import _realtime_config
 from fishaudio.resources.asr_realtime import (
     ASRRealtimeStream,
     AsyncASRRealtimeStream,
+    _AsyncLink,
+    _guard,
     _in_turn,
     decode_event,
     encode_config,
@@ -57,9 +61,10 @@ from fishaudio.types import (
     ASRSessionDoneEvent,
     ASRSessionStartedEvent,
     ASRTurnDetection,
+    DuplexAudioConfig,
 )
 
-from .realtime_server import SESSION_STARTED, RealtimeServer
+from .realtime_server import SESSION_STARTED, ClientGone, RealtimeServer
 
 CHUNK = b"\x01\x00" * 320  # 20 ms of 16 kHz audio
 
@@ -2152,6 +2157,273 @@ class TestAsyncSession:
         assert ran == []
         await asyncio.wait_for(_in_turn(lock, step), 1)
         assert ran == ["step"]
+
+    @pytest.mark.parametrize("api", ["asr", "duplex"])
+    @pytest.mark.parametrize("lost", ["connecting", "reading"])
+    async def test_aclose_ends_a_session_whose_cancel_was_lost(
+        self, api, lost, monkeypatch
+    ):
+        """AnyIO can take the cancel for its own, for example while it
+        connects. The session must end all the same, not run on with the
+        caller's audio while aclose() waits for it."""
+        waiting = asyncio.Event()
+
+        async def lose_a_cancel():
+            if waiting.is_set():  # only the first one is lost
+                await asyncio.sleep(0.01)
+                return
+            waiting.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(10)
+
+        if lost == "connecting":
+            module = sys.modules[f"fishaudio.resources.{api}"]
+            connect = module.aconnect_ws
+
+            @contextlib.asynccontextmanager
+            async def aconnect_ws(*args, **kwargs):
+                async with connect(*args, **kwargs) as ws:
+                    await lose_a_cancel()
+                    yield ws
+
+            monkeypatch.setattr(module, "aconnect_ws", aconnect_ws)
+        else:
+
+            async def receive(ws, timeout=None):
+                await lose_a_cancel()
+                raise TimeoutError
+
+            monkeypatch.setattr(AsyncWebSocketSession, "receive", receive)
+
+        def script(conn):
+            with pytest.raises(ClientGone):
+                while True:
+                    conn.recv()
+
+        async def audio():
+            while True:
+                yield CHUNK
+                await asyncio.sleep(0.01)
+
+        async with aserving(script) as (server, client):
+            if api == "asr":
+                stream = client.asr.stream_websocket(audio())
+            else:
+                stream = client.duplex.converse(
+                    audio(),
+                    audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000),
+                )
+            read = asyncio.create_task(stream.__anext__())
+            await asyncio.wait_for(waiting.wait(), 5)
+            try:
+                await asyncio.wait_for(stream.aclose(), 3)
+            finally:
+                stream._task.cancel()  # do not leave it running if this fails
+            with pytest.raises(StopAsyncIteration):
+                await read
+            conn = await astop(server)
+        assert conn.close_code == 1000
+        assert len(conn.received) == (0 if lost == "connecting" else 1)
+
+    @pytest.mark.parametrize("api", ["asr", "duplex"])
+    async def test_aclose_cancels_again_while_connecting(self, api, monkeypatch):
+        """The first cancel is lost and the server never answers: aclose()
+        cancels again, but not while the audio stream cleans up (Duplex closes
+        it even if the session never opened)."""
+        waiting = asyncio.Event()
+        cleaned_up = False
+
+        @contextlib.asynccontextmanager
+        async def aconnect_ws(*args, **kwargs):
+            waiting.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(10)
+            await asyncio.sleep(10)
+            yield
+
+        monkeypatch.setattr(
+            sys.modules[f"fishaudio.resources.{api}"], "aconnect_ws", aconnect_ws
+        )
+
+        async def audio():
+            nonlocal cleaned_up
+            try:
+                while True:
+                    yield CHUNK
+            finally:
+                await asyncio.sleep(3 * asr_realtime._POLL_SECONDS)
+                cleaned_up = True
+
+        source = audio()
+        await source.__anext__()  # started, so closing it runs its cleanup
+        async with AsyncFishAudio(api_key="test-key") as client:
+            if api == "asr":
+                stream = client.asr.stream_websocket(source)
+            else:
+                stream = client.duplex.converse(
+                    source,
+                    audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000),
+                )
+            read = asyncio.create_task(stream.__anext__())
+            await asyncio.wait_for(waiting.wait(), 5)
+            try:
+                await asyncio.wait_for(stream.aclose(), 5)
+            finally:
+                stream._task.cancel()  # do not leave it running if this fails
+            with pytest.raises(StopAsyncIteration):
+                await read
+        assert cleaned_up or api == "asr"
+        await source.aclose()
+
+    async def test_the_end_of_the_loop_ends_a_session_whose_cancel_was_lost(
+        self, monkeypatch
+    ):
+        """asyncio.run() ends by cancelling every task once, then waits for them.
+        A session that nobody closed must end all the same."""
+        waiting = asyncio.Event()
+
+        @contextlib.asynccontextmanager
+        async def aconnect_ws(*args, **kwargs):
+            waiting.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(10)
+            await asyncio.sleep(10)
+            yield
+
+        monkeypatch.setattr(
+            sys.modules["fishaudio.resources.asr"], "aconnect_ws", aconnect_ws
+        )
+
+        async def audio():
+            yield CHUNK
+
+        before = asyncio.all_tasks()
+        async with AsyncFishAudio(api_key="test-key") as client:
+            stream = client.asr.stream_websocket(audio())
+            read = asyncio.create_task(stream.__anext__())
+            await asyncio.wait_for(waiting.wait(), 5)
+            tasks = asyncio.all_tasks() - before
+            for task in tasks:
+                task.cancel()
+            _, left = await asyncio.wait(tasks, timeout=3)
+            for task in left:
+                task.cancel()  # do not leave it running if this fails
+            assert not left
+            assert read.cancelled()
+
+    async def test_the_end_of_the_loop_lets_the_audio_stream_clean_up(
+        self, monkeypatch
+    ):
+        """asyncio.run() cancels the session and its guard: together they must
+        not cancel the session twice, which would cut the cleanup short."""
+        waiting = asyncio.Event()
+        cleaned_up = False
+
+        @contextlib.asynccontextmanager
+        async def aconnect_ws(*args, **kwargs):
+            waiting.set()
+            await asyncio.sleep(10)
+            yield
+
+        monkeypatch.setattr(
+            sys.modules["fishaudio.resources.duplex"], "aconnect_ws", aconnect_ws
+        )
+
+        async def audio():
+            nonlocal cleaned_up
+            try:
+                while True:
+                    yield CHUNK
+            finally:
+                await asyncio.sleep(0.05)
+                cleaned_up = True
+
+        source = audio()
+        await source.__anext__()  # started, so closing it runs its cleanup
+        before = asyncio.all_tasks()
+        async with AsyncFishAudio(api_key="test-key") as client:
+            stream = client.duplex.converse(
+                source,
+                audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000),
+            )
+            read = asyncio.create_task(stream.__anext__())
+            await asyncio.wait_for(waiting.wait(), 5)
+            # Not the read: cancelling it calls aclose(), a cancel of its own.
+            tasks = asyncio.all_tasks() - before - {read, stream._getter}
+            # The guard last: its cancel then finds the cleanup already begun.
+            for task in sorted(tasks, key=lambda task: task is stream._task):
+                task.cancel()
+            _, left = await asyncio.wait(tasks, timeout=3)
+            assert not left
+            with pytest.raises(WebSocketError):
+                await read
+        assert cleaned_up
+
+    async def test_the_guard_passes_a_second_cancel_on(self):
+        link = _AsyncLink()
+        link.stop_requested = True
+        started, cancels = asyncio.Event(), []
+
+        async def session():
+            started.set()
+            for _ in range(2):
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    cancels.append(1)
+
+        guard = asyncio.create_task(_guard(link, session))
+        await started.wait()
+        guard.cancel()
+        while len(cancels) < 1:
+            await asyncio.sleep(0)
+        guard.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(guard, 3)
+        assert len(cancels) == 2
+
+    async def test_a_cancelled_guard_does_not_raise_what_ended_the_session(self):
+        """A SystemExit in the session has already left the event loop: raised
+        again it would end asyncio.run()'s cleanup of the caller's tasks."""
+
+        class Exit(BaseException):
+            pass
+
+        link = _AsyncLink()
+        link.stop_requested = True
+        started = asyncio.Event()
+
+        async def session():
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                raise Exit
+
+        guard = asyncio.create_task(_guard(link, session))
+        await started.wait()
+        guard.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await guard
+
+    async def test_aclose_before_the_session_starts_is_quiet(self):
+        """No "coroutine was never awaited" for a session that never ran."""
+
+        async def audio():
+            yield CHUNK
+
+        async with AsyncFishAudio(api_key="test-key") as client:
+            stream = client.asr.stream_websocket(audio())
+            read = asyncio.create_task(stream.__anext__())
+            await asyncio.sleep(0)  # the read has made the session's task
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                await stream.aclose()  # before the task takes its first step
+                with pytest.raises(StopAsyncIteration):
+                    await read
+                del stream, read
+                gc.collect()
+        assert not [w for w in caught if "never awaited" in str(w.message)]
 
     async def test_aclose_interrupts_a_blocked_write(self):
         release = threading.Event()
