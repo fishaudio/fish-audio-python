@@ -705,7 +705,6 @@ class _AsyncLink:
         self.handshake: Optional[httpx.Response] = None  # once connected
         self.connecting = False
         self.stop_requested = False  # the session is to end
-        self.cleaning_up = False  # a cancel would cut the audio stream's cleanup
 
     @property
     def headers(self) -> httpx.Headers:
@@ -926,28 +925,22 @@ async def _guard(
     """
     task = asyncio.ensure_future(session())
     del session  # it holds the stream, which must stay free to be collected
-
-    def cancel() -> None:
-        # asyncio.run() cancels the session, this task and the reader, whose
-        # aclose() cancels again: all that must not cut the cleanup short.
-        if not link.cleaning_up:
-            task.cancel()
-
     try:
         await asyncio.wait({task})
     except asyncio.CancelledError:
         if link.stop_requested:
-            cancel()
-        # Else it was cancelled as well: asyncio.run() cancels every task.
+            task.cancel()
+        # Else it was cancelled as well: asyncio.run() cancels every task. Another
+        # cancel now would cut short the session's cleanup.
         link.stop_requested = True  # looked at once the session is connected
         while not task.done():
             try:
                 await asyncio.wait({task}, timeout=_POLL_SECONDS)
             except asyncio.CancelledError:
-                cancel()
+                task.cancel()
             else:
                 if link.connecting:
-                    cancel()
+                    task.cancel()
         _retrieve_exception(task)
         raise
     task.result()

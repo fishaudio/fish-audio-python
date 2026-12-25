@@ -16,6 +16,7 @@ import time
 import warnings
 from unittest.mock import patch
 
+import httpx
 import ormsgpack
 import pytest
 from httpx_ws import AsyncWebSocketSession, WebSocketNetworkError
@@ -2364,10 +2365,19 @@ class TestAsyncSession:
             assert read.cancelled()
         assert cleaned_up
 
-    @pytest.mark.parametrize("when", ["in the cleanup", "after the cleanup"])
-    async def test_a_dropped_stream_ends_though_its_queue_is_full(self, when):
-        """The end marker waits for room, which nobody makes any more."""
+    @pytest.mark.parametrize("end", ["aclose", "read", "drop"])
+    async def test_an_audio_stream_that_never_cleans_up_holds_nothing_up(
+        self, monkeypatch, end
+    ):
+        """The connection fails, and closing the source does not return."""
         cleaning, clean = asyncio.Event(), asyncio.Event()
+
+        def aconnect_ws(*args, **kwargs):
+            raise httpx.ConnectError("refused")
+
+        monkeypatch.setattr(
+            sys.modules["fishaudio.resources.duplex"], "aconnect_ws", aconnect_ws
+        )
 
         async def audio():
             try:
@@ -2379,31 +2389,27 @@ class TestAsyncSession:
 
         source = audio()
         await source.__anext__()  # started, so closing it runs its cleanup
-
-        def connect():
-            raise WebSocketError("no connection")
-
-        config = DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000)
         async with AsyncFishAudio(api_key="test-key") as client:
-            stream = client.duplex.converse(source, audio=config)
-            link = stream._link
-        events = asyncio.Queue(1)
-        events.put_nowait(None)
-        run = sys.modules["fishaudio.resources.duplex"]._run_session
-        guard = asyncio.create_task(
-            _guard(link, lambda: run(link, events, connect, b"", source, False))
-        )
-        await asyncio.wait_for(cleaning.wait(), 5)
-        if when == "after the cleanup":
+            stream = client.duplex.converse(
+                source,
+                audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000),
+            )
+            read = asyncio.create_task(stream.__anext__())
+            await asyncio.wait_for(cleaning.wait(), 5)
+            session = stream._task
+            if end == "aclose":
+                await asyncio.wait_for(stream.aclose(), 3)
+                with pytest.raises(StopAsyncIteration):
+                    await read
+            elif end == "drop":
+                stream.__del__()
+            _, left = await asyncio.wait({session}, timeout=3)
+            assert not left
+            if end == "read":
+                with pytest.raises(httpx.ConnectError):
+                    await read
             clean.set()
-            await asyncio.sleep(0.05)  # it waits for room in the queue
-            assert not guard.done()
-        link.stop_requested = True  # as __del__ does
-        guard.cancel()
-        await asyncio.sleep(0)
-        clean.set()
-        _, left = await asyncio.wait({guard}, timeout=3)
-        assert not left
+            await asyncio.wait({read})
 
     async def test_the_guard_passes_a_second_cancel_on(self):
         link = _AsyncLink()

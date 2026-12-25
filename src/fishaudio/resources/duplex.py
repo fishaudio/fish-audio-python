@@ -77,7 +77,7 @@ from fishaudio.resources.asr_realtime import (
     _SyncSessionStream,
     _to_the_end,
 )
-from fishaudio.resources.realtime import _connection_lost
+from fishaudio.resources.realtime import _connection_lost, _keep
 from fishaudio.types.duplex import (
     DuplexAgentSpeechEvent,
     DuplexAudioConfig,
@@ -920,6 +920,27 @@ async def _afill_silence(link: _AsyncDuplexLink) -> None:
         await link.fill()
 
 
+async def _astop_source(audio_stream: AsyncIterable[bytes]) -> None:
+    """Close a source no sender took, for at most ``_SENDER_CLEANUP_SECONDS``.
+
+    A cancel does not cut its cleanup short, and is raised after it: the end of
+    ``asyncio.run()`` can cancel the session more than once."""
+    stop = asyncio.ensure_future(_astop_audio_stream(audio_stream))
+    _keep(stop)
+    stop.add_done_callback(_retrieve_exception)
+    stop_by = time.monotonic() + _SENDER_CLEANUP_SECONDS
+    cancelled: Optional[asyncio.CancelledError] = None
+    while not stop.done() and (left := stop_by - time.monotonic()) > 0:
+        try:
+            await asyncio.wait({stop}, timeout=left)
+        except asyncio.CancelledError as e:
+            cancelled = e
+    if cancelled is not None:
+        raise cancelled
+    if stop.done():
+        stop.result()
+
+
 async def _run_session(
     link: _AsyncDuplexLink,
     events: asyncio.Queue[Union[DuplexEvent, _End]],
@@ -1059,12 +1080,9 @@ async def _run_session(
             )
         error = error or e
     finally:
+        link.connecting = False
         if sender is None:  # the sender never took the source: stop it here
-            link.cleaning_up = True
-            await _astop_audio_stream(audio_stream)
-            link.cleaning_up = False
-    if link.stop_requested:
-        return  # nobody reads any more, and the queue may have no room
+            await _astop_source(audio_stream)
     await events.put(_End(error))
 
 
