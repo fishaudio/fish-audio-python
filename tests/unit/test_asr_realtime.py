@@ -2069,6 +2069,39 @@ class TestAsyncSession:
             conn = await astop(server)
         assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
 
+    async def test_a_call_whose_session_closes_before_its_turn_fails(self):
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            time.sleep(1)  # nothing arrives: the write is held back
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (_server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+            transport = stream._link._ws.stream
+            write = transport.write
+            begun, go_on = asyncio.Event(), asyncio.Event()
+
+            async def yielding_write(data):
+                begun.set()
+                await go_on.wait()
+                await write(data)
+
+            transport.write = yielding_write
+            writing = asyncio.create_task(stream.agent_speaking(True))
+            await asyncio.wait_for(begun.wait(), 5)
+            waiting = asyncio.create_task(stream.finalize())
+            await asyncio.sleep(0.01)
+            await asyncio.wait_for(stream.aclose(), 5)
+            go_on.set()
+            for call in (writing, waiting):
+                with pytest.raises(WebSocketError, match="Failed to send"):
+                    await asyncio.wait_for(call, 5)
+
     async def test_a_call_that_is_already_cancelled_sends_nothing(self):
         """As with a deadline that passed before the call: the line is free, but
         the cancel comes first."""
