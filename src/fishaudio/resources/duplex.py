@@ -1059,9 +1059,12 @@ async def _run_session(
             )
         error = error or e
     finally:
-        link.connecting = False  # the guard must not cancel the cleanup below
         if sender is None:  # the sender never took the source: stop it here
+            link.cleaning_up = True
             await _astop_audio_stream(audio_stream)
+            link.cleaning_up = False
+    if link.stop_requested:
+        return  # nobody reads any more, and the queue may have no room
     await events.put(_End(error))
 
 

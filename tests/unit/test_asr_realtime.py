@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import gc
 import inspect
+import itertools
 import sys
 import threading
 import time
@@ -2311,11 +2312,15 @@ class TestAsyncSession:
             assert not left
             assert read.cancelled()
 
+    @pytest.mark.parametrize(
+        "order", list(itertools.permutations(["read", "session", "guard"]))
+    )
     async def test_the_end_of_the_loop_lets_the_audio_stream_clean_up(
-        self, monkeypatch
+        self, monkeypatch, order
     ):
-        """asyncio.run() cancels the session and its guard: together they must
-        not cancel the session twice, which would cut the cleanup short."""
+        """asyncio.run() cancels the read, whose aclose() is a cancel of its own,
+        the session and its guard, in any order: together they must not cancel
+        the session twice, which would cut the cleanup short."""
         waiting = asyncio.Event()
         cleaned_up = False
 
@@ -2348,16 +2353,57 @@ class TestAsyncSession:
             )
             read = asyncio.create_task(stream.__anext__())
             await asyncio.wait_for(waiting.wait(), 5)
-            # Not the read: cancelling it calls aclose(), a cancel of its own.
-            tasks = asyncio.all_tasks() - before - {read, stream._getter}
-            # The guard last: its cancel then finds the cleanup already begun.
-            for task in sorted(tasks, key=lambda task: task is stream._task):
-                task.cancel()
+            tasks = asyncio.all_tasks() - before
+            named = {"read": read, "guard": stream._task}
+            (named["session"],) = tasks - {read, stream._task, stream._getter}
+            for name in order:
+                named[name].cancel()
+            stream._getter.cancel()
             _, left = await asyncio.wait(tasks, timeout=3)
             assert not left
-            with pytest.raises(WebSocketError):
-                await read
+            assert read.cancelled()
         assert cleaned_up
+
+    @pytest.mark.parametrize("when", ["in the cleanup", "after the cleanup"])
+    async def test_a_dropped_stream_ends_though_its_queue_is_full(self, when):
+        """The end marker waits for room, which nobody makes any more."""
+        cleaning, clean = asyncio.Event(), asyncio.Event()
+
+        async def audio():
+            try:
+                while True:
+                    yield CHUNK
+            finally:
+                cleaning.set()
+                await clean.wait()
+
+        source = audio()
+        await source.__anext__()  # started, so closing it runs its cleanup
+
+        def connect():
+            raise WebSocketError("no connection")
+
+        config = DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000)
+        async with AsyncFishAudio(api_key="test-key") as client:
+            stream = client.duplex.converse(source, audio=config)
+            link = stream._link
+        events = asyncio.Queue(1)
+        events.put_nowait(None)
+        run = sys.modules["fishaudio.resources.duplex"]._run_session
+        guard = asyncio.create_task(
+            _guard(link, lambda: run(link, events, connect, b"", source, False))
+        )
+        await asyncio.wait_for(cleaning.wait(), 5)
+        if when == "after the cleanup":
+            clean.set()
+            await asyncio.sleep(0.05)  # it waits for room in the queue
+            assert not guard.done()
+        link.stop_requested = True  # as __del__ does
+        guard.cancel()
+        await asyncio.sleep(0)
+        clean.set()
+        _, left = await asyncio.wait({guard}, timeout=3)
+        assert not left
 
     async def test_the_guard_passes_a_second_cancel_on(self):
         link = _AsyncLink()
