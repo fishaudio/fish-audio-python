@@ -662,7 +662,7 @@ class ASRRealtimeStream(_SyncSessionStream[ASRRealtimeEvent]):
 # Asynchronous
 
 
-async def _to_the_end(step: Coroutine[Any, Any, _T]) -> _T:
+async def _to_the_end(step: Union[Coroutine[Any, Any, _T], asyncio.Task[_T]]) -> _T:
     """Await ``step``, but cancelling the wait does not cancel the step.
 
     For writes. AnyIO encrypts a TLS record first and writes it after yielding
@@ -685,14 +685,11 @@ async def _in_turn(
     is cancelled while it waits for its turn does nothing; once its turn has
     begun, the step runs to the end and only then is the lock released."""
     await lock.acquire()
-
-    async def turn() -> _T:
-        try:
-            return await step()
-        finally:
-            lock.release()
-
-    return await _to_the_end(turn())
+    task = asyncio.ensure_future(step())
+    # Not in the task: one cancelled before its first step (asyncio.run() ends
+    # by cancelling every task) runs none of its code, and would keep the lock.
+    task.add_done_callback(lambda _: lock.release())
+    return await _to_the_end(task)
 
 
 class _AsyncLink:

@@ -32,6 +32,7 @@ from fishaudio.resources.asr import _realtime_config
 from fishaudio.resources.asr_realtime import (
     ASRRealtimeStream,
     AsyncASRRealtimeStream,
+    _in_turn,
     decode_event,
     encode_config,
     encode_message,
@@ -2066,6 +2067,27 @@ class TestAsyncSession:
             assert [event.type async for event in stream] == ["session_done"]
             conn = await astop(server)
         assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
+
+    async def test_a_turn_cancelled_before_it_starts_passes_the_turn_on(self):
+        """asyncio.run() ends by cancelling every task, also one that has not
+        taken its first step; a send in a ``finally`` must not wait forever."""
+        lock = asyncio.Lock()
+        ran = []
+
+        async def step():
+            ran.append("step")
+
+        before = asyncio.all_tasks()
+        call = asyncio.create_task(_in_turn(lock, step))
+        while not (turns := asyncio.all_tasks() - before - {call}):
+            await asyncio.sleep(0)
+        for turn in turns:
+            turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert ran == []
+        await asyncio.wait_for(_in_turn(lock, step), 1)
+        assert ran == ["step"]
 
     async def test_aclose_interrupts_a_blocked_write(self):
         release = threading.Event()
