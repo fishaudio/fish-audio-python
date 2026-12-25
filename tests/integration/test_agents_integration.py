@@ -3,6 +3,8 @@
 Each test makes what it needs and deletes it, also when an assertion fails.
 """
 
+import uuid
+
 import pytest
 
 from fishaudio import BadRequestError, UnprocessableEntityError
@@ -34,9 +36,12 @@ class TestAgentsIntegration:
 
     def test_a_web_page_source_is_refreshed(self, client):
         sources = client.agents.knowledge.sources
-        source = sources.create_from_url(url="https://example.com")
+        # An account can import a page once: a page of its own for each run, so
+        # that parallel runs and a leftover of a stopped run do not collide.
+        url = f"https://example.com/?run={uuid.uuid4().hex}"
+        source = sources.create_from_url(url=url)
         try:
-            assert source.source_url == "https://example.com"
+            assert source.source_url == url
             assert source.refresh_frequency == "off"
             assert source.last_fetched_at
 
