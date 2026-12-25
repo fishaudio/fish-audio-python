@@ -52,6 +52,7 @@ from fishaudio.resources.realtime import (
     AsyncTTSAudioStream,
     TTSAudioStream,
     _connection_lost,
+    _keep,
 )
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
@@ -659,6 +660,23 @@ class ASRRealtimeStream(_SyncSessionStream[ASRRealtimeEvent]):
 # Asynchronous
 
 
+async def _send_whole(ws: AsyncWebSocketSession, data: bytes) -> None:
+    """``ws.send_bytes(data)``, but cancelling it only stops the waiting: a
+    message that was begun is still written whole.
+
+    AnyIO encrypts a TLS record first and writes it after yielding to the event
+    loop. A cancel in between loses the record, the peer can decrypt nothing
+    after it, and the session is over (AnyIO 4.16 reports the stream broken
+    instead). A task's ``cancel()`` ignores AnyIO's shielded scopes, so the
+    write runs in a task of its own. httpx-ws's write lock keeps the order, and
+    closing the connection ends a write the server does not read.
+    """
+    write = asyncio.ensure_future(ws.send_bytes(data))
+    _keep(write)
+    await asyncio.wait({write})
+    write.result()
+
+
 class _AsyncLink:
     """The open connection, shared by the audio sender task and control methods."""
 
@@ -681,7 +699,7 @@ class _AsyncLink:
         if self._ws is None:
             raise _session_error(WebSocketError(_NOT_OPEN), self.handshake)
         try:
-            await self._ws.send_bytes(data)
+            await _send_whole(self._ws, data)
         except HTTPXWSException as e:
             raise _session_error(
                 WebSocketConnectionError("Failed to send: WebSocket closed"),
@@ -766,7 +784,7 @@ async def _run_session(
             link.handshake = protocol.handshake = _handshake_response(ws)
             try:
                 try:
-                    await ws.send_bytes(config)
+                    await _send_whole(ws, config)
                 except LocalProtocolError:
                     pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:

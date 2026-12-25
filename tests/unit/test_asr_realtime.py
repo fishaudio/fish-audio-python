@@ -1987,6 +1987,46 @@ class TestAsyncSession:
                 assert (await asyncio.wait_for(stream.__anext__(), 1)).text == "next"
             await astop(server)
 
+    async def test_cancelling_a_control_call_does_not_lose_the_write_it_began(self):
+        """AnyIO's TLS stream yields between encrypting a record and writing
+        it. A record lost there breaks the connection, so a cancel at that
+        point ends the call at once and the message is still written."""
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("finalize")
+            conn.send(SESSION_DONE)
+            conn.close(1000)
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+            transport = stream._link._ws.stream
+            write = transport.write
+            begun, go_on = asyncio.Event(), asyncio.Event()
+
+            async def yielding_write(data):
+                begun.set()
+                await go_on.wait()
+                await write(data)
+
+            transport.write = yielding_write
+            call = asyncio.create_task(stream.agent_speaking(True))
+            await asyncio.wait_for(begun.wait(), 5)
+            call.cancel()
+            done, _ = await asyncio.wait({call}, timeout=1)
+            assert done and call.cancelled()
+            go_on.set()
+            await stream.finalize()
+            assert [event.type async for event in stream] == ["session_done"]
+            conn = await astop(server)
+        assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
+
     async def test_aclose_interrupts_a_blocked_write(self):
         release = threading.Event()
         sent = []

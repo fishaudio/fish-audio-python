@@ -72,6 +72,7 @@ from fishaudio.resources.asr_realtime import (
     _failure,
     _Link,
     _retrieve_exception,
+    _send_whole,
     _stop_audio_stream,
     _SyncSessionStream,
 )
@@ -815,7 +816,7 @@ class _AsyncDuplexLink(_AsyncLink):
         if self._ws is None or self.ending:
             raise self.wire.not_open()
         try:
-            await self._ws.send_bytes(frame)
+            await _send_whole(self._ws, frame)
         except (HTTPXWSException, LocalProtocolError) as e:
             _write_failed(self, e)
             raise self.wire.not_open() from e
@@ -831,8 +832,11 @@ class _AsyncDuplexLink(_AsyncLink):
         async with self._locked():
             if self._ws is None or self.ending:
                 raise self.wire.not_open()
-            await self._write(self.wire.reply_frame(reply_id, text, for_, flush, last))
-            self.wire.reply_sent(reply_id, for_)
+            frame = self.wire.reply_frame(reply_id, text, for_, flush, last)
+            try:
+                await self._write(frame)
+            finally:  # a cancelled call's frame is still sent
+                self.wire.reply_sent(reply_id, for_)
 
     async def send(self, data: bytes) -> None:
         async with self._locked():
@@ -840,13 +844,17 @@ class _AsyncDuplexLink(_AsyncLink):
 
     async def pause(self) -> None:
         async with self._locked():
-            await self._write(_PAUSE)
-            self.wire.paused = True
+            try:
+                await self._write(_PAUSE)
+            finally:  # a cancelled call's frame is still sent
+                self.wire.paused = True
 
     async def resume(self) -> None:
         async with self._locked():
-            await self._write(_RESUME)
-            self.wire.resumed(time.monotonic())
+            try:
+                await self._write(_RESUME)
+            finally:  # a cancelled call's frame is still sent
+                self.wire.resumed(time.monotonic())
 
     async def send_audio(self, chunk: bytes) -> bool:
         frame = self.wire.audio_frame(chunk)
@@ -933,7 +941,7 @@ async def _run_session(
             link.handshake = wire.handshake = _handshake_response(ws)
             try:
                 try:
-                    await ws.send_bytes(start)
+                    await _send_whole(ws, start)
                 except LocalProtocolError:
                     pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
