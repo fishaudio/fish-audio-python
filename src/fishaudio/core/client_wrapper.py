@@ -1081,8 +1081,9 @@ class BaseClientWrapper:
             params = kwargs.get("params", {})
             if isinstance(params, dict):
                 # None leaves a parameter out, as in the ElevenLabs SDK.
-                merged = {**params, **request_options.additional_query_params}
-                kwargs["params"] = {k: v for k, v in merged.items() if v is not None}
+                kwargs["params"] = _query_params(
+                    {**params, **request_options.additional_query_params}
+                )
 
         if "msgpack" in kwargs:
             # A MessagePack body: the additional fields replace the top-level
@@ -1196,7 +1197,7 @@ class BaseClientWrapper:
             raise TypeError("A request has one body: JSON, a form or MessagePack")
         operation_headers: dict[str, str] = {}
         kwargs: dict[str, Any] = {}
-        params = _given(query, none=False)
+        params = _query_params(query)
         if params:
             # Without params httpx keeps a query in the client's base_url, as
             # request() does.
@@ -1258,6 +1259,18 @@ def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[st
         for name, value in (values or {}).items()
         if value is not OMIT and (none or value is not None)
     }
+
+
+def _query_params(query: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """``query`` without what is not given. A query has no null, so None is not
+    sent, in a list either; a list with nothing else is no parameter."""
+    params = _given(query, none=False)
+    for name, value in list(params.items()):
+        if isinstance(value, (list, tuple)):
+            params[name] = [item for item in value if item is not None]
+            if not params[name]:
+                del params[name]
+    return params
 
 
 _ONE_PER_VOICE = frozenset({"texts", "voice_design_signatures"})
