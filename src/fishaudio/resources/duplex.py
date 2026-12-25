@@ -70,10 +70,12 @@ from fishaudio.resources.asr_realtime import (
     _AsyncSessionStream,
     _End,
     _failure,
+    _in_turn,
     _Link,
     _retrieve_exception,
     _stop_audio_stream,
     _SyncSessionStream,
+    _to_the_end,
 )
 from fishaudio.resources.realtime import _connection_lost
 from fishaudio.types.duplex import (
@@ -804,11 +806,6 @@ class _AsyncDuplexLink(_AsyncLink):
         self.ending = False
         self.close_sent_at: Optional[float] = None
         self.write_error: Optional[BaseException] = None
-        self._lock: Optional[asyncio.Lock] = None  # made in the session's loop
-
-    def open(self, ws: AsyncWebSocketSession) -> None:
-        self._lock = asyncio.Lock()
-        super().open(ws)
 
     async def _write(self, frame: bytes) -> None:
         """Write one frame; the lock is held."""
@@ -828,44 +825,54 @@ class _AsyncDuplexLink(_AsyncLink):
     async def reply_text(
         self, reply_id: str, text: str, for_: Optional[str], flush: bool, last: bool
     ) -> None:
-        async with self._locked():
+        async def step() -> None:
             if self._ws is None or self.ending:
                 raise self.wire.not_open()
             await self._write(self.wire.reply_frame(reply_id, text, for_, flush, last))
             self.wire.reply_sent(reply_id, for_)
 
+        await _in_turn(self._locked(), step)
+
     async def send(self, data: bytes) -> None:
-        async with self._locked():
-            await self._write(data)
+        await _in_turn(self._locked(), lambda: self._write(data))
 
     async def pause(self) -> None:
-        async with self._locked():
+        async def step() -> None:
             await self._write(_PAUSE)
             self.wire.paused = True
 
+        await _in_turn(self._locked(), step)
+
     async def resume(self) -> None:
-        async with self._locked():
+        async def step() -> None:
             await self._write(_RESUME)
             self.wire.resumed(time.monotonic())
 
+        await _in_turn(self._locked(), step)
+
     async def send_audio(self, chunk: bytes) -> bool:
         frame = self.wire.audio_frame(chunk)
+
+        async def step() -> None:
+            await self._write(frame)
+            self.wire.audio_sent(len(chunk))
+
         try:
-            async with self._locked():
-                await self._write(frame)
-                self.wire.audio_sent(len(chunk))
+            await _in_turn(self._locked(), step)
         except DuplexError:
             return False
         return True
 
     async def fill(self) -> None:
+        async def step() -> None:
+            silence = self.wire.silence(time.monotonic())
+            if silence is None:
+                return
+            await self._write(self.wire.audio_frame(silence))
+            self.wire.audio_sent(len(silence))
+
         try:
-            async with self._locked():
-                silence = self.wire.silence(time.monotonic())
-                if silence is None:
-                    return
-                await self._write(self.wire.audio_frame(silence))
-                self.wire.audio_sent(len(silence))
+            await _in_turn(self._locked(), step)
         except DuplexError:
             return
 
@@ -933,7 +940,7 @@ async def _run_session(
             link.handshake = wire.handshake = _handshake_response(ws)
             try:
                 try:
-                    await ws.send_bytes(start)
+                    await _to_the_end(ws.send_bytes(start))
                 except LocalProtocolError:
                     pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
@@ -1061,6 +1068,9 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
     in a task from ``session.started`` on, and fills gaps in it with silence
     unless you turned that off. When the source ends, the session closes
     normally and the loop ends after the server's last events.
+
+    Cancelling a call that sends, or a timeout around it, does not take back a
+    message it has begun to send. A call still waiting for its turn sends nothing.
 
     ``aclose()`` ends the session at once, and so does leaving an
     ``async with`` block (a bare ``break`` does not, so use ``async with``),

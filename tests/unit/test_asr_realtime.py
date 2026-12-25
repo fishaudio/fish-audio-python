@@ -32,6 +32,7 @@ from fishaudio.resources.asr import _realtime_config
 from fishaudio.resources.asr_realtime import (
     ASRRealtimeStream,
     AsyncASRRealtimeStream,
+    _in_turn,
     decode_event,
     encode_config,
     encode_message,
@@ -1986,6 +1987,171 @@ class TestAsyncSession:
                 stream._events.put_nowait(ASRDraftEvent(turn_index=0, text="next"))
                 assert (await asyncio.wait_for(stream.__anext__(), 1)).text == "next"
             await astop(server)
+
+    async def test_cancelling_a_control_call_does_not_lose_the_write_it_began(self):
+        """AnyIO's TLS stream yields between encrypting a record and writing
+        it. A record lost there breaks the connection, so a cancel at that
+        point ends the call at once and the message is still written."""
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("finalize")
+            conn.send(SESSION_DONE)
+            conn.close(1000)
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+            transport = stream._link._ws.stream
+            write = transport.write
+            begun, go_on = asyncio.Event(), asyncio.Event()
+
+            async def yielding_write(data):
+                begun.set()
+                await go_on.wait()
+                await write(data)
+
+            transport.write = yielding_write
+            call = asyncio.create_task(stream.agent_speaking(True))
+            await asyncio.wait_for(begun.wait(), 5)
+            call.cancel()
+            done, _ = await asyncio.wait({call}, timeout=1)
+            assert done and call.cancelled()
+            go_on.set()
+            await stream.finalize()
+            assert [event.type async for event in stream] == ["session_done"]
+            conn = await astop(server)
+        assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
+
+    async def test_a_call_cancelled_before_its_turn_sends_nothing(self):
+        """A retry must not arrive twice when the timeout came before the call's
+        turn, and a call that was cancelled while it wrote keeps its turn until
+        the write is over."""
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("finalize")
+            conn.send(SESSION_DONE)
+            conn.close(1000)
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+            transport = stream._link._ws.stream
+            write = transport.write
+            begun, go_on = asyncio.Event(), asyncio.Event()
+
+            async def yielding_write(data):
+                begun.set()
+                await go_on.wait()
+                await write(data)
+
+            transport.write = yielding_write
+            writing = asyncio.create_task(stream.agent_speaking(True))
+            await asyncio.wait_for(begun.wait(), 5)
+            writing.cancel()
+            for _ in range(3):
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(stream.keepalive(), 0.05)
+            go_on.set()
+            await stream.finalize()
+            assert [event.type async for event in stream] == ["session_done"]
+            conn = await astop(server)
+        assert [m["type"] for m in conn.received[1:]] == ["agent_speaking", "finalize"]
+
+    async def test_a_call_whose_session_closes_before_its_turn_fails(self):
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            time.sleep(1)  # nothing arrives: the write is held back
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (_server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+            transport = stream._link._ws.stream
+            write = transport.write
+            begun, go_on = asyncio.Event(), asyncio.Event()
+
+            async def yielding_write(data):
+                begun.set()
+                await go_on.wait()
+                await write(data)
+
+            transport.write = yielding_write
+            writing = asyncio.create_task(stream.agent_speaking(True))
+            await asyncio.wait_for(begun.wait(), 5)
+            waiting = asyncio.create_task(stream.finalize())
+            await asyncio.sleep(0.01)
+            await asyncio.wait_for(stream.aclose(), 5)
+            go_on.set()
+            for call in (writing, waiting):
+                with pytest.raises(WebSocketError, match="Failed to send"):
+                    await asyncio.wait_for(call, 5)
+
+    async def test_a_call_that_is_already_cancelled_sends_nothing(self):
+        """As with a deadline that passed before the call: the line is free, but
+        the cancel comes first."""
+
+        def script(conn):
+            conn.recv()
+            conn.send(SESSION_STARTED)
+            conn.recv_until("finalize")
+            conn.send(SESSION_DONE)
+            conn.close(1000)
+
+        async def audio():
+            await asyncio.sleep(10)
+            yield CHUNK
+
+        async with aserving(script) as (server, client):
+            stream = client.asr.stream_websocket(audio())
+            assert (await stream.__anext__()).type == "session_started"
+
+            async def too_late():
+                asyncio.current_task().cancel()
+                await stream.agent_speaking(True)
+
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.create_task(too_late())
+            await stream.finalize()
+            assert [event.type async for event in stream] == ["session_done"]
+            conn = await astop(server)
+        assert [m["type"] for m in conn.received[1:]] == ["finalize"]
+
+    async def test_a_turn_cancelled_before_it_starts_passes_the_turn_on(self):
+        """asyncio.run() ends by cancelling every task, also one that has not
+        taken its first step; a send in a ``finally`` must not wait forever."""
+        lock = asyncio.Lock()
+        ran = []
+
+        async def step():
+            ran.append("step")
+
+        before = asyncio.all_tasks()
+        call = asyncio.create_task(_in_turn(lock, step))
+        while not (turns := asyncio.all_tasks() - before - {call}):
+            await asyncio.sleep(0)
+        for turn in turns:
+            turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert ran == []
+        await asyncio.wait_for(_in_turn(lock, step), 1)
+        assert ran == ["step"]
 
     async def test_aclose_interrupts_a_blocked_write(self):
         release = threading.Event()

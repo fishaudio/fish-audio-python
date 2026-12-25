@@ -2423,6 +2423,59 @@ class TestAsyncDuplex(_DuplexTests):
         finally:
             done.set()
 
+    def test_a_cancelled_call_whose_write_began_counts_as_sent(self):
+        """The message goes out whole (a lost TLS record breaks the
+        connection), so the session's own state follows it."""
+
+        def script(conn):
+            begin(conn)
+            recv_type(conn, "reply.cancel")
+            conn.close(1000)
+
+        async def cancel_while_writing(stream: Any) -> None:
+            transport = stream._link._ws.stream
+            write = transport.write
+            begun, go_on = asyncio.Event(), asyncio.Event()
+
+            async def yielding_write(data: bytes) -> None:
+                begun.set()
+                await go_on.wait()
+                await write(data)
+
+            transport.write = yielding_write
+            wire = stream._link.wire
+            for call, paused in (
+                (stream.pause_listening(), True),
+                (stream.reply_text("r1", "Hi", for_="u1"), True),
+                (stream.resume_listening(), False),
+            ):
+                begun.clear()
+                go_on.clear()
+                task = asyncio.ensure_future(call)
+                await asyncio.wait_for(begun.wait(), 5)
+                task.cancel()
+                done, _ = await asyncio.wait({task}, timeout=1)
+                assert done and task.cancelled()
+                with pytest.raises(asyncio.TimeoutError):  # not its turn: not sent
+                    await asyncio.wait_for(stream.cancel_reply("r0"), 0.05)
+                go_on.set()
+                await asyncio.sleep(0.05)
+                assert wire.paused is paused
+            await stream.reply_text("r1", "there", for_="u1")
+            await stream.cancel_reply("r1")
+
+        with self.serving(script) as (server, client):
+            stream = self.converse(client, Source(Wait()), silence_fill=False)
+            self.d.next(stream)
+            self.d.run(cancel_while_writing(stream))
+            assert self.read_all(stream)[1] is None
+            conn = server.stop()
+        pause, first, resume, second, _ = conn.received[1:]
+        assert pause == {"type": "listen.pause"}
+        assert resume == {"type": "listen.resume"}
+        assert (first["text"], first["for"]) == ("Hi", "u1")
+        assert second["text"] == "there" and "for" not in second
+
     def test_sends_waiting_for_the_lock_when_the_session_ends(self):
         """A send and the end of the source wait while another send writes;
         a fatal error ends the session meanwhile: neither writes."""

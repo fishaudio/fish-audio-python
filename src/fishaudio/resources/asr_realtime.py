@@ -35,6 +35,7 @@ from httpx_ws import (
     HTTPXWSException,
     WebSocketDisconnect,
     WebSocketInvalidTypeReceived,
+    WebSocketNetworkError,
     WebSocketSession,
 )
 from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type_hints
@@ -52,6 +53,7 @@ from fishaudio.resources.realtime import (
     AsyncTTSAudioStream,
     TTSAudioStream,
     _connection_lost,
+    _keep,
 )
 from fishaudio.types.asr_realtime import (
     ASRAgentSpeakingEvent,
@@ -125,6 +127,7 @@ _AUDIO_DONE = ormsgpack.packb({"type": "audio_done"})
 # The event type of a realtime session, for the stream classes shared with
 # the Duplex client.
 _EventT = TypeVar("_EventT")
+_T = TypeVar("_T")
 
 
 def encode_config(config: ASRRealtimeConfig) -> bytes:
@@ -659,11 +662,45 @@ class ASRRealtimeStream(_SyncSessionStream[ASRRealtimeEvent]):
 # Asynchronous
 
 
+async def _to_the_end(step: Union[Coroutine[Any, Any, _T], asyncio.Task[_T]]) -> _T:
+    """Await ``step``, but cancelling the wait does not cancel the step.
+
+    For writes. AnyIO encrypts a TLS record first and writes it after yielding
+    to the event loop. A cancel in between loses the record, the peer can
+    decrypt nothing after it, and the session is over (AnyIO 4.16 reports the
+    stream broken instead). A task's ``cancel()`` ignores AnyIO's shielded
+    scopes, so the step runs in a task of its own. Closing the connection ends
+    a write the server does not read.
+    """
+    task = asyncio.ensure_future(step)
+    _keep(task)
+    await asyncio.wait({task})
+    return task.result()
+
+
+async def _in_turn(
+    lock: asyncio.Lock, step: Callable[[], Coroutine[Any, Any, _T]]
+) -> _T:
+    """Run ``step`` with the lock held, in the order of the calls. A call that
+    is cancelled before or while it waits for its turn does nothing; once its
+    turn has begun, the step runs to the end and only then is the lock released."""
+    # A cancel or a timeout that is already due lands here. Taking a free lock
+    # does not give way to the event loop, so it would come after the send.
+    await asyncio.sleep(0)
+    await lock.acquire()
+    task = asyncio.ensure_future(step())
+    # Not in the task: one cancelled before its first step (asyncio.run() ends
+    # by cancelling every task) runs none of its code, and would keep the lock.
+    task.add_done_callback(lambda _: lock.release())
+    return await _to_the_end(task)
+
+
 class _AsyncLink:
     """The open connection, shared by the audio sender task and control methods."""
 
     def __init__(self) -> None:
         self._ws: Optional[AsyncWebSocketSession] = None
+        self._lock: Optional[asyncio.Lock] = None  # made in the session's loop
         self.handshake: Optional[httpx.Response] = None  # once connected
 
     @property
@@ -672,16 +709,24 @@ class _AsyncLink:
         return _headers_of(self.handshake)
 
     def open(self, ws: AsyncWebSocketSession) -> None:
+        self._lock = asyncio.Lock()
         self._ws = ws
 
     def close(self) -> None:
         self._ws = None
 
     async def send(self, data: bytes) -> None:
-        if self._ws is None:
+        ws, lock = self._ws, self._lock
+        if ws is None or lock is None:
             raise _session_error(WebSocketError(_NOT_OPEN), self.handshake)
+
+        async def write() -> None:
+            if self._ws is None:  # the session ended before this call's turn
+                raise WebSocketNetworkError()
+            await ws.send_bytes(data)
+
         try:
-            await self._ws.send_bytes(data)
+            await _in_turn(lock, write)
         except HTTPXWSException as e:
             raise _session_error(
                 WebSocketConnectionError("Failed to send: WebSocket closed"),
@@ -766,7 +811,7 @@ async def _run_session(
             link.handshake = protocol.handshake = _handshake_response(ws)
             try:
                 try:
-                    await ws.send_bytes(config)
+                    await _to_the_end(ws.send_bytes(config))
                 except LocalProtocolError:
                     pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
@@ -1027,6 +1072,9 @@ class AsyncASRRealtimeStream(_AsyncSessionStream[ASRRealtimeEvent]):
     if it is an async generator. Up to 256 events are buffered for a consumer
     that reads slowly; beyond that the session stops reading from the server
     until the consumer catches up.
+
+    Cancelling a call that sends, or a timeout around it, does not take back a
+    message it has begun to send. A call still waiting for its turn sends nothing.
 
     Read the events from one task at a time: a read started while another is
     waiting raises ``RuntimeError``. A read that was cancelled (for example by
