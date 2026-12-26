@@ -147,3 +147,37 @@ async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, b
     sent = len(connection.sent)
     await asyncio.sleep(0.05)
     assert len(connection.sent) == sent
+
+
+@pytest.mark.parametrize("api", ["asr", "duplex"])
+async def test_a_close_that_is_still_due_sends_the_close_frame(monkeypatch, api):
+    """``aclose()`` can also come while the session's task is running (an httpx
+    response hook with eager tasks): its cancel is not lost, only not raised yet.
+    It must not break off the goodbye to the server."""
+    connection = Connection(api, "receiving", "stub")
+
+    @contextlib.asynccontextmanager
+    async def connect(*args, **kwargs):
+        async with connection.connect() as ws:
+            closing = stream.aclose()
+            closing.send(None)  # up to its wait for the session
+            closing.close()
+            yield ws
+
+    async def close(*args, **kwargs):
+        await asyncio.sleep(0)  # a write: a cancel still due would end it here
+        connection.closed = True
+
+    connection.close = close
+    monkeypatch.setattr(
+        sys.modules[f"fishaudio.resources.{api}"], "aconnect_ws", connect
+    )
+
+    async def audio():
+        yield CHUNK
+
+    stream = open_stream(AsyncFishAudio(api_key="test-key"), api, audio())
+    assert [event async for event in stream] == []
+    await asyncio.wait_for(stream.aclose(), 2)
+    assert connection.closed
+    assert connection.left
