@@ -1,0 +1,534 @@
+"""How an async speech-to-text or Duplex session ends when it is stopped.
+
+One table: where the session is x how it is stopped x how long the audio
+source's cleanup takes. The connection is a stub, so each case is at a known
+step and a cancel can be lost on purpose, as AnyIO can lose one.
+"""
+
+import asyncio
+import contextlib
+import gc
+import itertools
+import logging
+import sys
+import warnings
+from collections import deque
+from typing import Any, Optional
+
+import httpx
+import ormsgpack
+import pytest
+from httpx_ws import WebSocketDisconnect
+from wsproto.events import BytesMessage
+
+from fishaudio import AsyncFishAudio
+from fishaudio.exceptions import WebSocketError
+from fishaudio.resources import asr_realtime, duplex
+from fishaudio.types import DuplexAudioConfig
+
+from .realtime_server import SESSION_STARTED as ASR_STARTED
+from .test_duplex import SESSION_STARTED as DUPLEX_STARTED
+from .test_duplex import error_event
+
+CHUNK = b"\x01\x00" * 480
+APIS = ["asr", "duplex"]
+FOREVER = 60  # longer than any test waits
+BOUND = 10  # a case that takes this long hangs
+
+
+class Connection:
+    """A stub of ``aconnect_ws``. ``at`` is where the session is to be stopped."""
+
+    def __init__(self, api: str, at: str) -> None:
+        self.api, self.at = api, at
+        self.reached = asyncio.Event()
+        self.sent: list[dict[str, Any]] = []
+        self.left = False
+        self.messages: deque[dict[str, Any]] = deque()
+        self.flood: Optional[dict[str, Any]] = None  # sent without an end
+        if at not in ("connected", "lost while reading"):
+            self.messages.append(ASR_STARTED if api == "asr" else DUPLEX_STARTED)
+
+    async def lose_a_cancel(self) -> None:
+        self.reached.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(FOREVER)
+
+    @contextlib.asynccontextmanager
+    async def connect(self, *args: Any, **kwargs: Any) -> Any:
+        if self.at == "refused":
+            raise httpx.ConnectError("refused")
+        if self.at == "exit":
+            raise SystemExit
+        if self.at == "connecting":
+            self.reached.set()
+            await asyncio.sleep(FOREVER)
+        if self.at.startswith("lost, then"):
+            await self.lose_a_cancel()
+            if self.at == "lost, then no answer":
+                await asyncio.sleep(FOREVER)
+        try:
+            yield self
+        finally:
+            self.left = True
+
+    async def send_bytes(self, data: bytes) -> None:
+        self.sent.append(ormsgpack.unpackb(data))
+
+    async def receive(self, timeout: Optional[float] = None) -> BytesMessage:
+        return BytesMessage(data=await self.receive_bytes(timeout))
+
+    async def receive_bytes(self, timeout: Optional[float] = None) -> bytes:
+        await asyncio.sleep(0)
+        if self.messages:
+            return ormsgpack.packb(self.messages.popleft())
+        if self.flood is not None:
+            return ormsgpack.packb(self.flood)
+        if self.at == "lost while reading" and not self.reached.is_set():
+            await self.lose_a_cancel()
+            raise TimeoutError
+        if self.at == "connected":
+            self.reached.set()
+        if self.at == "closing":
+            raise WebSocketDisconnect(1011, "internal")
+        await asyncio.sleep(FOREVER if timeout is None else timeout)
+        raise TimeoutError
+
+    async def close(self, *args: Any, **kwargs: Any) -> None:
+        if self.at == "closing":
+            self.reached.set()
+            await asyncio.sleep(FOREVER)
+
+
+class Source:
+    """An audio source and what its cleanup did: "cleanup", "cut", "done"."""
+
+    def __init__(self, cleanup: str) -> None:
+        self.cleanup = cleanup
+        self.steps: list[str] = []
+        self.reading, self.cleaning = asyncio.Event(), asyncio.Event()
+        self.may_finish = asyncio.Event()
+        self.audio = self._audio()
+
+    async def _audio(self) -> Any:
+        try:
+            yield CHUNK
+            self.reading.set()
+            await asyncio.sleep(FOREVER)
+        finally:
+            self.steps.append("cleanup")
+            self.cleaning.set()
+            try:
+                if self.cleanup == "quick":  # several polls, so a repeat would cut it
+                    await asyncio.sleep(5 * asr_realtime._POLL_SECONDS)
+                elif self.cleanup == "long":
+                    await self.may_finish.wait()
+                elif self.cleanup != "at once":
+                    await asyncio.sleep(FOREVER)
+            except asyncio.CancelledError:
+                self.steps.append("cut")
+                raise
+            finally:
+                self.steps.append("done")
+
+
+class Case:
+    """A session with a started source, brought to the step ``at``."""
+
+    def __init__(self, monkeypatch: Any, api: str, at: str, cleanup: str) -> None:
+        # The limit is far off for a cleanup that is to finish, and close for one
+        # that is not: no case depends on how fast the machine is.
+        limit = 30 if cleanup == "quick" else 0.1
+        for module in (asr_realtime, duplex):
+            monkeypatch.setattr(module, "_POLL_SECONDS", 0.02)
+            monkeypatch.setattr(module, "_CLOSE_WRITE_SECONDS", 0.1)
+            monkeypatch.setattr(module, "_SENDER_CLEANUP_SECONDS", limit)
+        self.api, self.at = api, at
+        self.connection = Connection(api, at)
+        self.source = Source(cleanup)
+        monkeypatch.setattr(
+            sys.modules[f"fishaudio.resources.{api}"],
+            "aconnect_ws",
+            self.connection.connect,
+        )
+        self.before = asyncio.all_tasks()
+        self.read: Any = None
+
+    def open(self) -> Any:
+        client = AsyncFishAudio(api_key="test-key")
+        if self.api == "asr":
+            return client.asr.stream_websocket(self.source.audio)
+        return client.duplex.converse(
+            self.source.audio,
+            audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=24000),
+            silence_fill=False,
+        )
+
+    async def start(self, *, to_be_dropped: bool = False) -> None:
+        await self.source.audio.__anext__()  # started, so closing it runs its cleanup
+        self.stream = self.open()
+
+        async def read() -> None:
+            async with self.stream:
+                async for _ in self.stream:
+                    pass
+
+        if to_be_dropped:  # a pending read holds the stream, so begin one and leave
+            begun = self.stream.__anext__()
+            begun.send(None)
+            begun.close()
+        else:
+            self.read = asyncio.create_task(read())
+        if self.at == "sending":
+            reached = self.source.reading
+        elif self.at == "refused":
+            reached = self.source.cleaning
+        else:
+            reached = self.connection.reached
+        await asyncio.wait_for(reached.wait(), BOUND)
+
+    @property
+    def tasks(self) -> set[Any]:
+        return asyncio.all_tasks() - self.before
+
+    def named(self) -> dict[str, Any]:
+        stream = self.stream
+        named = {"read": self.read, "supervisor": stream._task}
+        getter = stream._getter
+        others = self.tasks - {self.read, stream._task, getter}
+        for task in others:
+            named[task.get_coro().__name__] = task
+        named["getter"] = getter
+        return named
+
+    async def stop(
+        self,
+        how: str,
+        order: Optional[tuple[str, ...]] = None,
+        bound: float = BOUND,
+    ) -> None:
+        session = self.stream._task
+        ends = {task for task in (self.read, session) if task is not None}
+        if how == "aclose":
+            await asyncio.wait_for(self.stream.aclose(), BOUND)
+        elif how == "drop":
+            del self.stream
+            gc.collect()
+        elif how == "read":
+            self.read.cancel()
+        else:  # the end of asyncio.run(): each task there is, once, in any order
+            named = self.named()
+            ends = set(named.values())
+            for name in order or ():
+                named.pop(name).cancel()
+            for task in named.values():
+                task.cancel()
+        _, running = await asyncio.wait(ends, timeout=bound)
+        for task in running:
+            task.cancel()  # do not leave it running if this fails
+        assert not running
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("cleanup", ["quick", "long", "endless"])
+@pytest.mark.parametrize("how", ["aclose", "drop", "read", "end of the loop"])
+@pytest.mark.parametrize(
+    "at",
+    [
+        "connecting",
+        "lost, then no answer",
+        "lost, then open",
+        "connected",
+        "lost while reading",
+        "sending",
+        "closing",
+        "refused",
+    ],
+)
+async def test_a_stop_ends_the_session(monkeypatch, api, at, how, cleanup):
+    if api == "asr" and at == "refused":
+        pytest.skip("over at once: speech to text leaves the source to the caller")
+    if at == "sending" and how == "end of the loop":
+        pytest.skip("in test_the_end_of_the_loop_while_sending")
+    case = Case(monkeypatch, api, at, cleanup)
+    await case.start(to_be_dropped=how == "drop")
+    await case.stop(how)
+    source, connection = case.source, case.connection
+
+    if how == "aclose":
+        assert case.read.exception() is None  # the loop just ends
+    elif how != "drop":
+        assert case.read.cancelled()
+
+    # No audio without a sender, and nothing at all after a lost cancel.
+    assert not [m for m in connection.sent if m["type"] == "audio"]
+    if at.startswith("lost, then"):
+        assert connection.sent == []
+    if at not in ("connecting", "lost, then no answer", "refused"):
+        assert connection.left
+
+    # The source.
+    if at in ("sending", "closing"):
+        # The sender has it: cancelled once, and waited for within the limit.
+        if how == "end of the loop":  # which cancels the sender again
+            assert source.steps[-1] == "done"
+        elif cleanup == "quick":
+            assert source.steps == ["cleanup", "done"]
+        else:
+            assert source.steps == ["cleanup"]
+    elif api == "asr":
+        assert source.steps == []  # the caller can use it again
+    elif at == "refused" and how == "end of the loop":
+        assert source.steps == ["cleanup", "cut", "done"]  # the loop cancels it
+    elif cleanup == "quick":
+        assert source.steps == ["cleanup", "done"]
+    else:
+        assert source.steps == ["cleanup", "cut", "done"]
+
+    left = case.tasks
+    if source.steps == ["cleanup"]:
+        assert len(left) == 1  # the sender, in a cleanup that is out of time
+        sender = left.pop()
+        sender.cancel()
+        await asyncio.wait({sender}, timeout=BOUND)
+    assert not left
+    source.may_finish.set()
+    with contextlib.suppress(asyncio.TimeoutError):  # one that never finishes
+        await asyncio.wait_for(source.audio.aclose(), 0.2)
+
+
+@pytest.mark.parametrize("cleanup", ["quick", "endless"])
+@pytest.mark.parametrize(
+    "order", list(itertools.permutations(["read", "supervisor", "_run_session"]))
+)
+async def test_the_end_of_the_loop_in_any_order(monkeypatch, caplog, order, cleanup):
+    """The tasks are in a set, so asyncio.run() cancels them in any order."""
+    case = Case(monkeypatch, "duplex", "connecting", cleanup)
+    await case.start()
+    await case.stop("end of the loop", order)
+    cut = [] if cleanup == "quick" else ["cut"]
+    assert case.source.steps == ["cleanup", *cut, "done"]
+    assert not case.tasks
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="as in 1.23.0: the loop's cancel starts the cleanup inside the source's "
+    "own await, in the sender, and the session's cancel of the sender cuts it if it "
+    "comes later, or is one with the first if it comes in the same step",
+)
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("cleanup", ["quick", "long", "endless"])
+@pytest.mark.parametrize(
+    "order",
+    list(itertools.permutations(["supervisor", "_run_session", "_asend_audio"])),
+)
+async def test_the_end_of_the_loop_while_sending(monkeypatch, api, cleanup, order):
+    """Wanted: a quick cleanup completes, and any other is cut at the limit."""
+    case = Case(monkeypatch, api, "sending", cleanup)
+    await case.start()
+    await case.stop("end of the loop", order, bound=1)
+    cut = [] if cleanup == "quick" else ["cut"]
+    assert case.source.steps == ["cleanup", *cut, "done"]
+
+
+def test_asyncio_run_ends_and_cuts_a_long_cleanup(monkeypatch, caplog):
+    """With asyncio.run() itself: it closes the generators last, which would log
+    "already running" for one whose cleanup was left behind."""
+    cases = []
+
+    async def main():
+        case = Case(monkeypatch, "duplex", "connecting", "endless")
+        cases.append(case)
+        await case.start()
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(asyncio.wait_for(main(), BOUND))
+    assert cases[0].source.steps == ["cleanup", "cut", "done"]
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("cleanup", ["long", "endless"])
+async def test_a_failed_connection_waits_for_the_cleanup_with_a_limit(
+    monkeypatch, cleanup
+):
+    """Nobody asked to stop: the error comes, and the cleanup goes on by itself."""
+    case = Case(monkeypatch, "duplex", "refused", cleanup)
+    await case.start()
+    with pytest.raises(httpx.ConnectError):
+        await asyncio.wait_for(case.read, BOUND)
+    assert case.source.steps == ["cleanup"]
+    (left,) = case.tasks
+    if cleanup == "long":
+        case.source.may_finish.set()
+        await asyncio.wait_for(left, BOUND)
+        assert case.source.steps == ["cleanup", "done"]
+    else:
+        left.cancel()
+        await asyncio.wait({left})
+
+
+async def test_a_second_aclose_does_not_cut_the_cleanup(monkeypatch):
+    case = Case(monkeypatch, "duplex", "connecting", "quick")
+    await case.start()
+    first = asyncio.create_task(case.stream.aclose())
+    await asyncio.wait_for(case.source.cleaning.wait(), BOUND)
+    await case.stop("aclose")
+    await first
+    assert case.source.steps == ["cleanup", "done"]
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("at", ["connecting", "sending"])
+async def test_a_cancel_of_the_supervisor_alone_is_never_a_quiet_end(
+    monkeypatch, api, at
+):
+    case = Case(monkeypatch, api, at, "quick")
+    await case.start()
+    case.stream._task.cancel()
+    with pytest.raises(WebSocketError):
+        await asyncio.wait_for(case.read, BOUND)
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("how", ["drop", "end of the loop"])
+@pytest.mark.parametrize("lost", [False, True])
+async def test_a_full_queue_does_not_hold_the_end_up(monkeypatch, api, how, lost):
+    """``lost``: the last message comes together with the cancel, which AnyIO
+    then drops, and there is no room for it."""
+    case = Case(monkeypatch, api, "sending", "quick")
+    connection = case.connection
+    connection.flood = (
+        {"type": "speech_start", "seq": 1, "turn_index": 0, "audio_ms": 300}
+        if api == "asr"
+        else error_event("invalid_message", recoverable=True)
+    )
+    await case.source.audio.__anext__()
+    stream = case.stream = case.open()
+    await stream.__anext__()
+    events = stream._events
+    if lost:
+        receive = connection.receive_bytes
+
+        async def receive_bytes(timeout=None):
+            if events.full():  # with the last put done: it waits for a message
+                await connection.lose_a_cancel()
+            return await receive(timeout)
+
+        connection.receive_bytes = receive_bytes
+        await asyncio.wait_for(connection.reached.wait(), BOUND)
+    else:
+        while not events.full():
+            await asyncio.sleep(0)
+    session = stream._task
+    del stream
+    if how == "drop":
+        del case.stream
+        gc.collect()
+    else:
+        for task in case.tasks:
+            task.cancel()
+    await asyncio.wait({session}, timeout=BOUND)
+    assert session.cancelled()
+    assert connection.left
+
+
+@pytest.mark.parametrize("where", ["session", "source"])
+def test_a_system_exit_does_not_break_the_cleanup_of_other_tasks(monkeypatch, where):
+    """It leaves the event loop once. Raised again by the supervisor, it would end
+    asyncio.run()'s wait for the caller's other tasks."""
+    cleaned = []
+
+    async def other():
+        try:
+            await asyncio.sleep(FOREVER)
+        finally:
+            await asyncio.sleep(0.2)  # longer than the loop runs if it is cut short
+            cleaned.append(True)
+
+    async def exits():
+        yield CHUNK
+        raise SystemExit
+
+    async def main():
+        case = Case(
+            monkeypatch,
+            "duplex",
+            "exit" if where == "session" else "sending",
+            "quick",
+        )
+        if where == "source":
+            case.source.audio = exits()
+        task = asyncio.create_task(other())
+        await asyncio.sleep(0)
+        await case.start()
+        await task
+
+    with pytest.raises(SystemExit):
+        asyncio.run(main())
+    assert cleaned
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize(
+    "at", ["connecting", "connected", "sending", "closing", "refused"]
+)
+@pytest.mark.filterwarnings("error")
+def test_a_stream_collected_after_its_loop_was_closed(monkeypatch, api, at):
+    """Without asyncio.run() nothing ends the tasks: collecting them must not
+    raise. (Python itself logs that a pending task was destroyed.)"""
+    if api == "asr" and at == "refused":
+        pytest.skip("over at once")
+    raised = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: raised.append(u.exc_value))
+    loop = asyncio.new_event_loop()
+
+    async def main():
+        # While sending, Python closes the source where it waits, so a source
+        # that awaits in its cleanup raises by itself.
+        cleanup = "at once" if at == "sending" else "endless"
+        case = Case(monkeypatch, api, at, cleanup)
+        await case.start(to_be_dropped=True)
+        return case
+
+    case = loop.run_until_complete(main())
+    loop.close()
+    del case
+    monkeypatch.undo()
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: raised.append(u.exc_value))
+    gc.collect()
+    assert not raised
+
+
+@pytest.mark.parametrize("api", APIS)
+async def test_aclose_before_the_session_has_run_is_quiet(monkeypatch, api):
+    case = Case(monkeypatch, api, "connecting", "quick")
+    stream = case.open()
+    read = asyncio.create_task(stream.__anext__())
+    await asyncio.sleep(0)  # the read has made the session's task
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        await stream.aclose()  # before that task takes its first step
+        with pytest.raises(StopAsyncIteration):
+            await read
+        del stream, read
+        gc.collect()
+    assert not case.connection.reached.is_set() and case.connection.sent == []
+
+
+@pytest.mark.parametrize("api", APIS)
+async def test_a_dropped_stream_is_collected_and_its_connection_closed(
+    monkeypatch, api
+):
+    case = Case(monkeypatch, api, "sending", "quick")
+    await case.source.audio.__anext__()
+    stream = case.open()
+    await stream.__anext__()
+    await asyncio.wait_for(case.source.reading.wait(), BOUND)
+    session = stream._task
+    del stream
+    gc.collect()
+    await asyncio.wait({session}, timeout=BOUND)
+    assert session.cancelled()
+    assert case.connection.left
+    assert case.source.steps == ["cleanup", "done"]
