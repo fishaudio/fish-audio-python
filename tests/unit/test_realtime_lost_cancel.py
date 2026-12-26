@@ -91,7 +91,7 @@ class Connection:
 
 @pytest.mark.parametrize("api", ["asr", "duplex"])
 @pytest.mark.parametrize("at", ["connecting", "waiting", "receiving"])
-@pytest.mark.parametrize("how", ["aclose", "drop"])
+@pytest.mark.parametrize("how", ["aclose", "exit", "drop"])
 @pytest.mark.parametrize("by", ["stub", "anyio"])
 async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, by):
     connection = Connection(api, at, by)
@@ -104,13 +104,13 @@ async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, b
         try:
             while True:
                 yield CHUNK
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)  # as fast as it is taken
         finally:
             await asyncio.sleep(0.02)
             source.append("cleaned up")
 
     stream = open_stream(AsyncFishAudio(api_key="test-key"), api, audio())
-    if how == "aclose":
+    if how != "drop":
 
         async def read():
             return [event async for event in stream]
@@ -126,8 +126,9 @@ async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, b
     before = len(connection.sent)
 
     # AnyIO's own cancel, in the step in which ours comes.
-    if how == "aclose":
-        closer = asyncio.create_task(stream.aclose())
+    if how != "drop":
+        closing = stream.aclose() if how == "aclose" else stream.__aexit__(*[None] * 3)
+        closer = asyncio.create_task(closing)
         connection.scope.cancel()
         await asyncio.wait_for(closer, 2)
         assert session.done()
@@ -149,8 +150,8 @@ async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, b
     else:
         assert "audio" in connection.sent
         assert source == ["cleaned up"]
-        # At once: a chunk comes every 10 ms, and one may be on its way.
-        assert len(connection.sent) - before <= 3
+        # At once: only a chunk that was already on its way.
+        assert len(connection.sent) - before <= 1
     sent = len(connection.sent)
     await asyncio.sleep(0.05)
     assert len(connection.sent) == sent
