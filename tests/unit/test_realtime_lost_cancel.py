@@ -8,6 +8,7 @@ them: agronholm/anyio#1214. The session must end all the same.
 
 import asyncio
 import contextlib
+import copy
 import gc
 import sys
 
@@ -38,8 +39,9 @@ def open_stream(client, api, audio):
 
 class Connection:
     """A stub of ``aconnect_ws`` where a cancel is lost, while the session is
-    ``connecting``, or ``receiving`` with audio being sent. It is lost by the
-    ``stub``, on every version, or by ``anyio`` itself, where that still does it."""
+    ``connecting``, ``waiting`` for a server that never starts the session, or
+    ``receiving`` with audio being sent. It is lost by the ``stub``, on every
+    version, or by ``anyio`` itself, where that still does it."""
 
     def __init__(self, api, at, by):
         self.api, self.at, self.by = api, at, by
@@ -74,10 +76,10 @@ class Connection:
         return BytesMessage(data=await self.receive_bytes(timeout))
 
     async def receive_bytes(self, timeout=None):
-        if not self.started:
+        if not self.started and self.at != "waiting":
             self.started = True
             return ormsgpack.packb(STARTED[self.api])
-        if self.at == "receiving" and not self.waiting.is_set():
+        if self.at in ("waiting", "receiving") and not self.waiting.is_set():
             await self.drop_a_cancel()
         else:
             await asyncio.sleep(timeout)
@@ -88,7 +90,7 @@ class Connection:
 
 
 @pytest.mark.parametrize("api", ["asr", "duplex"])
-@pytest.mark.parametrize("at", ["connecting", "receiving"])
+@pytest.mark.parametrize("at", ["connecting", "waiting", "receiving"])
 @pytest.mark.parametrize("how", ["aclose", "drop"])
 @pytest.mark.parametrize("by", ["stub", "anyio"])
 async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, by):
@@ -121,6 +123,7 @@ async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, b
     await asyncio.wait_for(connection.waiting.wait(), 2)
     await asyncio.sleep(0.03)
     session = stream._task
+    before = len(connection.sent)
 
     # AnyIO's own cancel, in the step in which ours comes.
     if how == "aclose":
@@ -141,9 +144,13 @@ async def test_a_session_whose_cancel_was_lost_ends(monkeypatch, api, at, how, b
     assert connection.closed == connection.left == connection.opened
     if at == "connecting":
         assert connection.sent == []  # not even the first message
+    elif at == "waiting":
+        assert len(connection.sent) == 1  # the first message, and no audio
     else:
         assert "audio" in connection.sent
         assert source == ["cleaned up"]
+        # At once: a chunk comes every 10 ms, and one may be on its way.
+        assert len(connection.sent) - before <= 3
     sent = len(connection.sent)
     await asyncio.sleep(0.05)
     assert len(connection.sent) == sent
@@ -181,3 +188,32 @@ async def test_a_close_that_is_still_due_sends_the_close_frame(monkeypatch, api)
     await asyncio.wait_for(stream.aclose(), 2)
     assert connection.closed
     assert connection.left
+
+
+@pytest.mark.parametrize("api", ["asr", "duplex"])
+async def test_closing_a_stream_does_not_stop_a_copy_of_it(monkeypatch, api):
+    connections = []
+
+    def connect(*args, **kwargs):
+        connections.append(Connection(api, "open", "stub"))
+        return connections[-1].connect()
+
+    monkeypatch.setattr(
+        sys.modules[f"fishaudio.resources.{api}"], "aconnect_ws", connect
+    )
+
+    class Audio:  # can be read more than once
+        async def __aiter__(self):
+            while True:
+                yield CHUNK
+                await asyncio.sleep(0.01)
+
+    stream = open_stream(AsyncFishAudio(api_key="test-key"), api, Audio())
+    other = copy.copy(stream)
+    for one in (stream, other):
+        assert (await asyncio.wait_for(one.__anext__(), 2)).type in (
+            "session_started",
+            "session.started",
+        )
+        await asyncio.wait_for(one.aclose(), 2)
+    assert [c.closed for c in connections] == [True, True]

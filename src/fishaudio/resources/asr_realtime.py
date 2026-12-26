@@ -695,6 +695,26 @@ async def _in_turn(
     return await _to_the_end(task)
 
 
+class _Stop:
+    """Whether the caller has closed or dropped the stream of one session.
+
+    When ``task.cancel()`` comes in the same event-loop step as a cancel of
+    AnyIO's own (a TCP connect that has just won, a receive that has just timed
+    out), asyncio folds the two into one ``CancelledError``, and AnyIO swallows
+    it as its own (agronholm/anyio#1214; fixed there for Python 3.11+ only). So
+    the session also asks here after each such wait.
+    """
+
+    def __init__(self) -> None:
+        self.asked = False
+
+    async def check(self) -> None:
+        """End the session task here if its cancel was lost."""
+        if self.asked:
+            await asyncio.sleep(0)  # a cancel that is still due is raised here
+            raise asyncio.CancelledError
+
+
 class _AsyncLink:
     """The open connection, shared by the audio sender task and control methods."""
 
@@ -702,25 +722,11 @@ class _AsyncLink:
         self._ws: Optional[AsyncWebSocketSession] = None
         self._lock: Optional[asyncio.Lock] = None  # made in the session's loop
         self.handshake: Optional[httpx.Response] = None  # once connected
-        self.stopped = False  # the caller closed or dropped the stream
 
     @property
     def headers(self) -> httpx.Headers:
         """The handshake response's headers (empty before it)."""
         return _headers_of(self.handshake)
-
-    async def check_stopped(self) -> None:
-        """End the session task here if its cancel was lost.
-
-        When ``task.cancel()`` comes in the same event-loop step as a cancel of
-        AnyIO's own (a TCP connect that has just won, a receive that has just
-        timed out), asyncio folds the two into one ``CancelledError``, and AnyIO
-        swallows it as its own (agronholm/anyio#1214; fixed there for Python
-        3.11+ only). So ask after each such wait.
-        """
-        if self.stopped:
-            await asyncio.sleep(0)  # a cancel that is still due is raised here
-            raise asyncio.CancelledError
 
     def open(self, ws: AsyncWebSocketSession) -> None:
         self._lock = asyncio.Lock()
@@ -804,6 +810,7 @@ class _End:
 
 async def _run_session(
     link: _AsyncLink,
+    stop: _Stop,
     events: asyncio.Queue[Union[ASRRealtimeEvent, _End]],
     connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
     config: bytes,
@@ -824,7 +831,7 @@ async def _run_session(
         async with connect() as ws:
             link.handshake = protocol.handshake = _handshake_response(ws)
             try:
-                await link.check_stopped()
+                await stop.check()
                 try:
                     await _to_the_end(ws.send_bytes(config))
                 except LocalProtocolError:
@@ -836,7 +843,7 @@ async def _run_session(
                     ) from e
                 drain_until: Optional[float] = None
                 while True:
-                    await link.check_stopped()
+                    await stop.check()
                     failure = _failure(sender, link.handshake)
                     if failure and drain_until is None:
                         # One deadline for the whole drain: events that keep
@@ -931,6 +938,7 @@ class _AsyncSessionStream(Generic[_EventT]):
         self._link = link
         self._events: Optional[asyncio.Queue[Union[_EventT, _End]]] = None
         self._task: Optional[asyncio.Task[None]] = None
+        self._stop = _Stop()
         # The pending read of the queue. It outlives a cancelled __anext__, so an
         # event it has already taken is handed to the next read instead of lost.
         self._getter: Optional[asyncio.Future[Union[_EventT, _End]]] = None
@@ -963,6 +971,7 @@ class _AsyncSessionStream(Generic[_EventT]):
             raise StopAsyncIteration
         if self._events is None:
             self._events = asyncio.Queue[Union[_EventT, _End]](_EVENT_QUEUE_SIZE)
+            self._stop = _Stop()  # not shared with a copy of this stream
             self._task = asyncio.create_task(self._session(self._events))
         if self._reading:
             # Events have one order and one reader. Two reads waiting together
@@ -1053,7 +1062,7 @@ class _AsyncSessionStream(Generic[_EventT]):
         self._closed_by_caller = True
         self._drop_getter()
         if self._task is not None:
-            self._link.stopped = True
+            self._stop.asked = True
             self._task.cancel()
             while not self._task.done():
                 # The caller has stopped reading: drop what is queued, so that
@@ -1072,7 +1081,7 @@ class _AsyncSessionStream(Generic[_EventT]):
             self._drop_getter()
         task = getattr(self, "_task", None)
         if task is not None and not task.done():
-            self._link.stopped = True
+            self._stop.asked = True
             # RuntimeError: the event loop is already closed
             with contextlib.suppress(RuntimeError):
                 task.cancel()
@@ -1126,7 +1135,12 @@ class AsyncASRRealtimeStream(_AsyncSessionStream[ASRRealtimeEvent]):
         self, events: asyncio.Queue[Union[ASRRealtimeEvent, _End]]
     ) -> Coroutine[Any, Any, None]:
         return _run_session(
-            self._link, events, self._connect, self._config, self._audio_stream
+            self._link,
+            self._stop,
+            events,
+            self._connect,
+            self._config,
+            self._audio_stream,
         )
 
     def __aiter__(self) -> AsyncASRRealtimeStream:
