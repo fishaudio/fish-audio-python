@@ -10,6 +10,7 @@ speech-to-text client's.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import math
 import queue
@@ -27,7 +28,7 @@ from contextlib import (  # noqa: TC003 - runtime, for typing.get_type_hints
     AbstractAsyncContextManager,
     AbstractContextManager,
 )
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Optional
 
 import httpx  # noqa: TC002 - runtime, for typing.get_type_hints
 import ormsgpack
@@ -68,14 +69,12 @@ from fishaudio.resources.asr_realtime import (
     _astop_audio_stream,
     _AsyncLink,
     _AsyncSessionStream,
-    _End,
     _failure,
     _in_turn,
     _Link,
     _retrieve_exception,
     _stop_audio_stream,
     _SyncSessionStream,
-    _to_the_end,
 )
 from fishaudio.resources.realtime import _connection_lost
 from fishaudio.types.duplex import (
@@ -896,6 +895,8 @@ class _AsyncDuplexLink(_AsyncLink):
 async def _asend_audio(
     link: _AsyncDuplexLink, audio_stream: AsyncIterable[bytes]
 ) -> None:
+    link.take_source()
+    collected = False
     try:
         async for chunk in audio_stream:
             if link.ending:  # the session is over
@@ -907,11 +908,13 @@ async def _asend_audio(
             elif not await link.send_audio(bytes(chunk)):
                 return
         await link.end_source()
-    except BaseException:
+    except BaseException as e:
         link.ending = True  # a failed source ends the session: no more fill
+        collected = isinstance(e, GeneratorExit)  # nothing can be awaited
         raise
     finally:
-        await _astop_audio_stream(audio_stream)
+        if not collected:
+            await _astop_audio_stream(audio_stream)
 
 
 async def _afill_silence(link: _AsyncDuplexLink) -> None:
@@ -922,25 +925,28 @@ async def _afill_silence(link: _AsyncDuplexLink) -> None:
 
 async def _run_session(
     link: _AsyncDuplexLink,
-    events: asyncio.Queue[Union[DuplexEvent, _End]],
+    events: asyncio.Queue[DuplexEvent],
     connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
     start: bytes,
     audio_stream: AsyncIterable[bytes],
     silence_fill: bool,
-) -> None:
+) -> Optional[BaseException]:
     """Run one session from connect to close, inside a single task (see the
     realtime speech-to-text client's ``_run_session`` for why)."""
     wire = link.wire
     tasks: list[asyncio.Task[None]] = []
     sender: Optional[asyncio.Task[None]] = None
+    fill: Optional[asyncio.Task[None]] = None
     error: Optional[BaseException] = None
+    collected = False
     started = False
     try:
         async with connect() as ws:
+            link.state = "connected"
             link.handshake = wire.handshake = _handshake_response(ws)
             try:
                 try:
-                    await _to_the_end(ws.send_bytes(start))
+                    await link.start(ws, start)
                 except LocalProtocolError:
                     pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
@@ -949,7 +955,7 @@ async def _run_session(
                 drain_until: Optional[float] = None
                 close_by: Optional[float] = None
                 late_reads = 0
-                while True:
+                while not link.stop_requested:
                     now = time.monotonic()
                     failure = _failure(sender, link.handshake)
                     if failure is not None and drain_until is None:
@@ -997,6 +1003,8 @@ async def _run_session(
                         raise close_error from e
                     except HTTPXWSException as e:
                         raise _lost(wire, e) from e
+                    if link.stop_requested:  # the message came with the cancel
+                        break
                     if late:
                         late_reads += 1
                     if not isinstance(message, wsproto.events.BytesMessage):
@@ -1011,40 +1019,48 @@ async def _run_session(
                     if isinstance(event, DuplexSessionStartedEvent) and not started:
                         started = True
                         wire.on_started(event, time.monotonic())
-                        link.open(ws)
                         sender = asyncio.create_task(_asend_audio(link, audio_stream))
+                        link.open(ws, sender)
                         tasks.append(sender)
                         if silence_fill:
-                            tasks.append(asyncio.create_task(_afill_silence(link)))
+                            fill = asyncio.create_task(_afill_silence(link))
+                            tasks.append(fill)
                     await events.put(event)  # waits while the consumer is behind
             except Exception as e:  # noqa: BLE001 - re-raised to the consumer
                 # Leave the connection block without an exception: newer httpx-ws
                 # wraps one that crosses it in an ExceptionGroup.
                 error = e
+            except GeneratorExit:
+                collected = True  # its loop is closed: nothing can be awaited
+                raise
             finally:
+                link.state = "closing"
                 link.ending = True
                 link.close()
-                cancelled: Optional[asyncio.CancelledError] = None
-                for task in tasks:
-                    task.cancel()
-                if tasks:
-                    # Bounded: an audio stream whose cleanup never finishes must
-                    # not keep the connection open and the consumer waiting.
+                if not collected:
+                    cancelled: Optional[asyncio.CancelledError] = None
+                    if fill is not None:
+                        fill.cancel()
+                    if tasks:
+                        # Bounded: an audio stream whose cleanup never finishes must
+                        # not keep the connection open and the consumer waiting.
+                        try:
+                            await asyncio.wait(
+                                set(tasks), timeout=_SENDER_CLEANUP_SECONDS
+                            )
+                        except asyncio.CancelledError as e:
+                            cancelled = e
+                        for task in tasks:
+                            task.add_done_callback(_retrieve_exception)
+                    # The close frame is a write like any other: bound it.
                     try:
-                        await asyncio.wait(set(tasks), timeout=_SENDER_CLEANUP_SECONDS)
+                        await asyncio.wait_for(ws.close(), _CLOSE_WRITE_SECONDS)
                     except asyncio.CancelledError as e:
-                        cancelled = e
-                    for task in tasks:
-                        task.add_done_callback(_retrieve_exception)
-                # The close frame is a write like any other: bound it.
-                try:
-                    await asyncio.wait_for(ws.close(), _CLOSE_WRITE_SECONDS)
-                except asyncio.CancelledError as e:
-                    cancelled = cancelled or e
-                except Exception:
-                    logger.debug("Close frame was not sent", exc_info=True)
-                if cancelled is not None:
-                    raise cancelled
+                        cancelled = cancelled or e
+                    except Exception:
+                        logger.debug("Close frame was not sent", exc_info=True)
+                    if cancelled is not None:
+                        raise cancelled
     except Exception as e:  # noqa: BLE001 - re-raised to the consumer
         if error is None and link.handshake is not None:
             # httpx-ws's own background task failed: the connection is gone.
@@ -1054,10 +1070,7 @@ async def _run_session(
                 else _session_error(_connection_lost(e), link.handshake)
             )
         error = error or e
-    finally:
-        if sender is None:  # the sender never took the source: stop it here
-            await _astop_audio_stream(audio_stream)
-    await events.put(_End(error))
+    return error
 
 
 class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
@@ -1094,13 +1107,14 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
         super().__init__(_AsyncDuplexLink(_Wire(settings)))
         self._connect = connect
         self._start = _encode_session_start(settings)
-        self._audio_stream = audio_stream
+        self._source = self._audio_stream = audio_stream
         self._silence_fill = silence_fill
 
     def _session(
-        self, events: asyncio.Queue[Union[DuplexEvent, _End]]
-    ) -> Coroutine[Any, Any, None]:
-        return _run_session(
+        self, events: asyncio.Queue[DuplexEvent]
+    ) -> Callable[[], Coroutine[Any, Any, Optional[BaseException]]]:
+        return functools.partial(
+            _run_session,
             self._link,
             events,
             self._connect,
