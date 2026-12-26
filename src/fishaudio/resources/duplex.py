@@ -75,7 +75,6 @@ from fishaudio.resources.asr_realtime import (
     _retrieve_exception,
     _stop_audio_stream,
     _SyncSessionStream,
-    _to_the_end,
 )
 from fishaudio.resources.realtime import _connection_lost
 from fishaudio.types.duplex import (
@@ -896,7 +895,7 @@ class _AsyncDuplexLink(_AsyncLink):
 async def _asend_audio(
     link: _AsyncDuplexLink, audio_stream: AsyncIterable[bytes]
 ) -> None:
-    link.source_taken = True
+    link.take_source()
     collected = False
     try:
         async for chunk in audio_stream:
@@ -937,6 +936,7 @@ async def _run_session(
     wire = link.wire
     tasks: list[asyncio.Task[None]] = []
     sender: Optional[asyncio.Task[None]] = None
+    fill: Optional[asyncio.Task[None]] = None
     error: Optional[BaseException] = None
     collected = False
     started = False
@@ -945,10 +945,8 @@ async def _run_session(
             link.state = "connected"
             link.handshake = wire.handshake = _handshake_response(ws)
             try:
-                if link.stop_requested:  # its cancel was lost
-                    return None
                 try:
-                    await _to_the_end(ws.send_bytes(start))
+                    await link.start(ws, start)
                 except LocalProtocolError:
                     pass  # the server is already closing: its close decides
                 except HTTPXWSException as e:
@@ -1021,11 +1019,12 @@ async def _run_session(
                     if isinstance(event, DuplexSessionStartedEvent) and not started:
                         started = True
                         wire.on_started(event, time.monotonic())
-                        link.open(ws)
                         sender = asyncio.create_task(_asend_audio(link, audio_stream))
+                        link.open(ws, sender)
                         tasks.append(sender)
                         if silence_fill:
-                            tasks.append(asyncio.create_task(_afill_silence(link)))
+                            fill = asyncio.create_task(_afill_silence(link))
+                            tasks.append(fill)
                     await events.put(event)  # waits while the consumer is behind
             except Exception as e:  # noqa: BLE001 - re-raised to the consumer
                 # Leave the connection block without an exception: newer httpx-ws
@@ -1040,8 +1039,8 @@ async def _run_session(
                 link.close()
                 if not collected:
                     cancelled: Optional[asyncio.CancelledError] = None
-                    for task in tasks:
-                        task.cancel()
+                    if fill is not None:
+                        fill.cancel()
                     if tasks:
                         # Bounded: an audio stream whose cleanup never finishes must
                         # not keep the connection open and the consumer waiting.

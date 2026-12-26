@@ -15,6 +15,7 @@ import logging
 import selectors
 import sys
 import warnings
+import weakref
 from collections import deque
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
@@ -28,6 +29,7 @@ from wsproto.events import BytesMessage
 from fishaudio import AsyncFishAudio
 from fishaudio.exceptions import WebSocketError
 from fishaudio.resources import asr_realtime, duplex
+from fishaudio.resources.realtime import AsyncTTSAudioStream
 from fishaudio.types import DuplexAudioConfig
 
 from .realtime_server import SESSION_STARTED as ASR_STARTED
@@ -91,6 +93,7 @@ class Connection:
         self.api, self.at = api, at
         self.reached = asyncio.Event()
         self.sent: list[dict[str, Any]] = []
+        self.closes = 0
         self.left = False
         self.messages: deque[dict[str, Any]] = deque()
         self.flood: Optional[dict[str, Any]] = None  # sent without an end
@@ -127,7 +130,8 @@ class Connection:
         return BytesMessage(data=await self.receive_bytes(timeout))
 
     async def receive_bytes(self, timeout: Optional[float] = None) -> bytes:
-        await asyncio.sleep(0)
+        if self.at != "over at once":
+            await asyncio.sleep(0)
         if self.messages:
             return ormsgpack.packb(self.messages.popleft())
         if self.flood is not None:
@@ -137,12 +141,13 @@ class Connection:
             raise TimeoutError
         if self.at == "connected":
             self.reached.set()
-        if self.at == "closing":
+        if self.at in ("closing", "ended", "over at once"):
             raise WebSocketDisconnect(1011, "internal")
         await asyncio.sleep(FOREVER if timeout is None else timeout)
         raise TimeoutError
 
     async def close(self, *args: Any, **kwargs: Any) -> None:
+        self.closes += 1
         if self.at == "closing":
             self.reached.set()
             await asyncio.sleep(FOREVER)
@@ -193,12 +198,13 @@ class Case:
         self.before = asyncio.all_tasks()
         self.read: Any = None
 
-    def open(self) -> Any:
+    def open(self, audio: Any = None) -> Any:
+        audio = audio or self.source.audio
         client = AsyncFishAudio(api_key="test-key")
         if self.api == "asr":
-            return client.asr.stream_websocket(self.source.audio)
+            return client.asr.stream_websocket(audio)
         return client.duplex.converse(
-            self.source.audio,
+            audio,
             audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=24000),
             silence_fill=False,
         )
@@ -233,11 +239,8 @@ class Case:
     def named(self) -> dict[str, Any]:
         stream = self.stream
         named = {"read": self.read, "supervisor": stream._task}
-        getter = stream._getter
-        others = self.tasks - {self.read, stream._task, getter}
-        for task in others:
+        for task in self.tasks - {self.read, stream._task}:
             named[task.get_coro().__name__] = task
-        named["getter"] = getter
         return named
 
     async def stop(self, how: str, order: tuple[str, ...] = ()) -> float:
@@ -323,6 +326,8 @@ async def test_a_stop_ends_the_session(monkeypatch, caplog, api, at, how, cleanu
         assert connection.sent == []
     if at not in ("connecting", "lost, then no answer", "refused"):
         assert connection.left
+    # A connection that was open got its close frame, for which there is a limit.
+    assert connection.closes == connection.left
 
     # The source.
     if at in ("sending", "closing"):
@@ -440,13 +445,14 @@ async def test_a_second_aclose_does_not_cut_the_cleanup(monkeypatch):
 
 @pytest.mark.parametrize("api", APIS)
 @pytest.mark.parametrize("at", ["connecting", "sending"])
+@pytest.mark.parametrize("task", ["supervisor", "_run_session"])
 @on_virtual_time
-async def test_a_cancel_of_the_supervisor_alone_is_never_a_quiet_end(
-    monkeypatch, api, at
+async def test_a_cancel_of_one_task_alone_is_never_a_quiet_end(
+    monkeypatch, api, at, task
 ):
     case = Case(monkeypatch, api, at, "quick")
     await case.start()
-    case.stream._task.cancel()
+    case.named()[task].cancel()
     with pytest.raises(WebSocketError):
         await asyncio.wait_for(case.read, BOUND)
 
@@ -538,7 +544,8 @@ def test_a_system_exit_does_not_break_the_cleanup_of_other_tasks(monkeypatch, wh
 @pytest.mark.filterwarnings("error")
 def test_a_stream_collected_after_its_loop_was_closed(monkeypatch, api, at):
     """Without asyncio.run() nothing ends the tasks: collecting them must not
-    raise. (Python itself logs that a pending task was destroyed.)"""
+    raise, and the SDK must not keep them, and so the loop, for ever. (Python
+    itself logs that a pending task was destroyed.)"""
     if api == "asr" and at == "refused":
         pytest.skip("over at once")
     raised = []
@@ -555,11 +562,13 @@ def test_a_stream_collected_after_its_loop_was_closed(monkeypatch, api, at):
 
     case = loop.run_until_complete(main())
     loop.close()
-    del case
+    kept = weakref.ref(loop)
+    del case, loop
     monkeypatch.undo()
     monkeypatch.setattr(sys, "unraisablehook", lambda u: raised.append(u.exc_value))
     gc.collect()
     assert not raised
+    assert kept() is None
 
 
 @pytest.mark.parametrize("api", APIS)
@@ -647,3 +656,266 @@ async def test_a_session_that_ends_by_itself_leaves_no_task(monkeypatch, api):
     with pytest.raises(httpx.ConnectError):
         await stream.__anext__()
     assert not case.tasks
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("how", ["aclose", "drop"])
+@pytest.mark.parametrize("steps", range(30))
+@on_virtual_time
+async def test_nothing_is_sent_after_a_stop(monkeypatch, api, how, steps):
+    """At each step of the event loop, from the first read until audio flows: also
+    a message whose turn has come, but which has not begun. And the sender does
+    not take that for the end of the session: its one cancel would then come when
+    it is cleaning up the source."""
+    case = Case(monkeypatch, api, "sending", "at once")
+    cleaned = []
+
+    async def audio():
+        try:
+            while True:
+                yield CHUNK
+                await asyncio.sleep(0)
+        finally:
+            cleaned.append("begun")
+            await asyncio.sleep(CLEANUP["quick"])
+            cleaned.append("done")
+
+    case.source.audio = audio()
+    case.stream = case.open()
+    begun = case.stream.__anext__()
+    begun.send(None)
+    begun.close()
+    for _ in range(steps):
+        await asyncio.sleep(0)
+    if steps == 29:
+        assert "audio" in [m["type"] for m in case.connection.sent]
+    session = case.stream._task
+    sent = len(case.connection.sent)
+    if how == "aclose":
+        await case.stream.aclose()
+    else:
+        del case.stream
+        gc.collect()
+        await asyncio.wait({session}, timeout=BOUND)
+    assert session.done()
+    assert len(case.connection.sent) == sent
+    assert cleaned in ([], ["begun", "done"])
+
+
+@pytest.mark.parametrize("steps", range(1, 20))
+def test_asyncio_run_ends_at_any_step_of_a_failed_connection(monkeypatch, steps):
+    """Its cancel can come before the cleanup's task has taken a step. The source
+    then has no owner yet, and Python itself would close it without a limit."""
+    source: Any = None
+    loop = virtual_loop()
+
+    async def main():
+        nonlocal source
+        case = Case(monkeypatch, "duplex", "refused", "endless")
+        source = case.source
+        await source.audio.__anext__()
+        stream = case.open()
+
+        async def read():
+            async with stream:
+                await stream.__anext__()
+
+        case.read = asyncio.create_task(read())
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        return case
+
+    try:
+        case = loop.run_until_complete(main())
+        tasks = asyncio.all_tasks(loop)
+        for task in tasks:
+            task.cancel()
+        loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+        loop.run_until_complete(loop.shutdown_asyncgens())
+        assert loop.time() <= LIMIT + 0.02
+        assert source.steps == ["cleanup", "cut", "done"]
+        del case
+    finally:
+        loop.close()
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("first", ["closed", "open"])
+@pytest.mark.parametrize("cancelled_read", [False, True])
+def test_an_ended_session_is_read_to_its_end_without_waiting(
+    monkeypatch, api, first, cancelled_read
+):
+    """So also from another event loop, or with no time left (asyncio.timeout(0))."""
+    if api == "duplex" and cancelled_read:
+        pytest.skip("a cancelled read ends a Duplex session")
+    loop = virtual_loop()
+
+    async def main():
+        case = Case(monkeypatch, api, "ended", "at once")
+        connection, stream = case.connection, case.open()
+        arrive = asyncio.Event()
+        receive = connection.receive_bytes
+
+        async def receive_bytes(timeout=None):
+            if not connection.messages:
+                await arrive.wait()
+            return await receive(timeout)
+
+        connection.receive_bytes = receive_bytes
+        await stream.__anext__()
+        if cancelled_read:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(stream.__anext__(), 0.1)
+        connection.messages.append(
+            {"type": "speech_start", "seq": 1, "turn_index": 0, "audio_ms": 300}
+            if api == "asr"
+            else error_event("invalid_message", recoverable=True)
+        )
+        arrive.set()
+        await asyncio.wait({stream._task}, timeout=BOUND)
+        return stream
+
+    stream = loop.run_until_complete(main())
+    if first == "closed":
+        loop.close()
+
+    async def read():
+        with pytest.raises(StopIteration):  # it returned, in its first step
+            stream.__anext__().send(None)
+        with pytest.raises(WebSocketError) as raised:
+            stream.__anext__().send(None)
+        assert raised.value.close_code == 1011
+        with pytest.raises(StopAsyncIteration):
+            stream.__anext__().send(None)
+
+    try:
+        asyncio.run(read())
+    finally:
+        loop.close()
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("ended", [False, True])
+@on_virtual_time
+async def test_a_closed_stream_keeps_no_events(monkeypatch, api, ended):
+    """``ended``: with an error nobody read, whose frames hold the queue too."""
+    case = Case(monkeypatch, api, "ended" if ended else "sending", "at once")
+    stream = case.open()
+    await stream.__anext__()
+    if ended:
+        await asyncio.wait({stream._task}, timeout=BOUND)
+    events = weakref.ref(stream._events)
+    await stream.aclose()
+    await asyncio.sleep(0)
+    gc.collect()
+    assert events() is None
+
+
+@pytest.mark.parametrize("api", APIS)
+@on_virtual_time
+async def test_an_ended_stream_does_not_keep_the_frames_of_its_reader(monkeypatch, api):
+    """The error it raised has them in its traceback."""
+    case = Case(monkeypatch, api, "ended", "at once")
+    stream = case.open()
+
+    class Local:
+        pass
+
+    async def read():
+        local = Local()
+        with contextlib.suppress(WebSocketError):
+            async for _ in stream:
+                pass
+        return weakref.ref(local)
+
+    local = await read()
+    gc.collect()
+    assert local() is None
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("at", ["connecting", "sending"])
+@pytest.mark.parametrize("where", ["its cleanup", "its body"])
+@on_virtual_time
+async def test_a_source_that_closes_its_own_session(monkeypatch, api, at, where):
+    """The end waits for the source, so the source must not wait for the end."""
+    if at == "connecting" and (api == "asr" or where == "its body"):
+        pytest.skip("no task runs the source")
+    case = Case(monkeypatch, api, at, "at once")
+    steps = []
+
+    async def audio():
+        try:
+            yield CHUNK
+            case.source.reading.set()
+            if where == "its body":
+                await case.stream.aclose()
+                steps.append("closed")
+            yield CHUNK
+            await asyncio.sleep(FOREVER)
+        finally:
+            if where == "its cleanup":
+                await case.stream.aclose()
+                steps.append("closed")
+
+    case.source.audio = audio()
+    await case.start()
+    now = asyncio.get_running_loop().time
+    began = now()
+    if where == "its cleanup":
+        await asyncio.wait_for(case.stream.aclose(), BOUND)
+    await asyncio.wait_for(case.read, BOUND)
+    assert now() - began == seconds(0)
+    assert steps == ["closed"]
+    if where == "its body":  # closed before it yields the next chunk
+        assert not [m for m in case.connection.sent if m["type"] == "audio"]
+    assert not case.tasks
+
+
+@on_virtual_time
+async def test_a_source_whose_sender_never_ran_is_closed(monkeypatch):
+    """The session is over in the step that makes the sender, which is cancelled
+    before its first: the source is still the supervisor's."""
+    case = Case(monkeypatch, "duplex", "over at once", "quick")
+    await case.source.audio.__anext__()
+    stream = case.open()
+    await stream.__anext__()
+    with pytest.raises(WebSocketError):
+        await asyncio.wait_for(stream.__anext__(), BOUND)
+    assert case.source.steps == ["cleanup", "done"]
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("at", ["connecting", "connected", "sending", "closing"])
+@on_virtual_time
+async def test_the_source_is_closed_once(monkeypatch, api, at):
+    class Spy(AsyncTTSAudioStream):
+        """Of the kind the SDK closes. A generator cannot count its closes."""
+
+        def __init__(self) -> None:
+            self.closes = 0
+
+        def __aiter__(self) -> Any:
+            return self
+
+        async def __anext__(self) -> bytes:
+            case.source.reading.set()
+            await asyncio.sleep(FOREVER)
+            return CHUNK
+
+        async def aclose(self) -> None:
+            self.closes += 1
+
+    case = Case(monkeypatch, api, at, "at once")
+    await case.source.audio.__anext__()
+    source = Spy()
+    case.stream = case.open(source)
+    case.read = asyncio.create_task(case.stream.__anext__())
+    await asyncio.wait_for(
+        (case.source.reading if at == "sending" else case.connection.reached).wait(),
+        BOUND,
+    )
+    await asyncio.wait_for(case.stream.aclose(), BOUND)
+    await asyncio.gather(case.read, return_exceptions=True)
+    untaken = api == "asr" and at in ("connecting", "connected")
+    assert source.closes == (0 if untaken else 1)

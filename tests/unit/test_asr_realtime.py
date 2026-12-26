@@ -1841,8 +1841,9 @@ class TestAsyncSession:
             assert stream._events.qsize() == asr_realtime._EVENT_QUEUE_SIZE
 
             # The session task is waiting on the full queue: closing must still work.
+            session = stream._task
             await asyncio.wait_for(stream.aclose(), 2)
-            assert stream._task.done()
+            assert session.done()
             await astop(server)
 
     async def test_events_and_final_error_are_delivered_through_a_full_queue(
@@ -2227,11 +2228,12 @@ class TestAsyncSession:
                 announce.set()
                 assert (await stream.__anext__()).type == "session_done"
                 await cleanup_started.wait()
+                session = stream._task
                 closer = asyncio.ensure_future(stream.aclose())
                 done, _ = await asyncio.wait({closer}, timeout=2)
                 assert done, "aclose() waited for the peer to read again"
                 assert closer.result() is None
-                assert stream._task is not None and stream._task.done()
+                assert session is not None and session.done()
                 assert sockets[0].fileno() == -1  # dropped while the peer is stalled
             finally:
                 release.set()
