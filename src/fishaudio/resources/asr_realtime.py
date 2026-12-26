@@ -1110,7 +1110,8 @@ class _AsyncSessionStream(Generic[_EventT]):
         self._finished = True
         self._closed_by_caller = True
         self._drop_getter()
-        if self._task is not None:
+        # One that has ended may be of another event loop, which cannot be awaited.
+        if self._task is not None and not self._task.done():
             self._task.cancel()
             await asyncio.wait({self._task})
 

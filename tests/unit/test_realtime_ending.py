@@ -2,18 +2,22 @@
 
 One table: where the session is x how it is stopped x how long the audio
 source's cleanup takes. The connection is a stub, so each case is at a known
-step and a cancel can be lost on purpose, as AnyIO can lose one.
+step and a cancel can be lost on purpose, as AnyIO can lose one. The clock is
+virtual, so each case also says how long the end takes, exactly.
 """
 
 import asyncio
 import contextlib
+import functools
 import gc
 import itertools
 import logging
+import selectors
 import sys
 import warnings
 from collections import deque
-from typing import Any, Optional
+from types import SimpleNamespace
+from typing import Any, Callable, Optional
 
 import httpx
 import ormsgpack
@@ -34,6 +38,50 @@ CHUNK = b"\x01\x00" * 480
 APIS = ["asr", "duplex"]
 FOREVER = 60  # longer than any test waits
 BOUND = 10  # a case that takes this long hangs
+# How long the source's cleanup takes: within the limit of 1 s, though longer than
+# two polls (a repeated cancel would cut it), and beyond it.
+CLEANUP = {"at once": 0, "quick": 0.6, "long": 3, "endless": FOREVER}
+LIMIT = asr_realtime._SENDER_CLEANUP_SECONDS
+POLL = asr_realtime._POLL_SECONDS
+
+
+class VirtualTime(selectors.SelectSelector):
+    """The selector and the clock of a loop that never waits: when nothing is left
+    to run, its time jumps to the next timer."""
+
+    now = 0.0
+
+    def select(self, timeout: Optional[float] = None) -> Any:
+        assert timeout is not None, "every task waits, and no timer will wake one"
+        self.now += max(timeout, 0)
+        return super().select(0)
+
+
+def virtual_loop() -> asyncio.AbstractEventLoop:
+    clock = VirtualTime()
+    loop = asyncio.SelectorEventLoop(clock)
+    loop.time = lambda: clock.now  # type: ignore[method-assign]
+    return loop
+
+
+def on_virtual_time(test: Callable[..., Any]) -> Callable[..., Any]:
+    """Run an async test on a loop of its own, and end it as asyncio.run() does."""
+
+    @functools.wraps(test)
+    def run(*args: Any, **kwargs: Any) -> None:
+        loop = virtual_loop()
+        try:
+            loop.run_until_complete(test(*args, **kwargs))
+        finally:
+            left = asyncio.all_tasks(loop)
+            for task in left:
+                task.cancel()
+            if left:
+                loop.run_until_complete(asyncio.wait(left))
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
+
+    return run
 
 
 class Connection:
@@ -107,7 +155,6 @@ class Source:
         self.cleanup = cleanup
         self.steps: list[str] = []
         self.reading, self.cleaning = asyncio.Event(), asyncio.Event()
-        self.may_finish = asyncio.Event()
         self.audio = self._audio()
 
     async def _audio(self) -> Any:
@@ -119,12 +166,8 @@ class Source:
             self.steps.append("cleanup")
             self.cleaning.set()
             try:
-                if self.cleanup == "quick":  # several polls, so a repeat would cut it
-                    await asyncio.sleep(5 * asr_realtime._POLL_SECONDS)
-                elif self.cleanup == "long":
-                    await self.may_finish.wait()
-                elif self.cleanup != "at once":
-                    await asyncio.sleep(FOREVER)
+                if CLEANUP[self.cleanup]:
+                    await asyncio.sleep(CLEANUP[self.cleanup])
             except asyncio.CancelledError:
                 self.steps.append("cut")
                 raise
@@ -136,13 +179,9 @@ class Case:
     """A session with a started source, brought to the step ``at``."""
 
     def __init__(self, monkeypatch: Any, api: str, at: str, cleanup: str) -> None:
-        # The limit is far off for a cleanup that is to finish, and close for one
-        # that is not: no case depends on how fast the machine is.
-        limit = 30 if cleanup == "quick" else 0.1
+        clock = SimpleNamespace(monotonic=asyncio.get_running_loop().time)
         for module in (asr_realtime, duplex):
-            monkeypatch.setattr(module, "_POLL_SECONDS", 0.02)
-            monkeypatch.setattr(module, "_CLOSE_WRITE_SECONDS", 0.1)
-            monkeypatch.setattr(module, "_SENDER_CLEANUP_SECONDS", limit)
+            monkeypatch.setattr(module, "time", clock)
         self.api, self.at = api, at
         self.connection = Connection(api, at)
         self.source = Source(cleanup)
@@ -201,17 +240,19 @@ class Case:
         named["getter"] = getter
         return named
 
-    async def stop(
-        self,
-        how: str,
-        order: Optional[tuple[str, ...]] = None,
-        bound: float = BOUND,
-    ) -> None:
+    async def stop(self, how: str, order: tuple[str, ...] = ()) -> float:
+        """Stop the session, and return how long it took to end."""
+        now = asyncio.get_running_loop().time
+        began = now()
         session = self.stream._task
         ends = {task for task in (self.read, session) if task is not None}
         if how == "aclose":
             await asyncio.wait_for(self.stream.aclose(), BOUND)
-        elif how == "drop":
+            took = now() - began
+            assert session.done()
+            await asyncio.wait(ends, timeout=0.1)
+            return took
+        if how == "drop":
             del self.stream
             gc.collect()
         elif how == "read":
@@ -219,14 +260,17 @@ class Case:
         else:  # the end of asyncio.run(): each task there is, once, in any order
             named = self.named()
             ends = set(named.values())
-            for name in order or ():
+            for name in order:
                 named.pop(name).cancel()
             for task in named.values():
                 task.cancel()
-        _, running = await asyncio.wait(ends, timeout=bound)
-        for task in running:
-            task.cancel()  # do not leave it running if this fails
+        _, running = await asyncio.wait(ends, timeout=BOUND)
         assert not running
+        return now() - began
+
+
+def seconds(expected: float) -> Any:
+    return pytest.approx(expected, abs=0.02)  # the loop's timers round up
 
 
 @pytest.mark.parametrize("api", APIS)
@@ -245,15 +289,28 @@ class Case:
         "refused",
     ],
 )
-async def test_a_stop_ends_the_session(monkeypatch, api, at, how, cleanup):
+@on_virtual_time
+async def test_a_stop_ends_the_session(monkeypatch, caplog, api, at, how, cleanup):
     if api == "asr" and at == "refused":
         pytest.skip("over at once: speech to text leaves the source to the caller")
     if at == "sending" and how == "end of the loop":
         pytest.skip("in test_the_end_of_the_loop_while_sending")
+    caplog.set_level(logging.DEBUG, "fishaudio")
     case = Case(monkeypatch, api, at, cleanup)
     await case.start(to_be_dropped=how == "drop")
-    await case.stop(how)
+    took = await case.stop(how)
     source, connection = case.source, case.connection
+
+    # A cancel that was lost before the connection opened is repeated at the next
+    # poll. Then only the cleanup is waited for, and never past the limit.
+    expected = POLL if at == "lost, then no answer" else 0
+    if at == "closing":
+        pass  # the cleanup's time was up, or it had finished, before the stop
+    elif at == "refused" and how == "end of the loop":
+        pass  # the loop cancels the cleanup itself
+    elif api == "duplex" or at == "sending":
+        expected += min(CLEANUP[cleanup], LIMIT)
+    assert took == seconds(expected)
 
     if how == "aclose":
         assert case.read.exception() is None  # the loop just ends
@@ -285,51 +342,53 @@ async def test_a_stop_ends_the_session(monkeypatch, api, at, how, cleanup):
     else:
         assert source.steps == ["cleanup", "cut", "done"]
 
-    left = case.tasks
-    if source.steps == ["cleanup"]:
-        assert len(left) == 1  # the sender, in a cleanup that is out of time
-        sender = left.pop()
-        sender.cancel()
-        await asyncio.wait({sender}, timeout=BOUND)
-    assert not left
-    source.may_finish.set()
-    with contextlib.suppress(asyncio.TimeoutError):  # one that never finishes
-        await asyncio.wait_for(source.audio.aclose(), 0.2)
+    # Nothing else runs on: only a sender whose cleanup is out of time.
+    assert len(case.tasks) == (source.steps == ["cleanup"])
+    # One owner for the source: nobody else tried to close it.
+    assert "Closing the audio stream failed" not in caplog.text
 
 
 @pytest.mark.parametrize("cleanup", ["quick", "endless"])
 @pytest.mark.parametrize(
     "order", list(itertools.permutations(["read", "supervisor", "_run_session"]))
 )
+@on_virtual_time
 async def test_the_end_of_the_loop_in_any_order(monkeypatch, caplog, order, cleanup):
     """The tasks are in a set, so asyncio.run() cancels them in any order."""
     case = Case(monkeypatch, "duplex", "connecting", cleanup)
     await case.start()
-    await case.stop("end of the loop", order)
+    took = await case.stop("end of the loop", order)
+    assert took == seconds(min(CLEANUP[cleanup], LIMIT))
     cut = [] if cleanup == "quick" else ["cut"]
     assert case.source.steps == ["cleanup", *cut, "done"]
     assert not case.tasks
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="as in 1.23.0: the loop's cancel starts the cleanup inside the source's "
-    "own await, in the sender, and the session's cancel of the sender cuts it if it "
-    "comes later, or is one with the first if it comes in the same step",
-)
+def sending_cells() -> Any:
+    """The loop's cancel starts the cleanup inside the source's own await, in the
+    sender. The session cancels the sender as well. If it runs before the sender,
+    the two cancels are one, and nothing cuts a long cleanup; if it runs after, its
+    cancel cuts a quick one. So the order decides which cell fails, each time."""
+    for order in itertools.permutations(["supervisor", "_run_session", "_asend_audio"]):
+        one_cancel = order.index("_run_session") < order.index("_asend_audio")
+        for cleanup in ("quick", "long", "endless"):
+            fails = one_cancel == (cleanup != "quick")
+            reason = "not cut at the limit" if one_cancel else "cut before the limit"
+            marks = [pytest.mark.xfail(strict=True, reason=f"{reason}, as in 1.23.1")]
+            yield pytest.param(order, cleanup, marks=marks if fails else [])
+
+
 @pytest.mark.parametrize("api", APIS)
-@pytest.mark.parametrize("cleanup", ["quick", "long", "endless"])
-@pytest.mark.parametrize(
-    "order",
-    list(itertools.permutations(["supervisor", "_run_session", "_asend_audio"])),
-)
+@pytest.mark.parametrize(("order", "cleanup"), sending_cells())
+@on_virtual_time
 async def test_the_end_of_the_loop_while_sending(monkeypatch, api, cleanup, order):
-    """Wanted: a quick cleanup completes, and any other is cut at the limit."""
+    """Wanted: a quick cleanup completes, and any other is cut by the limit."""
     case = Case(monkeypatch, api, "sending", cleanup)
     await case.start()
-    await case.stop("end of the loop", order, bound=1)
+    took = await case.stop("end of the loop", order)
     cut = [] if cleanup == "quick" else ["cut"]
     assert case.source.steps == ["cleanup", *cut, "done"]
+    assert took <= LIMIT + 0.02
 
 
 def test_asyncio_run_ends_and_cuts_a_long_cleanup(monkeypatch, caplog):
@@ -349,37 +408,39 @@ def test_asyncio_run_ends_and_cuts_a_long_cleanup(monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("cleanup", ["long", "endless"])
+@on_virtual_time
 async def test_a_failed_connection_waits_for_the_cleanup_with_a_limit(
     monkeypatch, cleanup
 ):
     """Nobody asked to stop: the error comes, and the cleanup goes on by itself."""
     case = Case(monkeypatch, "duplex", "refused", cleanup)
     await case.start()
+    now = asyncio.get_running_loop().time
+    began = now()
     with pytest.raises(httpx.ConnectError):
         await asyncio.wait_for(case.read, BOUND)
+    assert now() - began == seconds(LIMIT)
     assert case.source.steps == ["cleanup"]
     (left,) = case.tasks
-    if cleanup == "long":
-        case.source.may_finish.set()
-        await asyncio.wait_for(left, BOUND)
-        assert case.source.steps == ["cleanup", "done"]
-    else:
-        left.cancel()
-        await asyncio.wait({left})
+    await asyncio.wait({left})
+    assert now() - began == seconds(CLEANUP[cleanup])
+    assert case.source.steps == ["cleanup", "done"]
 
 
+@on_virtual_time
 async def test_a_second_aclose_does_not_cut_the_cleanup(monkeypatch):
     case = Case(monkeypatch, "duplex", "connecting", "quick")
     await case.start()
     first = asyncio.create_task(case.stream.aclose())
     await asyncio.wait_for(case.source.cleaning.wait(), BOUND)
-    await case.stop("aclose")
+    assert await case.stop("aclose") == seconds(CLEANUP["quick"])
     await first
     assert case.source.steps == ["cleanup", "done"]
 
 
 @pytest.mark.parametrize("api", APIS)
 @pytest.mark.parametrize("at", ["connecting", "sending"])
+@on_virtual_time
 async def test_a_cancel_of_the_supervisor_alone_is_never_a_quiet_end(
     monkeypatch, api, at
 ):
@@ -393,6 +454,7 @@ async def test_a_cancel_of_the_supervisor_alone_is_never_a_quiet_end(
 @pytest.mark.parametrize("api", APIS)
 @pytest.mark.parametrize("how", ["drop", "end of the loop"])
 @pytest.mark.parametrize("lost", [False, True])
+@on_virtual_time
 async def test_a_full_queue_does_not_hold_the_end_up(monkeypatch, api, how, lost):
     """``lost``: the last message comes together with the cancel, which AnyIO
     then drops, and there is no room for it."""
@@ -481,7 +543,7 @@ def test_a_stream_collected_after_its_loop_was_closed(monkeypatch, api, at):
         pytest.skip("over at once")
     raised = []
     monkeypatch.setattr(sys, "unraisablehook", lambda u: raised.append(u.exc_value))
-    loop = asyncio.new_event_loop()
+    loop = virtual_loop()
 
     async def main():
         # While sending, Python closes the source where it waits, so a source
@@ -501,6 +563,7 @@ def test_a_stream_collected_after_its_loop_was_closed(monkeypatch, api, at):
 
 
 @pytest.mark.parametrize("api", APIS)
+@on_virtual_time
 async def test_aclose_before_the_session_has_run_is_quiet(monkeypatch, api):
     case = Case(monkeypatch, api, "connecting", "quick")
     stream = case.open()
@@ -517,6 +580,7 @@ async def test_aclose_before_the_session_has_run_is_quiet(monkeypatch, api):
 
 
 @pytest.mark.parametrize("api", APIS)
+@on_virtual_time
 async def test_a_dropped_stream_is_collected_and_its_connection_closed(
     monkeypatch, api
 ):
@@ -532,3 +596,38 @@ async def test_a_dropped_stream_is_collected_and_its_connection_closed(
     assert session.cancelled()
     assert case.connection.left
     assert case.source.steps == ["cleanup", "done"]
+
+
+@pytest.mark.parametrize("api", APIS)
+@pytest.mark.parametrize("first", ["closed", "open"])
+@pytest.mark.parametrize("ended", ["with an error", "by aclose()"])
+def test_aclose_of_an_ended_session_in_another_loop(monkeypatch, api, first, ended):
+    """For example one asyncio.run() to read and a second one to close."""
+    loop = asyncio.new_event_loop()
+
+    async def main():
+        failed = ended == "with an error"
+        case = Case(monkeypatch, api, "refused" if failed else "connecting", "at once")
+        if failed:
+            case.stream = case.open()
+            with pytest.raises(httpx.ConnectError):
+                await case.stream.__anext__()
+        else:
+            await case.start()
+            await case.stop("aclose")
+        return case.stream
+
+    stream = loop.run_until_complete(main())
+    if first == "closed":
+        loop.close()
+
+    async def close():
+        closing = asyncio.ensure_future(stream.aclose())
+        await asyncio.sleep(0)
+        assert closing.done()  # in its first step: it waited for nothing
+        await closing
+
+    try:
+        asyncio.run(close())
+    finally:
+        loop.close()
