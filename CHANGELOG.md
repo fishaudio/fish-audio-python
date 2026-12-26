@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.23.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.23.0...fish-audio-sdk-v1.23.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* leave None in a list out of the query ([#325](https://github.com/fishaudio/fish-audio-python/issues/325)) ([6646b7b](https://github.com/fishaudio/fish-audio-python/commit/6646b7ba277ea89381f391cde1a555277cb59ae4))
+* **realtime:** keep the session when an async call is cancelled while it sends ([#326](https://github.com/fishaudio/fish-audio-python/issues/326)) ([f224f4a](https://github.com/fishaudio/fish-audio-python/commit/f224f4ab623aa38949fdcae07bbdef85468a7835))
+
 ## [1.23.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.22.1...fish-audio-sdk-v1.23.0) (2026-12-24)
 
 
