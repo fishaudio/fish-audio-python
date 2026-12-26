@@ -1088,6 +1088,7 @@ class _AsyncSessionStream(Generic[_EventT]):
         # The session task ended first, or aclose() dropped the getter. Either way
         # the getter has taken nothing: what the session queued last is still there.
         getter.cancel()
+        await asyncio.wait({getter})  # leave no task behind
         with contextlib.suppress(asyncio.QueueEmpty):
             return events.get_nowait()
         return None

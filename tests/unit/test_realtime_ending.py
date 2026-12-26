@@ -631,3 +631,19 @@ def test_aclose_of_an_ended_session_in_another_loop(monkeypatch, api, first, end
         asyncio.run(close())
     finally:
         loop.close()
+
+
+def test_the_limit_for_the_cleanup_is_the_documented_one():
+    """1 s, in docs/dev/realtime/duplex-converse.md. The cases above read it."""
+    assert asr_realtime._SENDER_CLEANUP_SECONDS == 1.0
+    assert duplex._SENDER_CLEANUP_SECONDS == 1.0
+
+
+@pytest.mark.parametrize("api", APIS)
+@on_virtual_time
+async def test_a_session_that_ends_by_itself_leaves_no_task(monkeypatch, api):
+    case = Case(monkeypatch, api, "refused", "at once")
+    stream = case.open()
+    with pytest.raises(httpx.ConnectError):
+        await stream.__anext__()
+    assert not case.tasks
