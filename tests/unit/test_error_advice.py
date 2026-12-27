@@ -139,19 +139,21 @@ def _asr_async(url: str) -> None:
     asyncio.run(run())
 
 
-PCM = DuplexAudioConfig(encoding="pcm", sample_rate=16000)
+MULAW = DuplexAudioConfig(encoding="mulaw", sample_rate=8000)
 
 
 def _duplex(url: str) -> None:
-    with FishAudio(api_key="replace_me", base_url=url) as client:
-        with client.duplex.converse(iter([b"\0" * 320]), audio=PCM) as call:
-            list(call)
+    with (
+        FishAudio(api_key="replace_me", base_url=url) as client,
+        client.duplex.converse(iter([b"\0" * 320]), audio=MULAW) as call,
+    ):
+        list(call)
 
 
 def _duplex_async(url: str) -> None:
     async def run() -> None:
         async with AsyncFishAudio(api_key="replace_me", base_url=url) as client:
-            stream = client.duplex.converse(_items(b"\0" * 320), audio=PCM)
+            stream = client.duplex.converse(_items(b"\0" * 320), audio=MULAW)
             async with stream as call:
                 async for _ in call:
                     pass
