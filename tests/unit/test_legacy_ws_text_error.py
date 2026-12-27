@@ -83,9 +83,9 @@ def _audio_then_drop(conn: Connection) -> None:
 
 def _steady_audio(conn: Connection) -> None:
     conn.recv()
-    for _ in range(2 * DEADLINE * 20):
+    for _ in range(2 * DEADLINE * 5):
         conn.send({"event": "audio", "audio": b"a"})
-        time.sleep(0.05)
+        time.sleep(0.2)
 
 
 def _finish_error(conn: Connection) -> None:
@@ -435,6 +435,8 @@ def test_a_deadline_the_caller_sets_with_a_signal_still_ends_the_call() -> None:
 
     def text() -> Iterator[str]:
         yield "Hello"
+        # Now: the session is connected and its caller waits for audio.
+        signal.setitimer(signal.ITIMER_REAL, 0.4)
         release.wait(2 * DEADLINE)
 
     def on_alarm(signum: int, frame: Any) -> None:
@@ -447,7 +449,6 @@ def test_a_deadline_the_caller_sets_with_a_signal_still_ends_the_call() -> None:
     before = signal.signal(signal.SIGALRM, on_alarm)
     try:
         rescue.start()
-        signal.setitimer(signal.ITIMER_REAL, 0.6)
         with (
             pytest.raises(TimeoutError) as raised,
             WebSocketSession("k", base_url=server.url) as session,

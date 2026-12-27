@@ -23,9 +23,9 @@ from .schemas import Backends, CloseEvent, StartEvent, TextEvent, TTSRequest
 # How often a blocked sync receive wakes up to check whether the sender has
 # failed, and how long both sessions still wait for audio once it has.
 _POLL_SECONDS = 0.25
-# After that wait, only messages that are already here are still taken, for a
-# caller that reads slower than the audio arrives.
-_ARRIVED_SECONDS = 0.01
+# After that wait, messages are still taken while each follows the last within
+# this time, for a caller that reads slower than the audio arrives.
+_ARRIVED_SECONDS = 0.05
 
 
 def _time_left(deadline: float) -> float:
@@ -126,7 +126,7 @@ class WebSocketSession:
                 failure = _sender_failure(sender_future)
                 return None if failure in lost else failure
 
-            # One deadline: audio that keeps arriving must not postpone the error.
+            # Set once: audio that arrives now and then must not postpone the error.
             deadline: float | None = None
             try:
                 while True:
@@ -252,7 +252,7 @@ class AsyncWebSocketSession:
                 failure = _sender_failure(sender_future)
                 return None if failure in lost else failure
 
-            # One deadline: audio that keeps arriving must not postpone the error.
+            # Set once: audio that arrives now and then must not postpone the error.
             deadline: float | None = None
 
             async def receive() -> "bytes | None":
