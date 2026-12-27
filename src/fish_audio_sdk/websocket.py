@@ -7,8 +7,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import httpx
 import ormsgpack
 from httpx_ws import (
+    HTTPXWSException,
     WebSocketDisconnect,
-    WebSocketNetworkError,
     aconnect_ws,
     connect_ws,
 )
@@ -23,7 +23,8 @@ from .schemas import Backends, CloseEvent, StartEvent, TextEvent, TTSRequest
 # How often a blocked sync receive wakes up to check whether the sender has
 # failed, and how long both sessions still wait for audio once it has.
 _POLL_SECONDS = 0.25
-# After that wait, only a message that is already here is still taken.
+# After that wait, only messages that are already here are still taken, for a
+# caller that reads slower than the audio arrives.
 _ARRIVED_SECONDS = 0.01
 
 
@@ -142,13 +143,15 @@ class WebSocketSession:
                     except (queue.Empty, TimeoutError):  # httpx-ws < 0.10 / 0.10
                         if failure is None:
                             continue
-                    except (WebSocketDisconnect, WebSocketNetworkError) as e:
+                    except HTTPXWSException as e:
                         closed = e
                     if message is None:
                         own = text_failure()
                         if own is not None:
                             raise own
-                        if isinstance(closed, WebSocketNetworkError):
+                        if closed is not None and not isinstance(
+                            closed, WebSocketDisconnect
+                        ):
                             raise closed
                         raise WebSocketErr from (closed or failure)
                     data = ormsgpack.unpackb(message)
@@ -276,13 +279,15 @@ class AsyncWebSocketSession:
                     message = closed = None
                     try:
                         message = await receive()
-                    except (WebSocketDisconnect, WebSocketNetworkError) as e:
+                    except HTTPXWSException as e:
                         closed = e
                     if message is None:
                         own = text_failure()
                         if own is not None:
                             raise own
-                        if isinstance(closed, WebSocketNetworkError):
+                        if closed is not None and not isinstance(
+                            closed, WebSocketDisconnect
+                        ):
                             raise closed
                         raise WebSocketErr from (
                             closed or _sender_failure(sender_future)

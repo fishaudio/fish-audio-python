@@ -5,6 +5,7 @@ stays silent, so a client that only waits for the server would wait forever."""
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 import threading
 import time
@@ -75,6 +76,7 @@ def _audio_then_drop(conn: Connection) -> None:
     conn.recv()
     conn.send({"event": "audio", "audio": b"a"})
     conn.send({"event": "audio", "audio": b"b"})
+    conn.drop()
 
 
 def _steady_audio(conn: Connection) -> None:
@@ -163,18 +165,57 @@ def test_the_text_streams_exception_reaches_the_caller(
     kind: str, before: list[str]
 ) -> None:
     error = SourceError("boom")
-    threads = set(threading.enumerate())
     result, _, server = _outcome(kind, _silent, [*before, error])
     assert result is error
     # The connection was closed with a close frame, and without a stop event.
     conn = server.stop()
     assert conn.close_code == 1000
     assert [m["event"] for m in conn.received] == ["start", *("text" for _ in before)]
-    # Nothing keeps the process from exiting.
-    deadline = time.monotonic() + DEADLINE
-    while set(threading.enumerate()) - threads and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert set(threading.enumerate()) - threads == set()
+
+
+_SCRIPT = """
+import asyncio, sys
+from fish_audio_sdk import AsyncWebSocketSession, TTSRequest, WebSocketSession
+
+kind, url = sys.argv[1:]
+
+def text():
+    yield "Hello"
+    raise RuntimeError("boom")
+
+async def atext():
+    yield "Hello"
+    raise RuntimeError("boom")
+
+async def run():
+    async with AsyncWebSocketSession("k", base_url=url) as session:
+        async for _ in session.tts(TTSRequest(text=""), atext()):
+            pass
+
+if kind == "sync":
+    with WebSocketSession("k", base_url=url) as session:
+        list(session.tts(TTSRequest(text=""), text()))
+else:
+    asyncio.run(run())
+"""
+
+
+@both
+def test_the_process_exits_with_the_text_streams_exception(kind: str) -> None:
+    server = RealtimeServer(_silent)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _SCRIPT, kind, server.url],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    finally:
+        server.close()
+    assert done.returncode == 1
+    assert done.stderr.strip().endswith("RuntimeError: boom")
+    server.stop()
 
 
 @both
