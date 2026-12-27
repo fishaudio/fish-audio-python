@@ -140,6 +140,10 @@ _CHECK_KEY = (
     f"FISH_API_KEY environment variable. Manage keys at {_KEYS_URL}"
 )
 
+_KEY_TEXTS = ("invalid token", "invalid cli access token")
+"""The API's texts, in lower case, for a wrong API key over HTTP. The second is
+that of the agents endpoints."""
+
 _KEY_CODES = (None, "invalid_api_key", "missing_api_key", "unauthorized")
 """The error codes of a refused handshake's 401 that is about the API key.
 Others are about something else, such as an ephemeral token already used."""
@@ -175,9 +179,9 @@ response has the API's own sentence in its body."""
 
 def _advice(error: APIError) -> Optional[str]:
     """What the caller can do about an HTTP response that says the key is wrong
-    (a 401 with the API's text for it; any other text, such as one about the
+    (a 401 with one of the API's texts for it; any other text, such as one about the
     account, says enough itself) or that a scope is missing (403)."""
-    if error.status == 401 and error.message.lower() == "invalid token":
+    if error.status == 401 and error.message.lower() in _KEY_TEXTS:
         return _CHECK_KEY
     return _scope_advice(error)
 

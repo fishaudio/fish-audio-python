@@ -200,7 +200,21 @@ def _refused(call: Any, status: int, message: str, headers: dict[str, str]) -> A
             f"HTTP 403: {SCOPE_TEXT}. {MISSING_SCOPE}",
             id="missing-scope",
         ),
+        pytest.param(
+            401,
+            "Invalid CLI access token",
+            {},
+            f"HTTP 401: Invalid CLI access token. {CHECK_KEY}",
+            id="wrong-key-agents",
+        ),
         # Any other text of a 401 is shown as the API sent it.
+        pytest.param(
+            401,
+            "This endpoint requires a Fish Audio API key.",
+            {"x-fish-error-code": "unauthorized"},
+            "HTTP 401: This endpoint requires a Fish Audio API key.",
+            id="token-minting",
+        ),
         pytest.param(
             401,
             "User is banned: spam",
