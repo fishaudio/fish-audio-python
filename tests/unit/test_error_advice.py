@@ -43,8 +43,8 @@ NO_CREDIT = (
     "https://fish.audio/app/developers/billing"
 )
 SPEND_LIMIT = (
-    "The API key reached its spend limit. Wait for the reset, or raise the "
-    "limit at https://fish.audio/app/api-keys"
+    "The API key reached its spend limit. A team owner or admin can raise or "
+    "reset it at https://fish.audio/app/api-keys"
 )
 BAD_TOKEN = (
     "The ephemeral token is invalid, expired or already used. "

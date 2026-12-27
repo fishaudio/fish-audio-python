@@ -157,8 +157,8 @@ _BAD_TOKEN = (
 _REFUSED = {
     "insufficient_balance": _NO_CREDIT,
     "api_key_spend_limit_exceeded": (
-        "The API key reached its spend limit. Wait for the reset, or raise the "
-        f"limit at {_KEYS_URL}"
+        "The API key reached its spend limit. A team owner or admin can raise or "
+        f"reset it at {_KEYS_URL}"
     ),
     "invalid_ephemeral_token": _BAD_TOKEN,
     "ephemeral_token_already_used": _BAD_TOKEN,
