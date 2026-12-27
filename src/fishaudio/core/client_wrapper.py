@@ -157,13 +157,16 @@ _BAD_TOKEN = (
 _REFUSED = {
     "insufficient_balance": _NO_CREDIT,
     "api_key_spend_limit_exceeded": (
-        f"The API key reached its spend limit. Raise or reset it at {_KEYS_URL}"
+        "The API key reached its spend limit. Wait for the reset, or raise the "
+        f"limit at {_KEYS_URL}"
     ),
     "invalid_ephemeral_token": _BAD_TOKEN,
     "ephemeral_token_already_used": _BAD_TOKEN,
     "ephemeral_token_expired": _BAD_TOKEN,
     "origin_not_allowed": (
-        "The ephemeral token's allowed_origins do not include this request's Origin."
+        "The ephemeral token has allowed_origins, and this request's Origin is "
+        "missing or not one of them. Outside a browser, use a token minted without "
+        "allowed_origins."
     ),
 }
 """What a refused WebSocket handshake with this error code means. An HTTP

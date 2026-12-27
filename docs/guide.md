@@ -1100,7 +1100,7 @@ from fishaudio.exceptions import (
 try:
     audio = client.tts.convert(text="Hello!")
 except AuthenticationError as e:
-    print(e)  # says to check the API key, and where to find it
+    print(e)  # for a wrong API key, says where to check it
 except RateLimitError:
     print("Rate limit exceeded")
 except APIError as e:

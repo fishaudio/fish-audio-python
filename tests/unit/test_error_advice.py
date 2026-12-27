@@ -43,14 +43,18 @@ NO_CREDIT = (
     "https://fish.audio/app/developers/billing"
 )
 SPEND_LIMIT = (
-    "The API key reached its spend limit. "
-    "Raise or reset it at https://fish.audio/app/api-keys"
+    "The API key reached its spend limit. Wait for the reset, or raise the "
+    "limit at https://fish.audio/app/api-keys"
 )
 BAD_TOKEN = (
     "The ephemeral token is invalid, expired or already used. "
     "Mint a new one for each connection."
 )
-ORIGIN = "The ephemeral token's allowed_origins do not include this request's Origin."
+ORIGIN = (
+    "The ephemeral token has allowed_origins, and this request's Origin is "
+    "missing or not one of them. Outside a browser, use a token minted without "
+    "allowed_origins."
+)
 
 SCOPE_TEXT = (
     "this API key or ephemeral token does not have the required scope for this endpoint"
@@ -285,6 +289,15 @@ def test_realtime_by_code(status, code, advice):
     error = _refused(_tts, status, "lost", headers)
     plain = f"HTTP {status}: {error.message}"
     assert str(error) == (f"{plain}. {advice}" if advice else plain)
+
+
+@pytest.mark.parametrize(
+    ("call", "scope"),
+    [(_http, "models:write"), (_asr, "stt:write"), (_duplex, "realtime:write")],
+)
+def test_the_scope_is_the_one_the_api_names(call, scope):
+    error = _refused(call, 403, "no", {"x-fish-required-scope": scope})
+    assert f"Missing scope: {scope}. " in str(error)
 
 
 @pytest.mark.parametrize("scope", ["a b", "x" * 65, "tts:write\u00e9", ""])
