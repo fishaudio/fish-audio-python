@@ -60,6 +60,30 @@ def _audio_then_close(conn: Connection) -> None:
     conn.close(1011)
 
 
+def _audio_then_finish_error(conn: Connection) -> None:
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "audio", "audio": b"a"})
+    conn.send({"event": "audio", "audio": b"b"})
+    conn.send({"event": "finish", "reason": "error"})
+    conn.wait_gone()
+
+
+def _audio_then_drop(conn: Connection) -> None:
+    """The connection ends without a close frame."""
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "audio", "audio": b"a"})
+    conn.send({"event": "audio", "audio": b"b"})
+
+
+def _steady_audio(conn: Connection) -> None:
+    conn.recv()
+    for _ in range(2 * DEADLINE * 20):
+        conn.send({"event": "audio", "audio": b"a"})
+        time.sleep(0.05)
+
+
 def _finish_error(conn: Connection) -> None:
     conn.recv()
     conn.send({"event": "finish", "reason": "error"})
@@ -217,11 +241,24 @@ def test_audio_that_has_arrived_is_handed_out_before_the_error(kind: str) -> Non
 
 
 @both
-def test_the_text_streams_exception_wins_over_the_close_it_causes(kind: str) -> None:
+@pytest.mark.parametrize(
+    "script", [_audio_then_close, _audio_then_finish_error, _audio_then_drop]
+)
+def test_the_text_streams_exception_wins_over_the_end_that_follows(
+    kind: str, script: Callable[[Connection], None]
+) -> None:
     error = SourceError("boom")
-    result, received = _fail_after_first_chunk(kind, _audio_then_close, error)
+    result, received = _fail_after_first_chunk(kind, script, error)
     assert result is error
     assert received == [b"a", b"b"]
+
+
+@both
+def test_audio_that_keeps_arriving_does_not_postpone_the_error(kind: str) -> None:
+    error = SourceError("boom")
+    result, _, server = _outcome(kind, _steady_audio, ["Hello", error])
+    assert result is error
+    server.stop()
 
 
 def test_a_cancelled_text_stream_does_not_look_like_a_cancelled_caller() -> None:
@@ -262,11 +299,19 @@ def test_a_write_that_fails_without_a_close_is_a_websocket_err(
 
 
 async def test_cancelling_the_caller_ends_the_call() -> None:
-    server = RealtimeServer(_silent)
+    waiting = threading.Event()
+
+    def script(conn: Connection) -> None:
+        conn.recv()
+        conn.recv()
+        waiting.set()
+        conn.wait_gone()
+
+    server = RealtimeServer(script)
 
     async def text() -> AsyncIterator[str]:
         yield "Hello"
-        await asyncio.sleep(DEADLINE)
+        await asyncio.sleep(2 * DEADLINE)
 
     async def call() -> None:
         async with AsyncWebSocketSession("k", base_url=server.url) as session:
@@ -274,7 +319,7 @@ async def test_cancelling_the_caller_ends_the_call() -> None:
                 pass
 
     task = asyncio.create_task(call())
-    await asyncio.sleep(0.3)
+    assert await asyncio.to_thread(waiting.wait, DEADLINE)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, DEADLINE)

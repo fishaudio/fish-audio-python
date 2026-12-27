@@ -1,11 +1,17 @@
 import asyncio
 import queue
+import time
 from collections.abc import AsyncGenerator, AsyncIterable, Generator, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 
 import httpx
 import ormsgpack
-from httpx_ws import WebSocketDisconnect, aconnect_ws, connect_ws
+from httpx_ws import (
+    WebSocketDisconnect,
+    WebSocketNetworkError,
+    aconnect_ws,
+    connect_ws,
+)
 
 from fishaudio.core._ws_utils import drain_reader
 from fishaudio.core.websocket_options import httpx_ws_kwargs
@@ -17,6 +23,12 @@ from .schemas import Backends, CloseEvent, StartEvent, TextEvent, TTSRequest
 # How often a blocked sync receive wakes up to check whether the sender has
 # failed, and how long both sessions still wait for audio once it has.
 _POLL_SECONDS = 0.25
+# After that wait, only a message that is already here is still taken.
+_ARRIVED_SECONDS = 0.01
+
+
+def _time_left(deadline: float) -> float:
+    return max(deadline - time.monotonic(), _ARRIVED_SECONDS)
 
 
 def _sender_failure(
@@ -109,21 +121,35 @@ class WebSocketSession:
 
             sender_future = self._executor.submit(sender)
 
+            def text_failure() -> "BaseException | None":
+                failure = _sender_failure(sender_future)
+                return None if failure in lost else failure
+
+            # One deadline: audio that keeps arriving must not postpone the error.
+            deadline: float | None = None
             try:
                 while True:
                     failure = _sender_failure(sender_future)
+                    if failure is not None and deadline is None:
+                        deadline = time.monotonic() + _POLL_SECONDS
                     message = closed = None
                     try:
-                        message = ws.receive_bytes(timeout=_POLL_SECONDS)
+                        message = ws.receive_bytes(
+                            timeout=_POLL_SECONDS
+                            if deadline is None
+                            else _time_left(deadline)
+                        )
                     except (queue.Empty, TimeoutError):  # httpx-ws < 0.10 / 0.10
                         if failure is None:
                             continue
-                    except WebSocketDisconnect as e:
+                    except (WebSocketDisconnect, WebSocketNetworkError) as e:
                         closed = e
-                        failure = _sender_failure(sender_future)
                     if message is None:
-                        if failure is not None and failure not in lost:
-                            raise failure
+                        own = text_failure()
+                        if own is not None:
+                            raise own
+                        if isinstance(closed, WebSocketNetworkError):
+                            raise closed
                         raise WebSocketErr from (closed or failure)
                     data = ormsgpack.unpackb(message)
                     event = data["event"]
@@ -131,6 +157,9 @@ class WebSocketSession:
                         yield data["audio"]
                     elif event == "finish":
                         if data["reason"] == "error":
+                            own = text_failure()
+                            if own is not None:
+                                raise own
                             raise WebSocketErr
                         elif data["reason"] == "stop":
                             break
@@ -212,10 +241,18 @@ class AsyncWebSocketSession:
 
             sender_future = asyncio.get_running_loop().create_task(sender())
 
+            def text_failure() -> "BaseException | None":
+                failure = _sender_failure(sender_future)
+                return None if failure in lost else failure
+
+            # One deadline: audio that keeps arriving must not postpone the error.
+            deadline: float | None = None
+
             async def receive() -> "bytes | None":
                 """The next message, or None once the sender has failed and no
                 more arrives. The receive itself has no timeout: when one runs
                 out, AnyIO can lose a message or the caller's cancellation."""
+                nonlocal deadline
                 receiving = asyncio.ensure_future(ws.receive_bytes())
                 try:
                     await asyncio.wait(
@@ -223,7 +260,9 @@ class AsyncWebSocketSession:
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     if _sender_failure(sender_future) is not None:
-                        await asyncio.wait({receiving}, timeout=_POLL_SECONDS)
+                        if deadline is None:
+                            deadline = time.monotonic() + _POLL_SECONDS
+                        await asyncio.wait({receiving}, timeout=_time_left(deadline))
                         if not receiving.done():
                             return None
                     return await receiving
@@ -237,19 +276,26 @@ class AsyncWebSocketSession:
                     message = closed = None
                     try:
                         message = await receive()
-                    except WebSocketDisconnect as e:
+                    except (WebSocketDisconnect, WebSocketNetworkError) as e:
                         closed = e
                     if message is None:
-                        failure = _sender_failure(sender_future)
-                        if failure is not None and failure not in lost:
-                            raise failure
-                        raise WebSocketErr from (closed or failure)
+                        own = text_failure()
+                        if own is not None:
+                            raise own
+                        if isinstance(closed, WebSocketNetworkError):
+                            raise closed
+                        raise WebSocketErr from (
+                            closed or _sender_failure(sender_future)
+                        )
                     data = ormsgpack.unpackb(message)
                     event = data["event"]
                     if event == "audio":
                         yield data["audio"]
                     elif event == "finish":
                         if data["reason"] == "error":
+                            own = text_failure()
+                            if own is not None:
+                                raise own
                             raise WebSocketErr
                         elif data["reason"] == "stop":
                             await sender_future
