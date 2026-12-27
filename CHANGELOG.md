@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.23.2](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.23.1...fish-audio-sdk-v1.23.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **realtime:** end a session that is closed while it connects ([#327](https://github.com/fishaudio/fish-audio-python/issues/327)) ([869927b](https://github.com/fishaudio/fish-audio-python/commit/869927b8af50c049a6425febdaaf0d6bb7d4e268))
+
+
+### Documentation
+
+* install the coding-agent skills with their reference pages ([#329](https://github.com/fishaudio/fish-audio-python/issues/329)) ([d3d5156](https://github.com/fishaudio/fish-audio-python/commit/d3d51565653383c2ba057f7f11483e0aef9327da))
+
 ## [1.23.1](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.23.0...fish-audio-sdk-v1.23.1) (2026-12-25)
 
 
