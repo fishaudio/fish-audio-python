@@ -121,6 +121,8 @@ class AuthTokensClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")  # a Scoped key with tokens:mint
             minted = client.auth.tokens.create(
                 scopes=["stt:write"],
@@ -200,6 +202,8 @@ class AsyncAuthTokensClient:
 
         Example:
             ```python
+            from fishaudio import AsyncFishAudio
+
             client = AsyncFishAudio(api_key="...")  # a Scoped key with tokens:mint
             minted = await client.auth.tokens.create(
                 scopes=["stt:write"],

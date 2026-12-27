@@ -82,6 +82,8 @@ class VoicesClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
 
             # List your own voices, one page at a time
@@ -159,6 +161,8 @@ class VoicesClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
             voice = client.voices.get("voice_id_here")
             print(voice.title, voice.description)
@@ -222,6 +226,8 @@ class VoicesClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
 
             with open("voice1.wav", "rb") as f1, open("voice2.wav", "rb") as f2:
@@ -303,6 +309,8 @@ class VoicesClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
             client.voices.update(
                 "voice_id_here",
@@ -365,6 +373,8 @@ class VoicesClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
             client.voices.delete("voice_id_here")
             ```

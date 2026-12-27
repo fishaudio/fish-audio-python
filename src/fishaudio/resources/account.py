@@ -39,6 +39,8 @@ class AccountClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
             credits = client.account.get_credits()
             print(f"Available credits: {float(credits.credit)}")
@@ -84,6 +86,8 @@ class AccountClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
             package = client.account.get_package()
             print(f"Balance: {package.balance}/{package.total}")
@@ -141,6 +145,8 @@ class AccountClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")  # a key with billing:read
             usage = client.account.get_billing_usage()  # 30 UTC days up to today
             if usage.summary.cost_usd is not None:
@@ -194,6 +200,8 @@ class AsyncAccountClient:
 
         Example:
             ```python
+            from fishaudio import AsyncFishAudio
+
             client = AsyncFishAudio(api_key="...")
             credits = await client.account.get_credits()
             print(f"Available credits: {float(credits.credit)}")
@@ -239,6 +247,8 @@ class AsyncAccountClient:
 
         Example:
             ```python
+            from fishaudio import AsyncFishAudio
+
             client = AsyncFishAudio(api_key="...")
             package = await client.account.get_package()
             print(f"Balance: {package.balance}/{package.total}")
@@ -296,6 +306,8 @@ class AsyncAccountClient:
 
         Example:
             ```python
+            from fishaudio import AsyncFishAudio
+
             client = AsyncFishAudio(api_key="...")  # a key with billing:read
             usage = await client.account.get_billing_usage()  # 30 UTC days up to today
             if usage.summary.cost_usd is not None:
