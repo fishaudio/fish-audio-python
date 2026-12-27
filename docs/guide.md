@@ -1099,13 +1099,13 @@ from fishaudio.exceptions import (
 
 try:
     audio = client.tts.convert(text="Hello!")
-except AuthenticationError:
-    print("Invalid API key")
+except AuthenticationError as e:
+    print(e)  # says to check the API key, and where to find it
 except RateLimitError:
     print("Rate limit exceeded")
 except APIError as e:
     # Any other error response, such as 400 for a request the API rejects
-    print(f"API error {e.status}: {e.message}")
+    print(f"API error: {e}")
 except APIConnectionError as e:
     # No response: the connection failed, broke or timed out
     print(f"Connection error: {e}")
@@ -1162,6 +1162,8 @@ Catching those httpx and httpx-ws classes is deprecated and will stop working in
 `APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
 
 When the error came from an httpx or httpx-ws exception (a connection failure, a timeout, a refused realtime handshake), that exception is the error's `__cause__`. A status error built from an HTTP response has no underlying exception, so its `__cause__` is `None`.
+
+`e.message` is what the API said, such as `Invalid Token`. The error's text, `str(e)`, is the status and that message, and adds what to do for a wrong API key (401), for a missing scope (403, which it names), and for a refused WebSocket handshake with no credit (402), whose body is not read. Print or log the error itself to see it.
 
 An `APIError` also says what the body says, where the API sends it: `e.reason` (a code such as `draft_changed`), `e.errors` (the invalid fields of a 422, each with `field` and `message`) and `e.retry_after` (seconds). `e.data` is the parsed body. `client.agents.tests.batches.wait()` raises `BatchTimeoutError`, also a `TimeoutError`, when the batch takes too long.
 

@@ -315,7 +315,7 @@ class TestStatus:
             assert isinstance(error, APIError)
             assert isinstance(error, FishAudioError)
             assert (error.status, error.message) == (401, "Invalid Token")
-            assert str(error) == "HTTP 401: Invalid Token"
+            assert str(error).startswith("HTTP 401: Invalid Token. Check your API key")
             assert error.headers["x-fish-trace-id"] == error.trace_id == "trace-123"
             assert error.headers["x-fish-error-code"] == error.error_code
             assert error.reason == "c"
