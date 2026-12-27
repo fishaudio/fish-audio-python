@@ -22,6 +22,7 @@ import pytest
 from fishaudio import (
     AsyncFishAudio,
     AuthenticationError,
+    DuplexAudioConfig,
     FishAudio,
     PaymentRequiredError,
     PermissionError,
@@ -138,8 +139,28 @@ def _asr_async(url: str) -> None:
     asyncio.run(run())
 
 
+PCM = DuplexAudioConfig(encoding="pcm", sample_rate=16000)
+
+
+def _duplex(url: str) -> None:
+    with FishAudio(api_key="replace_me", base_url=url) as client:
+        with client.duplex.converse(iter([b"\0" * 320]), audio=PCM) as call:
+            list(call)
+
+
+def _duplex_async(url: str) -> None:
+    async def run() -> None:
+        async with AsyncFishAudio(api_key="replace_me", base_url=url) as client:
+            stream = client.duplex.converse(_items(b"\0" * 320), audio=PCM)
+            async with stream as call:
+                async for _ in call:
+                    pass
+
+    asyncio.run(run())
+
+
 HTTP = [_http, _http_async]
-REALTIME = [_tts, _tts_async, _asr, _asr_async]
+REALTIME = [_tts, _tts_async, _asr, _asr_async, _duplex, _duplex_async]
 
 
 def _refused(call: Any, status: int, message: str, headers: dict[str, str]) -> APIError:

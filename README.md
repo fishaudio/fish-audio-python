@@ -37,6 +37,8 @@ Get an API key from [fish.audio/app/api-keys](https://fish.audio/app/api-keys/?u
 export FISH_API_KEY=your_api_key_here
 ```
 
+In Windows PowerShell, run `$env:FISH_API_KEY = "your_api_key_here"` instead.
+
 Save this as `quickstart.py`:
 
 ```python
