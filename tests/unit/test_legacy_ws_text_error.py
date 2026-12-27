@@ -5,6 +5,7 @@ stays silent, so a client that only waits for the server would wait forever."""
 from __future__ import annotations
 
 import asyncio
+import signal
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ from fish_audio_sdk import (
     TTSRequest,
     WebSocketErr,
     WebSocketSession,
+    websocket,
 )
 
 from .realtime_server import Connection, RealtimeServer
@@ -295,14 +297,26 @@ def test_the_text_streams_exception_wins_over_the_end_that_follows(
 
 
 @both
-def test_audio_that_arrives_soon_after_the_failure_is_handed_out(kind: str) -> None:
-    """The sessions wait 0.25 s for it; well inside that, for a slow CI worker."""
-    failed = threading.Event()
+def test_audio_that_arrives_soon_after_the_failure_is_handed_out(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sessions wait 0.25 s for it, from when they notice the failure. It is
+    sent well inside that, for a slow CI worker."""
+    noticed = threading.Event()
+    sender_failure = websocket._sender_failure
+
+    def watched(sender: Any) -> Any:
+        failure = sender_failure(sender)
+        if failure is not None:
+            noticed.set()
+        return failure
+
+    monkeypatch.setattr(websocket, "_sender_failure", watched)
 
     def script(conn: Connection) -> None:
         conn.recv()
         conn.recv()
-        assert failed.wait(DEADLINE)
+        assert noticed.wait(DEADLINE)
         time.sleep(0.08)
         conn.send({"event": "audio", "audio": b"late"})
         conn.wait_gone()
@@ -311,12 +325,10 @@ def test_audio_that_arrives_soon_after_the_failure_is_handed_out(kind: str) -> N
 
     def text() -> Iterator[str]:
         yield "Hello"
-        failed.set()
         raise error
 
     async def atext() -> AsyncIterator[str]:
         yield "Hello"
-        failed.set()
         raise error
 
     server = RealtimeServer(script)
@@ -413,3 +425,39 @@ async def test_cancelling_the_caller_ends_the_call() -> None:
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, DEADLINE)
     await asyncio.to_thread(server.stop)
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="needs POSIX signals")
+def test_a_deadline_the_caller_sets_with_a_signal_still_ends_the_call() -> None:
+    """The session polls with a timeout; the caller's TimeoutError is not its own."""
+    error = TimeoutError("caller deadline")
+    release = threading.Event()
+
+    def text() -> Iterator[str]:
+        yield "Hello"
+        release.wait(2 * DEADLINE)
+
+    def on_alarm(signum: int, frame: Any) -> None:
+        raise error
+
+    server = RealtimeServer(_silent)
+    # Ends the call if the deadline is swallowed: the text stream then finishes
+    # and the connection is cut.
+    rescue = threading.Timer(DEADLINE, lambda: server.connection.drop())  # type: ignore[union-attr]
+    before = signal.signal(signal.SIGALRM, on_alarm)
+    try:
+        rescue.start()
+        signal.setitimer(signal.ITIMER_REAL, 0.6)
+        with (
+            pytest.raises(TimeoutError) as raised,
+            WebSocketSession("k", base_url=server.url) as session,
+        ):
+            list(session.tts(TTSRequest(text=""), text()))
+        assert raised.value is error
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+        rescue.cancel()
+        release.set()
+        server.close()
+    server.stop()

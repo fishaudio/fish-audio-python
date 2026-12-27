@@ -140,7 +140,11 @@ class WebSocketSession:
                             if deadline is None
                             else _time_left(deadline)
                         )
-                    except (queue.Empty, TimeoutError):  # httpx-ws < 0.10 / 0.10
+                    except (queue.Empty, TimeoutError) as e:  # httpx-ws < 0.10 / 0.10
+                        if not isinstance(e, queue.Empty) and not isinstance(
+                            e.__cause__, queue.Empty
+                        ):
+                            raise  # the caller's own, from a signal handler
                         if failure is None:
                             continue
                     except HTTPXWSException as e:
