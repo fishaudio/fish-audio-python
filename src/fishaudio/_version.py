@@ -1,3 +1,3 @@
 """Version information."""
 
-__version__ = "1.23.1"  # x-release-please-version
+__version__ = "1.23.2"  # x-release-please-version
