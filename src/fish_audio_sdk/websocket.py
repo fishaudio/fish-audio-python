@@ -1,6 +1,7 @@
 import asyncio
+import queue
 from collections.abc import AsyncGenerator, AsyncIterable, Generator, Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import httpx
 import ormsgpack
@@ -12,6 +13,25 @@ from fishaudio.core.websocket_options import httpx_ws_kwargs
 from .exceptions import WebSocketErr
 from .io import LEGACY_USER_AGENT, _checked_api_key
 from .schemas import Backends, CloseEvent, StartEvent, TextEvent, TTSRequest
+
+# How often a blocked receive wakes up to check whether the sender has failed.
+_POLL_SECONDS = 0.25
+
+
+def _sender_failure(
+    sender: "Future[None] | asyncio.Task[None]",
+) -> "BaseException | None":
+    """Why the sender ended early, or None while it runs or once it has succeeded.
+
+    Without it the caller would wait forever: the server gets no more text and
+    no stop event, so it sends nothing either.
+    """
+    if not sender.done():
+        return None
+    if sender.cancelled():  # the text stream raised CancelledError
+        # Not raised as it is: it would look as if the caller had been cancelled.
+        return WebSocketErr("text_stream was cancelled")
+    return sender.exception()
 
 
 class WebSocketSession:
@@ -41,6 +61,7 @@ class WebSocketSession:
 
     def close(self):
         self._client.close()
+        self._executor.shutdown(wait=False)
 
     def tts(
         self,
@@ -55,20 +76,31 @@ class WebSocketSession:
             # The API's audio messages exceed httpx-ws's own 64 KiB default.
             **httpx_ws_kwargs(None),
         ) as ws:
+            # Failed writes. The connection is gone then, and what the receiver
+            # reads (the server's close) says why; an error of the text stream
+            # is the caller's own.
+            lost: list[BaseException] = []
 
-            def sender():
-                ws.send_bytes(
+            def send(message: bytes) -> None:
+                try:
+                    ws.send_bytes(message)
+                except Exception as e:
+                    lost.append(e)
+                    raise
+
+            def sender() -> None:
+                send(
                     ormsgpack.packb(
                         StartEvent(request=request).model_dump(),
                     )
                 )
                 for text in text_stream:
-                    ws.send_bytes(
+                    send(
                         ormsgpack.packb(
                             TextEvent(text=text).model_dump(),
                         )
                     )
-                ws.send_bytes(
+                send(
                     ormsgpack.packb(
                         CloseEvent().model_dump(),
                     )
@@ -78,8 +110,16 @@ class WebSocketSession:
 
             try:
                 while True:
+                    failure = _sender_failure(sender_future)
+                    if failure is not None and failure not in lost:
+                        raise failure
                     try:
-                        message = ws.receive_bytes()
+                        try:
+                            message = ws.receive_bytes(timeout=_POLL_SECONDS)
+                        except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                            if failure is not None:
+                                raise WebSocketErr from failure
+                            continue
                         data = ormsgpack.unpackb(message)
                         event = data["event"]
                         if event == "audio":
@@ -129,6 +169,7 @@ class AsyncWebSocketSession:
         text_stream: AsyncIterable[str],
         backend: Backends = "speech-1.5",
     ) -> AsyncGenerator[bytes, None]:
+        error: BaseException | None = None
         async with aconnect_ws(
             "/v1/tts/live",
             client=self._client,
@@ -136,20 +177,31 @@ class AsyncWebSocketSession:
             # The API's audio messages exceed httpx-ws's own 64 KiB default.
             **httpx_ws_kwargs(None),
         ) as ws:
+            # Failed writes. The connection is gone then, and what the receiver
+            # reads (the server's close) says why; an error of the text stream
+            # is the caller's own.
+            lost: list[BaseException] = []
 
-            async def sender():
-                await ws.send_bytes(
+            async def send(message: bytes) -> None:
+                try:
+                    await ws.send_bytes(message)
+                except Exception as e:
+                    lost.append(e)
+                    raise
+
+            async def sender() -> None:
+                await send(
                     ormsgpack.packb(
                         StartEvent(request=request).model_dump(),
                     )
                 )
                 async for text in text_stream:
-                    await ws.send_bytes(
+                    await send(
                         ormsgpack.packb(
                             TextEvent(text=text).model_dump(),
                         )
                     )
-                await ws.send_bytes(
+                await send(
                     ormsgpack.packb(
                         CloseEvent().model_dump(),
                     )
@@ -157,19 +209,35 @@ class AsyncWebSocketSession:
 
             sender_future = asyncio.get_running_loop().create_task(sender())
 
-            while True:
-                try:
-                    message = await ws.receive_bytes()
-                    data = ormsgpack.unpackb(message)
-                    event = data["event"]
-                    if event == "audio":
-                        yield data["audio"]
-                    elif event == "finish":
-                        if data["reason"] == "error":
-                            raise WebSocketErr
-                        elif data["reason"] == "stop":
-                            break
-                except WebSocketDisconnect:
-                    raise WebSocketErr
+            # An exception that crosses the connection block arrives wrapped in an
+            # ExceptionGroup, so it is raised below, once the block is left.
+            try:
+                while True:
+                    failure = _sender_failure(sender_future)
+                    if failure is not None and failure not in lost:
+                        error = failure
+                        break
+                    try:
+                        try:
+                            message = await ws.receive_bytes(timeout=_POLL_SECONDS)
+                        except TimeoutError:
+                            if failure is not None:
+                                raise WebSocketErr from failure
+                            continue
+                        data = ormsgpack.unpackb(message)
+                        event = data["event"]
+                        if event == "audio":
+                            yield data["audio"]
+                        elif event == "finish":
+                            if data["reason"] == "error":
+                                raise WebSocketErr
+                            elif data["reason"] == "stop":
+                                await sender_future
+                                break
+                    except WebSocketDisconnect:
+                        raise WebSocketErr
+            except Exception as e:  # noqa: BLE001 - raised below
+                error = e
 
-            await sender_future
+        if error is not None:
+            raise error
