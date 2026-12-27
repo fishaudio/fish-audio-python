@@ -295,6 +295,54 @@ def test_the_text_streams_exception_wins_over_the_end_that_follows(
 
 
 @both
+def test_audio_that_arrives_soon_after_the_failure_is_handed_out(kind: str) -> None:
+    """The sessions wait 0.25 s for it; well inside that, for a slow CI worker."""
+    failed = threading.Event()
+
+    def script(conn: Connection) -> None:
+        conn.recv()
+        conn.recv()
+        assert failed.wait(DEADLINE)
+        time.sleep(0.08)
+        conn.send({"event": "audio", "audio": b"late"})
+        conn.wait_gone()
+
+    error = SourceError("boom")
+
+    def text() -> Iterator[str]:
+        yield "Hello"
+        failed.set()
+        raise error
+
+    async def atext() -> AsyncIterator[str]:
+        yield "Hello"
+        failed.set()
+        raise error
+
+    server = RealtimeServer(script)
+    received: list[bytes] = []
+
+    def sync_call() -> None:
+        with WebSocketSession("k", base_url=server.url) as session:
+            received.extend(session.tts(TTSRequest(text=""), text()))
+
+    async def async_call() -> None:
+        async with AsyncWebSocketSession("k", base_url=server.url) as session:
+            async for chunk in session.tts(TTSRequest(text=""), atext()):
+                received.append(chunk)
+
+    try:
+        result = _run(
+            sync_call if kind == "sync" else lambda: asyncio.run(async_call())
+        )
+    finally:
+        server.close()
+    assert result is error
+    assert received == [b"late"]
+    server.stop()
+
+
+@both
 def test_audio_that_keeps_arriving_does_not_postpone_the_error(kind: str) -> None:
     error = SourceError("boom")
     result, _, server = _outcome(kind, _steady_audio, ["Hello", error])
