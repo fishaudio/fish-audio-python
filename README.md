@@ -31,7 +31,7 @@ On Windows, in PowerShell:
 
 ```powershell
 py -m venv .venv
-.venv\Scripts\python -m pip install fish-audio-sdk
+.venv\Scripts\python.exe -m pip install fish-audio-sdk
 ```
 
 ## Quick start
@@ -64,7 +64,7 @@ Then run it:
 python quickstart.py
 ```
 
-In PowerShell: `.venv\Scripts\python quickstart.py`.
+In PowerShell: `.venv\Scripts\python.exe quickstart.py`.
 
 S3 Pro uses API credit, and on a $0 balance the call above answers `402`. To try it for free, pass `model="s3-pro-free"`: the same model, free under fair-use limits.
 

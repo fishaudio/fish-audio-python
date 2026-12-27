@@ -130,7 +130,7 @@ def _handshake_error(response: httpx.Response) -> APIError:
     error = _api_error(
         response.status_code, _status_phrase(response), None, response.headers
     )
-    return _with_advice(error, _advice(error) or _refused(error))
+    return _with_advice(error, _refused(error))
 
 
 _KEYS_URL = "https://fish.audio/app/api-keys"
@@ -141,8 +141,8 @@ _CHECK_KEY = (
 )
 
 _KEY_CODES = (None, "invalid_api_key", "missing_api_key", "unauthorized")
-"""The error codes of a 401 that is about the API key. Others are about
-something else, such as an ephemeral token that was already used."""
+"""The error codes of a refused handshake's 401 that is about the API key.
+Others are about something else, such as an ephemeral token already used."""
 
 _NO_CREDIT = (
     "No API credit for this model. For text-to-speech, the model s3-pro-free "
@@ -174,9 +174,16 @@ response has the API's own sentence in its body."""
 
 
 def _advice(error: APIError) -> Optional[str]:
-    """What the caller can do about a wrong key (401) or a missing scope (403)."""
-    if error.status == 401 and error.error_code in _KEY_CODES:
+    """What the caller can do about an HTTP response that says the key is wrong
+    (a 401 with the API's text for it; any other text, such as one about the
+    account, says enough itself) or that a scope is missing (403)."""
+    if error.status == 401 and error.message.lower() == "invalid token":
         return _CHECK_KEY
+    return _scope_advice(error)
+
+
+def _scope_advice(error: APIError) -> Optional[str]:
+    """The scope a 403 names in its header, and what to do about it."""
     if error.status == 403:
         scope = _required_scope(error.headers)
         if scope is not None:
@@ -188,11 +195,14 @@ def _advice(error: APIError) -> Optional[str]:
 
 
 def _refused(error: APIError) -> Optional[str]:
-    """``_REFUSED`` for the error of a handshake; a 402 without a code is no
-    credit."""
+    """What the caller can do about a refused handshake, whose text is lost:
+    by the status and the headers. A 401 without a code is taken as a wrong
+    key, a 402 without one as no credit."""
+    if error.status == 401 and error.error_code in _KEY_CODES:
+        return _CHECK_KEY
     if error.status == 402 and error.error_code is None:
         return _NO_CREDIT
-    return _REFUSED.get(error.error_code or "")
+    return _scope_advice(error) or _REFUSED.get(error.error_code or "")
 
 
 def _with_advice(error: APIError, advice: Optional[str]) -> APIError:

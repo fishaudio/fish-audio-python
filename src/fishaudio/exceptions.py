@@ -272,7 +272,7 @@ def _retry_after(header: Optional[str], body: Any) -> Optional[float]:
 class APIError(FishAudioError):
     """Raised when the API returns an error response.
 
-    ``str(error)`` is the status and ``message``. For a wrong API key, a scope
+    ``str(error)`` is the status and ``message``. For an invalid API key, a scope
     named in ``x-fish-required-scope``, and a WebSocket handshake refused for
     credit, a spend limit or an ephemeral token, it also says what to do.
 

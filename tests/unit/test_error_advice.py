@@ -200,7 +200,21 @@ def _refused(call: Any, status: int, message: str, headers: dict[str, str]) -> A
             f"HTTP 403: {SCOPE_TEXT}. {MISSING_SCOPE}",
             id="missing-scope",
         ),
-        # The API's own sentence already says it.
+        # Any other text of a 401 is shown as the API sent it.
+        pytest.param(
+            401,
+            "User is banned: spam",
+            {},
+            "HTTP 401: User is banned: spam",
+            id="banned-account",
+        ),
+        pytest.param(
+            401,
+            "Token expired",
+            {"x-fish-error-code": "invalid_api_key"},
+            "HTTP 401: Token expired",
+            id="another-text-with-the-key-code",
+        ),
         pytest.param(
             401,
             "this ephemeral token has expired",
