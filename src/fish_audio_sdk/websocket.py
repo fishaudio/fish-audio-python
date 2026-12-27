@@ -14,7 +14,8 @@ from .exceptions import WebSocketErr
 from .io import LEGACY_USER_AGENT, _checked_api_key
 from .schemas import Backends, CloseEvent, StartEvent, TextEvent, TTSRequest
 
-# How often a blocked receive wakes up to check whether the sender has failed.
+# How often a blocked sync receive wakes up to check whether the sender has
+# failed, and how long both sessions still wait for audio once it has.
 _POLL_SECONDS = 0.25
 
 
@@ -111,26 +112,28 @@ class WebSocketSession:
             try:
                 while True:
                     failure = _sender_failure(sender_future)
-                    if failure is not None and failure not in lost:
-                        raise failure
+                    message = closed = None
                     try:
-                        try:
-                            message = ws.receive_bytes(timeout=_POLL_SECONDS)
-                        except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
-                            if failure is not None:
-                                raise WebSocketErr from failure
+                        message = ws.receive_bytes(timeout=_POLL_SECONDS)
+                    except (queue.Empty, TimeoutError):  # httpx-ws < 0.10 / 0.10
+                        if failure is None:
                             continue
-                        data = ormsgpack.unpackb(message)
-                        event = data["event"]
-                        if event == "audio":
-                            yield data["audio"]
-                        elif event == "finish":
-                            if data["reason"] == "error":
-                                raise WebSocketErr
-                            elif data["reason"] == "stop":
-                                break
-                    except WebSocketDisconnect:
-                        raise WebSocketErr
+                    except WebSocketDisconnect as e:
+                        closed = e
+                        failure = _sender_failure(sender_future)
+                    if message is None:
+                        if failure is not None and failure not in lost:
+                            raise failure
+                        raise WebSocketErr from (closed or failure)
+                    data = ormsgpack.unpackb(message)
+                    event = data["event"]
+                    if event == "audio":
+                        yield data["audio"]
+                    elif event == "finish":
+                        if data["reason"] == "error":
+                            raise WebSocketErr
+                        elif data["reason"] == "stop":
+                            break
 
                 sender_future.result()
             finally:
@@ -209,33 +212,48 @@ class AsyncWebSocketSession:
 
             sender_future = asyncio.get_running_loop().create_task(sender())
 
+            async def receive() -> "bytes | None":
+                """The next message, or None once the sender has failed and no
+                more arrives. The receive itself has no timeout: when one runs
+                out, AnyIO can lose a message or the caller's cancellation."""
+                receiving = asyncio.ensure_future(ws.receive_bytes())
+                try:
+                    await asyncio.wait(
+                        {receiving, sender_future},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if _sender_failure(sender_future) is not None:
+                        await asyncio.wait({receiving}, timeout=_POLL_SECONDS)
+                        if not receiving.done():
+                            return None
+                    return await receiving
+                finally:
+                    receiving.cancel()
+
             # An exception that crosses the connection block arrives wrapped in an
             # ExceptionGroup, so it is raised below, once the block is left.
             try:
                 while True:
-                    failure = _sender_failure(sender_future)
-                    if failure is not None and failure not in lost:
-                        error = failure
-                        break
+                    message = closed = None
                     try:
-                        try:
-                            message = await ws.receive_bytes(timeout=_POLL_SECONDS)
-                        except TimeoutError:
-                            if failure is not None:
-                                raise WebSocketErr from failure
-                            continue
-                        data = ormsgpack.unpackb(message)
-                        event = data["event"]
-                        if event == "audio":
-                            yield data["audio"]
-                        elif event == "finish":
-                            if data["reason"] == "error":
-                                raise WebSocketErr
-                            elif data["reason"] == "stop":
-                                await sender_future
-                                break
-                    except WebSocketDisconnect:
-                        raise WebSocketErr
+                        message = await receive()
+                    except WebSocketDisconnect as e:
+                        closed = e
+                    if message is None:
+                        failure = _sender_failure(sender_future)
+                        if failure is not None and failure not in lost:
+                            raise failure
+                        raise WebSocketErr from (closed or failure)
+                    data = ormsgpack.unpackb(message)
+                    event = data["event"]
+                    if event == "audio":
+                        yield data["audio"]
+                    elif event == "finish":
+                        if data["reason"] == "error":
+                            raise WebSocketErr
+                        elif data["reason"] == "stop":
+                            await sender_future
+                            break
             except Exception as e:  # noqa: BLE001 - raised below
                 error = e
 

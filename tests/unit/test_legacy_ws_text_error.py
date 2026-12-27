@@ -48,7 +48,16 @@ def _audio_then_silent(conn: Connection) -> None:
     assert conn.recv()["event"] == "start"
     assert conn.recv()["event"] == "text"
     conn.send({"event": "audio", "audio": b"a"})
+    conn.send({"event": "audio", "audio": b"b"})
     conn.wait_gone()
+
+
+def _audio_then_close(conn: Connection) -> None:
+    conn.recv()
+    conn.recv()
+    conn.send({"event": "audio", "audio": b"a"})
+    conn.send({"event": "audio", "audio": b"b"})
+    conn.close(1011)
 
 
 def _finish_error(conn: Connection) -> None:
@@ -136,6 +145,7 @@ def test_the_text_streams_exception_reaches_the_caller(
     # The connection was closed with a close frame, and without a stop event.
     conn = server.stop()
     assert conn.close_code == 1000
+    assert [m["event"] for m in conn.received] == ["start", *("text" for _ in before)]
     # Nothing keeps the process from exiting.
     deadline = time.monotonic() + DEADLINE
     while set(threading.enumerate()) - threads and time.monotonic() < deadline:
@@ -150,36 +160,43 @@ def test_an_item_that_cannot_be_sent_reaches_the_caller(kind: str) -> None:
     server.stop()
 
 
-@both
-def test_audio_received_before_the_failure_is_kept(kind: str) -> None:
-    """The text stream fails once the audio for its first text has arrived."""
-    arrived = threading.Event()
-    error = SourceError("boom")
-    server = RealtimeServer(_audio_then_silent)
+def _fail_after_first_chunk(
+    kind: str, script: Callable[[Connection], None], error: Exception
+) -> tuple[Any, list[bytes]]:
+    """The text stream raises while the caller still holds the first chunk."""
+    server = RealtimeServer(script)
     received: list[bytes] = []
+    arrived, failed = threading.Event(), threading.Event()
 
     def sync_call() -> None:
         def text() -> Iterator[str]:
             yield "Hello"
             assert arrived.wait(DEADLINE)
+            failed.set()
             raise error
 
         with WebSocketSession("k", base_url=server.url) as session:
             for chunk in session.tts(TTSRequest(text=""), text()):
                 received.append(chunk)
                 arrived.set()
+                assert failed.wait(DEADLINE)
+                time.sleep(0.05)
 
     async def async_call() -> None:
         async def text() -> AsyncIterator[str]:
             yield "Hello"
             while not arrived.is_set():
                 await asyncio.sleep(0.01)
+            failed.set()
             raise error
 
         async with AsyncWebSocketSession("k", base_url=server.url) as session:
             async for chunk in session.tts(TTSRequest(text=""), text()):
                 received.append(chunk)
                 arrived.set()
+                while not failed.is_set():
+                    await asyncio.sleep(0.01)
+                await asyncio.sleep(0.05)
 
     try:
         result = _run(
@@ -187,9 +204,24 @@ def test_audio_received_before_the_failure_is_kept(kind: str) -> None:
         )
     finally:
         server.close()
-    assert result is error
-    assert received == [b"a"]
     server.stop()
+    return result, received
+
+
+@both
+def test_audio_that_has_arrived_is_handed_out_before_the_error(kind: str) -> None:
+    error = SourceError("boom")
+    result, received = _fail_after_first_chunk(kind, _audio_then_silent, error)
+    assert result is error
+    assert received == [b"a", b"b"]
+
+
+@both
+def test_the_text_streams_exception_wins_over_the_close_it_causes(kind: str) -> None:
+    error = SourceError("boom")
+    result, received = _fail_after_first_chunk(kind, _audio_then_close, error)
+    assert result is error
+    assert received == [b"a", b"b"]
 
 
 def test_a_cancelled_text_stream_does_not_look_like_a_cancelled_caller() -> None:
@@ -227,3 +259,23 @@ def test_a_write_that_fails_without_a_close_is_a_websocket_err(
     assert type(result) is WebSocketErr
     assert result.__cause__ is error
     server.stop()
+
+
+async def test_cancelling_the_caller_ends_the_call() -> None:
+    server = RealtimeServer(_silent)
+
+    async def text() -> AsyncIterator[str]:
+        yield "Hello"
+        await asyncio.sleep(DEADLINE)
+
+    async def call() -> None:
+        async with AsyncWebSocketSession("k", base_url=server.url) as session:
+            async for _ in session.tts(TTSRequest(text=""), text()):
+                pass
+
+    task = asyncio.create_task(call())
+    await asyncio.sleep(0.3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, DEADLINE)
+    await asyncio.to_thread(server.stop)
