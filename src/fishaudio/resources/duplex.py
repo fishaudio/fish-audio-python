@@ -69,6 +69,7 @@ from fishaudio.resources.asr_realtime import (
     _AsyncLink,
     _AsyncSessionStream,
     _End,
+    _EventQueue,
     _failure,
     _in_turn,
     _Link,
@@ -922,7 +923,7 @@ async def _afill_silence(link: _AsyncDuplexLink) -> None:
 
 async def _run_session(
     link: _AsyncDuplexLink,
-    events: asyncio.Queue[Union[DuplexEvent, _End]],
+    events: _EventQueue[Union[DuplexEvent, _End]],
     connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
     start: bytes,
     audio_stream: AsyncIterable[bytes],
@@ -939,6 +940,7 @@ async def _run_session(
         async with connect() as ws:
             link.handshake = wire.handshake = _handshake_response(ws)
             try:
+                await events.check_stopped()
                 try:
                     await _to_the_end(ws.send_bytes(start))
                 except LocalProtocolError:
@@ -950,6 +952,7 @@ async def _run_session(
                 close_by: Optional[float] = None
                 late_reads = 0
                 while True:
+                    await events.check_stopped()
                     now = time.monotonic()
                     failure = _failure(sender, link.handshake)
                     if failure is not None and drain_until is None:
@@ -1098,7 +1101,7 @@ class AsyncDuplexStream(_AsyncSessionStream[DuplexEvent]):
         self._silence_fill = silence_fill
 
     def _session(
-        self, events: asyncio.Queue[Union[DuplexEvent, _End]]
+        self, events: _EventQueue[Union[DuplexEvent, _End]]
     ) -> Coroutine[Any, Any, None]:
         return _run_session(
             self._link,
