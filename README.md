@@ -27,7 +27,12 @@ source .venv/bin/activate
 pip install fish-audio-sdk
 ```
 
-On Windows, run `py -m venv .venv` and `.venv\Scripts\activate` for the first two lines.
+On Windows, in PowerShell:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python -m pip install fish-audio-sdk
+```
 
 ## Quick start
 
@@ -37,7 +42,7 @@ Get an API key from [fish.audio/app/api-keys](https://fish.audio/app/api-keys/?u
 export FISH_API_KEY=your_api_key_here
 ```
 
-In Windows PowerShell, run `$env:FISH_API_KEY = "your_api_key_here"` instead.
+In PowerShell: `$env:FISH_API_KEY = "your_api_key_here"`.
 
 Save this as `quickstart.py`:
 
@@ -58,6 +63,8 @@ Then run it:
 ```bash
 python quickstart.py
 ```
+
+In PowerShell: `.venv\Scripts\python quickstart.py`.
 
 S3 Pro uses API credit, and on a $0 balance the call above answers `402`. To try it for free, pass `model="s3-pro-free"`: the same model, free under fair-use limits.
 
