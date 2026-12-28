@@ -2,7 +2,7 @@
 
 Every feature of the SDK with working examples. The [README](https://github.com/fishaudio/fish-audio-python#readme) is the short version, and the generated [API reference](https://docs.fish.audio/api-reference/sdk/python/client) lists every class and method. Package: [PyPI](https://pypi.org/project/fish-audio-sdk/) · [GitHub](https://github.com/fishaudio/fish-audio-python).
 
-**Contents:** [Installation](#installation) · [Authentication](#authentication) · [Quick start](#quick-start) · [Text-to-speech](#text-to-speech) · [Speech-to-text](#speech-to-text) · [Real-time streaming](#real-time-streaming) · [Voice cloning](#voice-cloning) · [Agents](#agents) · [Resource clients](#resource-clients) · [Webhooks](#webhooks) · [Tracing](#tracing) · [Error handling](#error-handling) · [Upgrading from 2025.x](#upgrading-from-2025x)
+**Contents:** [Installation](#installation) · [Authentication](#authentication) · [Quick start](#quick-start) · [Text-to-speech](#text-to-speech) · [Speech-to-text](#speech-to-text) · [Real-time streaming](#real-time-streaming) · [Voice cloning](#voice-cloning) · [Agents](#agents) · [Resource clients](#resource-clients) · [Request options](#request-options) · [Webhooks](#webhooks) · [Tracing](#tracing) · [Error handling](#error-handling) · [Upgrading from 2025.x](#upgrading-from-2025x)
 
 ## Installation
 
@@ -918,10 +918,14 @@ audio = client.tts.convert(text="Hello!", request_options=RequestOptions(timeout
 
 ### WebSocket keepalive
 
-On an open WebSocket, the SDK waits 20 seconds, sends a ping, and waits up to 20 seconds for the answer. Without an answer, it closes the connection and raises `WebSocketConnectionError`. This does not limit how long the speech takes. To wait longer for the answer to a ping, raise the timeout:
+While a WebSocket is open, the SDK waits 20 seconds, sends a ping, waits up to 20 seconds for the answer, and starts again. Without an answer, it closes the connection and raises `WebSocketConnectionError`. The timeout is about the ping, not about how long the API takes to generate the speech.
+
+With `AsyncFishAudio`, take the audio as it arrives. A loop that waits between chunks, for example to play each one, can keep the SDK from reading the answer to a ping: put the chunks in a queue and play them in another task.
+
+To wait longer for the answer, raise the timeout:
 
 ```python
-from fishaudio.core import WebSocketOptions
+from fishaudio import WebSocketOptions
 
 options = WebSocketOptions(keepalive_ping_timeout_seconds=60)
 audio = b"".join(client.tts.stream_websocket(["Hello!"], ws_options=options))
@@ -940,6 +944,8 @@ with httpx.Client(proxy="http://localhost:8080", timeout=240.0) as http_client:
     client = FishAudio(httpx_client=http_client)
     audio = client.tts.convert(text="Hello!")
 ```
+
+`NO_PROXY` does not apply to a proxy set in code. Keep the `timeout`: without it, your client uses httpx's 5 seconds.
 
 For a SOCKS proxy, run `pip install "httpx[socks]"` and use a `socks5://` URL (`socks5h://` needs httpx 0.28 or newer).
 
