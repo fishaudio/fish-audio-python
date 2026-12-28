@@ -2,7 +2,7 @@
 
 Every feature of the SDK with working examples. The [README](https://github.com/fishaudio/fish-audio-python#readme) is the short version, and the generated [API reference](https://docs.fish.audio/api-reference/sdk/python/client) lists every class and method. Package: [PyPI](https://pypi.org/project/fish-audio-sdk/) · [GitHub](https://github.com/fishaudio/fish-audio-python).
 
-**Contents:** [Installation](#installation) · [Authentication](#authentication) · [Quick start](#quick-start) · [Text-to-speech](#text-to-speech) · [Speech-to-text](#speech-to-text) · [Real-time streaming](#real-time-streaming) · [Voice cloning](#voice-cloning) · [Agents](#agents) · [Resource clients](#resource-clients) · [Webhooks](#webhooks) · [Tracing](#tracing) · [Error handling](#error-handling) · [Upgrading from 2025.x](#upgrading-from-2025x)
+**Contents:** [Installation](#installation) · [Authentication](#authentication) · [Quick start](#quick-start) · [Text-to-speech](#text-to-speech) · [Speech-to-text](#speech-to-text) · [Real-time streaming](#real-time-streaming) · [Voice cloning](#voice-cloning) · [Agents](#agents) · [Resource clients](#resource-clients) · [Request options](#request-options) · [Webhooks](#webhooks) · [Tracing](#tracing) · [Error handling](#error-handling) · [Upgrading from 2025.x](#upgrading-from-2025x)
 
 ## Installation
 
@@ -240,7 +240,7 @@ with client.tts.stream_with_timestamps(text="Long content...", format="opus") as
         update_captions(stream.segments)  # timings so far, in seconds from the start
 ```
 
-Text without words (only punctuation, or a sound tag such as `[sigh]`) still produces audio, but the API has no timings for it: `segments` is then empty and `result.duration` is `None`.
+The API can return audio without timings, for example when the text is only a sound tag such as `[sigh]`: `segments` is then empty and `result.duration` is `None`.
 
 A stream that fails after its headers raises `TTSStreamError`, a `FishAudioError`. Check its `kind`: `"server_error"` (the API reported an error in the stream), `"malformed_event"` (an event the SDK cannot read), `"incomplete"` (the body ended in the middle of an event, so the audio is incomplete) or `"closed"` (`collect()` on a stream closed before it was read; `collect()` after iteration started raises `RuntimeError`, as before). The API sends no final event, so a body cut between two complete events cannot be detected. When you iterate, the audio that arrived before the error is yours: keep what the stream yielded and catch the error after the loop. `convert_with_timestamps()` and `collect()` drop it. A 2xx that is not `text/event-stream`, such as a proxy's sign-in page, raises `APIError` from the call, with the status and content type; the SDK does not read its body.
 
@@ -915,6 +915,39 @@ audio = client.tts.convert(text="Hello!", request_options={"timeout_in_seconds":
 # The same with our names
 audio = client.tts.convert(text="Hello!", request_options=RequestOptions(timeout=60))
 ```
+
+### WebSocket keepalive
+
+While a WebSocket is open, the SDK waits 20 seconds, sends a ping, waits up to 20 seconds for the answer, and starts again. Without an answer, it closes the connection and raises `WebSocketConnectionError`. The timeout is about the ping, not about how long the API takes to generate the speech.
+
+With `AsyncFishAudio`, take the audio as it arrives. A loop that waits between chunks, or code that blocks the event loop, can keep the SDK from reading the answer to a ping. If you use the audio more slowly than it arrives, put the chunks in a queue without a size limit and use them in another task. Run code that blocks with `asyncio.to_thread()`.
+
+To wait longer for the answer, raise the timeout:
+
+```python
+from fishaudio import WebSocketOptions
+
+options = WebSocketOptions(keepalive_ping_timeout_seconds=60)
+audio = b"".join(client.tts.stream_websocket(["Hello!"], ws_options=options))
+```
+
+### Proxy
+
+By default, HTTP calls and WebSocket connections use the proxy in the `HTTPS_PROXY` or `ALL_PROXY` environment variable, except for hosts in `NO_PROXY`. To set it in code, pass your own httpx client (with `AsyncFishAudio`, an `httpx.AsyncClient`):
+
+<!-- example: skip needs a proxy -->
+```python
+import httpx
+from fishaudio import FishAudio
+
+with httpx.Client(proxy="http://localhost:8080", timeout=240.0) as http_client:
+    client = FishAudio(httpx_client=http_client)
+    audio = client.tts.convert(text="Hello!")
+```
+
+`NO_PROXY` does not apply to a proxy set in code. Keep the `timeout`: without it, your client uses httpx's 5 seconds.
+
+For a SOCKS proxy, run `pip install "httpx[socks]"` and use a `socks5://` URL (`socks5h://` needs httpx 0.28 or newer).
 
 ## Webhooks
 

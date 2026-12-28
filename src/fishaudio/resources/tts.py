@@ -609,8 +609,8 @@ class TTSClient:
         Returns:
             TTSTimestampResult with the complete audio, the timing of each word
             in seconds from the start of the audio, and the audio duration.
-            When the API has no timings for the text (for example text without
-            words), `segments` is empty and `duration` is None.
+            When the API has no timings for the text (for example only a sound
+            tag), `segments` is empty and `duration` is None.
 
         Raises:
             APIError: The API answered with an error status, as the class for
@@ -697,7 +697,7 @@ class TTSClient:
                 emit a FutureWarning.
             max_workers: ThreadPoolExecutor workers for concurrent sender
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
-                Useful for long-running generations that may exceed default timeout values.
+                For example, a longer wait for the answer to a keepalive ping.
                 See WebSocketOptions class for available parameters.
             auto_flush: When the text sent so far ends a sentence and text_stream
                 then gives nothing for 300 ms, send one FlushEvent, so the
@@ -776,8 +776,8 @@ class TTSClient:
                 ):
                     f.write(audio_chunk)
 
-            # With WebSocket options for long-running generations
-            # Useful if you're generating very long responses that may take >20 seconds
+            # With WebSocket options: wait up to 60 seconds for the answer to a
+            # keepalive ping
             ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
             with open("output.mp3", "wb") as f:
                 for audio_chunk in client.tts.stream_websocket(
@@ -1212,8 +1212,8 @@ class AsyncTTSClient:
         Returns:
             TTSTimestampResult with the complete audio, the timing of each word
             in seconds from the start of the audio, and the audio duration.
-            When the API has no timings for the text (for example text without
-            words), `segments` is empty and `duration` is None.
+            When the API has no timings for the text (for example only a sound
+            tag), `segments` is empty and `duration` is None.
 
         Raises:
             APIError: The API answered with an error status, as the class for
@@ -1303,7 +1303,7 @@ class AsyncTTSClient:
                 retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
                 emit a FutureWarning.
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
-                Useful for long-running generations that may exceed default timeout values.
+                For example, a longer wait for the answer to a keepalive ping.
                 See WebSocketOptions class for available parameters.
             auto_flush: When the text sent so far ends a sentence and text_stream
                 then gives nothing for 300 ms, send one FlushEvent, so the
@@ -1383,8 +1383,8 @@ class AsyncTTSClient:
                 ):
                     f.write(audio_chunk)
 
-            # With WebSocket options for long-running generations
-            # Useful if you're generating very long responses that may take >20 seconds
+            # With WebSocket options: wait up to 60 seconds for the answer to a
+            # keepalive ping
             ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
             with open("output.mp3", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(
