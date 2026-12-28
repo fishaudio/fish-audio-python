@@ -45,9 +45,10 @@ class WebSocketOptions:
 
     All options except ``additional_headers`` are passed to httpx_ws's
     connect_ws/aconnect_ws functions when they are set. An option left as None
-    is not passed, so httpx-ws's own default is used (for
-    ``max_message_size_bytes`` the SDK's default, see below). For complete
-    documentation, see https://frankie567.github.io/httpx-ws/reference/httpx_ws/
+    is not passed, so httpx-ws's own default is used, except where the SDK sets
+    its own: ``max_message_size_bytes``, and ``queue_size`` for the synchronous
+    ``duplex.converse`` (see below). For complete documentation, see
+    https://frankie567.github.io/httpx-ws/reference/httpx_ws/
 
     Attributes:
         keepalive_ping_timeout_seconds: Maximum delay the client will wait for an answer
