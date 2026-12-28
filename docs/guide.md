@@ -1099,13 +1099,13 @@ from fishaudio.exceptions import (
 
 try:
     audio = client.tts.convert(text="Hello!")
-except AuthenticationError:
-    print("Invalid API key")
+except AuthenticationError as e:
+    print(e)  # for a wrong API key, says where to check it
 except RateLimitError:
     print("Rate limit exceeded")
 except APIError as e:
     # Any other error response, such as 400 for a request the API rejects
-    print(f"API error {e.status}: {e.message}")
+    print(f"API error: {e}")
 except APIConnectionError as e:
     # No response: the connection failed, broke or timed out
     print(f"Connection error: {e}")
@@ -1162,6 +1162,8 @@ Catching those httpx and httpx-ws classes is deprecated and will stop working in
 `APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
 
 When the error came from an httpx or httpx-ws exception (a connection failure, a timeout, a refused realtime handshake), that exception is the error's `__cause__`. A status error built from an HTTP response has no underlying exception, so its `__cause__` is `None`.
+
+`e.message` is the API's reason, such as `Invalid Token`, or the HTTP status text, such as `Unauthorized`, for a refused WebSocket handshake. The error's text, `str(e)`, is the status and that message, and adds what to do for an invalid API key (a 401 whose message is `Invalid Token` or `Invalid CLI access token`) and for a missing scope that the API names in the `x-fish-required-scope` header (403). For a refused WebSocket handshake, whose body is not read, it also says what to do when the status and headers point to the API key, lack of credit, the key's spend limit or an ephemeral token. Print or log the error itself to see it.
 
 An `APIError` also says what the body says, where the API sends it: `e.reason` (a code such as `draft_changed`), `e.errors` (the invalid fields of a 422, each with `field` and `message`) and `e.retry_after` (seconds). `e.data` is the parsed body. `client.agents.tests.batches.wait()` raises `BatchTimeoutError`, also a `TimeoutError`, when the batch takes too long.
 

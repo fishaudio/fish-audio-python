@@ -43,6 +43,7 @@ from fishaudio.exceptions import (
     ServerError,
     UnprocessableEntityError,
     _also_catchable_as,
+    _required_scope,
     _trace_id,
     _with_code,
 )
@@ -123,11 +124,99 @@ def _handshake_error(response: httpx.Response) -> APIError:
     The same class, status, headers and trace id as an HTTP call that got this
     response. httpx-ws closes the response before its body can be read, so
     ``body`` is None, the message is the status phrase, and the error code is
-    the header's only.
+    the header's only. The error's text says what the lost body would have,
+    as far as the status and the headers tell (``_REFUSED``).
     """
-    return _api_error(
+    error = _api_error(
         response.status_code, _status_phrase(response), None, response.headers
     )
+    return _with_advice(error, _refused(error))
+
+
+_KEYS_URL = "https://fish.audio/app/api-keys"
+
+_CHECK_KEY = (
+    "Check your API key: the SDK reads it from the api_key argument or the "
+    f"FISH_API_KEY environment variable. Manage keys at {_KEYS_URL}"
+)
+
+_KEY_TEXTS = ("invalid token", "invalid cli access token")
+"""The API's texts, in lower case, for a wrong API key over HTTP. The second is
+that of the agents endpoints."""
+
+_KEY_CODES = (None, "invalid_api_key", "missing_api_key", "unauthorized")
+"""The error codes of a refused handshake's 401 that is about the API key.
+Others are about something else, such as an ephemeral token already used."""
+
+_NO_CREDIT = (
+    "No API credit for this model. For text-to-speech, the model s3-pro-free "
+    "is free under fair-use limits. Add API credit at "
+    "https://fish.audio/app/developers/billing"
+)
+_BAD_TOKEN = (
+    "The ephemeral token is invalid, expired or already used. "
+    "Mint a new one for each connection."
+)
+
+_REFUSED = {
+    "insufficient_balance": _NO_CREDIT,
+    "api_key_spend_limit_exceeded": (
+        "The API key reached its spend limit. A team owner or admin can raise or "
+        f"reset it at {_KEYS_URL}"
+    ),
+    "invalid_ephemeral_token": _BAD_TOKEN,
+    "ephemeral_token_already_used": _BAD_TOKEN,
+    "ephemeral_token_expired": _BAD_TOKEN,
+    "origin_not_allowed": (
+        "The ephemeral token has allowed_origins, and this request's Origin is "
+        "missing or not one of them. Outside a browser, use a token minted without "
+        "allowed_origins."
+    ),
+}
+"""What a refused WebSocket handshake with this error code means. An HTTP
+response has the API's own sentence in its body."""
+
+
+def _advice(error: APIError) -> Optional[str]:
+    """What the caller can do about an HTTP response that says the key is wrong
+    (a 401 with one of the API's texts for it; any other text, such as one about the
+    account, says enough itself) or that a scope is missing (403)."""
+    if error.status == 401 and error.message.lower() in _KEY_TEXTS:
+        return _CHECK_KEY
+    return _scope_advice(error)
+
+
+def _scope_advice(error: APIError) -> Optional[str]:
+    """The scope a 403 names in its header, and what to do about it."""
+    if error.status == 403:
+        scope = _required_scope(error.headers)
+        if scope is not None:
+            return (
+                f"Missing scope: {scope}. Use a key or token that has it. "
+                f"Edit a key's scopes at {_KEYS_URL}"
+            )
+    return None
+
+
+def _refused(error: APIError) -> Optional[str]:
+    """What the caller can do about a refused handshake, whose text is lost:
+    by the status and the headers. A 401 without a code is taken as a wrong
+    key, a 402 without one as no credit."""
+    if error.status == 401 and error.error_code in _KEY_CODES:
+        return _CHECK_KEY
+    if error.status == 402 and error.error_code is None:
+        return _NO_CREDIT
+    return _scope_advice(error) or _REFUSED.get(error.error_code or "")
+
+
+def _with_advice(error: APIError, advice: Optional[str]) -> APIError:
+    """``error`` with ``advice`` at the end of its text, ``str(error)``.
+    ``error.message`` stays what the API said."""
+    if advice:
+        text = str(error)
+        stop = "" if text.endswith((".", "!", "?", "…")) else "."
+        error.args = (f"{text}{stop} {advice}",)
+    return error
 
 
 def _describe(error: BaseException) -> str:
@@ -703,7 +792,8 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
     message, its validation entries' ``loc`` and ``msg``, the text of a
     plain-text or HTML body, or the status phrase. A redirect with a
     ``Location`` names the operation and where it goes instead: the SDK does
-    not follow it. ``body`` is always the full text as received.
+    not follow it. ``body`` is always the full text as received. The error's
+    text adds what to do about a wrong key or a missing scope (``_advice``).
     """
     data, text, parsed = _read_error_body(response)
     location = response.headers.get("location")
@@ -716,8 +806,10 @@ def _raise_for_status(response: httpx.Response) -> NoReturn:
         )
     else:
         message = _error_message(response, data, text, parsed)
-    error = _api_error(response.status_code, message, text, response.headers)
-    raise _with_code(error, data)
+    error = _with_code(
+        _api_error(response.status_code, message, text, response.headers), data
+    )
+    raise _with_advice(error, _advice(error))
 
 
 def _stamp_trace_id(error: BaseException, headers: httpx.Headers) -> None:

@@ -210,6 +210,11 @@ def _trace_id(headers: Optional[Mapping[str, str]]) -> Optional[str]:
     return _token(_TRACE_ID, headers.get("x-fish-trace-id")) if headers else None
 
 
+def _required_scope(headers: Mapping[str, str]) -> Optional[str]:
+    """The ``x-fish-required-scope`` of a 403, or None."""
+    return _token(_CODE, headers.get("x-fish-required-scope"))
+
+
 def _error_code(headers: Mapping[str, str], data: Any) -> Optional[str]:
     """The ``x-fish-error-code`` header, else the ``reason`` of the parsed body,
     else its ``code``."""
@@ -266,6 +271,10 @@ def _retry_after(header: Optional[str], body: Any) -> Optional[float]:
 
 class APIError(FishAudioError):
     """Raised when the API returns an error response.
+
+    ``str(error)`` is the status and ``message``. For an invalid API key, a scope
+    named in ``x-fish-required-scope``, and a WebSocket handshake refused for
+    credit, a spend limit or an ephemeral token, it also says what to do.
 
     Attributes:
         status: HTTP status code
@@ -326,11 +335,11 @@ class APIError(FishAudioError):
         # Pickle (worker pools, multiprocessing) calls the class with args,
         # which hold only the formatted text. For the SDK's own construction,
         # pass the constructor's arguments instead (the headers as they are,
-        # raw bytes kept); __dict__ carries the rest. A subclass that changes
-        # construction pickles as any exception does.
+        # raw bytes kept); __dict__ carries the rest, and args the text. A
+        # subclass that changes construction pickles as any exception does.
         if _builds_as(self, APIError):
             args = (self.status, self.message, self.body, self.headers)
-            return (type(self), args, self.__dict__)
+            return (type(self), args, {**self.__dict__, "args": self.args})
         return super().__reduce__()
 
 
