@@ -282,6 +282,8 @@ class ASRClient:
 
         Example:
             ```python
+            from fishaudio import FishAudio
+
             client = FishAudio(api_key="...")
 
             with open("audio.mp3", "rb") as f:
@@ -615,10 +617,12 @@ class AsyncASRClient:
 
         Example:
             ```python
+            from fishaudio import AsyncFishAudio
+
             client = AsyncFishAudio(api_key="...")
 
-            async with aiofiles.open("audio.mp3", "rb") as f:
-                audio_bytes = await f.read()
+            with open("audio.mp3", "rb") as f:
+                audio_bytes = f.read()
 
             result = await client.asr.transcribe(
                 audio=audio_bytes, model="transcribe-2-pro"

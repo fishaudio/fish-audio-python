@@ -767,6 +767,8 @@ class TTSClient:
                     f.write(audio_chunk)
 
             # With references parameter
+            with open("reference.wav", "rb") as f:
+                audio_bytes = f.read()
             with open("output.mp3", "wb") as f:
                 for audio_chunk in client.tts.stream_websocket(
                     text_generator(),
@@ -1353,51 +1355,53 @@ class AsyncTTSClient:
                 yield "async streaming!"
 
             # Simple usage with defaults
-            async with aiofiles.open("output.mp3", "wb") as f:
+            with open("output.mp3", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(text_generator()):
-                    await f.write(audio_chunk)
+                    f.write(audio_chunk)
 
             # With format and speed parameters
-            async with aiofiles.open("output.wav", "wb") as f:
+            with open("output.wav", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(
                     text_generator(),
                     format="wav",
                     speed=1.3
                 ):
-                    await f.write(audio_chunk)
+                    f.write(audio_chunk)
 
             # With reference_id parameter
-            async with aiofiles.open("output.mp3", "wb") as f:
+            with open("output.mp3", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(text_generator(), reference_id="your_model_id"):
-                    await f.write(audio_chunk)
+                    f.write(audio_chunk)
 
             # With references parameter
-            async with aiofiles.open("output.mp3", "wb") as f:
+            with open("reference.wav", "rb") as f:
+                audio_bytes = f.read()
+            with open("output.mp3", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(
                     text_generator(),
                     references=[ReferenceAudio(audio=audio_bytes, text="sample")]
                 ):
-                    await f.write(audio_chunk)
+                    f.write(audio_chunk)
 
             # With WebSocket options for long-running generations
             # Useful if you're generating very long responses that may take >20 seconds
             ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
-            async with aiofiles.open("output.mp3", "wb") as f:
+            with open("output.mp3", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(
                     text_generator(),
                     ws_options=ws_options
                 ):
-                    await f.write(audio_chunk)
+                    f.write(audio_chunk)
 
             # Parameters override config values
             config = TTSConfig(format="mp3", latency="balanced")
-            async with aiofiles.open("output.wav", "wb") as f:
+            with open("output.wav", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(
                     text_generator(),
                     format="wav",  # Parameter wins
                     config=config
                 ):
-                    await f.write(audio_chunk)
+                    f.write(audio_chunk)
             ```
         """
 

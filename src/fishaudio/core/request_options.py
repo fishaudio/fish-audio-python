@@ -60,6 +60,10 @@ class RequestOptions:
 
     Example:
         ```python
+        from fishaudio import FishAudio, RequestOptions
+
+        client = FishAudio()  # reads FISH_API_KEY
+
         client.tts.convert(text="Hello", request_options=RequestOptions(timeout=30))
 
         # The same, as a dict, with the ElevenLabs name
