@@ -609,8 +609,8 @@ class TTSClient:
         Returns:
             TTSTimestampResult with the complete audio, the timing of each word
             in seconds from the start of the audio, and the audio duration.
-            When the API has no timings for the text (for example text without
-            words), `segments` is empty and `duration` is None.
+            When the API has no timings for the text (for example only a sound
+            tag), `segments` is empty and `duration` is None.
 
         Raises:
             APIError: The API answered with an error status, as the class for
@@ -774,8 +774,8 @@ class TTSClient:
                 ):
                     f.write(audio_chunk)
 
-            # With WebSocket options for long-running generations
-            # Useful if you're generating very long responses that may take >20 seconds
+            # With WebSocket options, for a slow connection: wait up to 60 seconds
+            # for the answer to a keepalive ping (this does not limit the speech)
             ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
             with open("output.mp3", "wb") as f:
                 for audio_chunk in client.tts.stream_websocket(
@@ -1210,8 +1210,8 @@ class AsyncTTSClient:
         Returns:
             TTSTimestampResult with the complete audio, the timing of each word
             in seconds from the start of the audio, and the audio duration.
-            When the API has no timings for the text (for example text without
-            words), `segments` is empty and `duration` is None.
+            When the API has no timings for the text (for example only a sound
+            tag), `segments` is empty and `duration` is None.
 
         Raises:
             APIError: The API answered with an error status, as the class for
@@ -1379,8 +1379,8 @@ class AsyncTTSClient:
                 ):
                     await f.write(audio_chunk)
 
-            # With WebSocket options for long-running generations
-            # Useful if you're generating very long responses that may take >20 seconds
+            # With WebSocket options, for a slow connection: wait up to 60 seconds
+            # for the answer to a keepalive ping (this does not limit the speech)
             ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
             async with aiofiles.open("output.mp3", "wb") as f:
                 async for audio_chunk in client.tts.stream_websocket(
