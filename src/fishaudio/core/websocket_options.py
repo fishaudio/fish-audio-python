@@ -63,9 +63,12 @@ class WebSocketOptions:
             any size). Default: 64 MiB, see ``DEFAULT_MAX_MESSAGE_SIZE_BYTES``.
             The SDK passes this default itself, so httpx-ws's own default of
             64 KiB is never used.
-        queue_size: Size of the queue where received messages will be held until they
-            are consumed. If the queue is full, the client will stop receiving messages
-            from the server until the queue has room available. Default: 512.
+        queue_size: With ``FishAudio``, how many received messages are held until
+            they are consumed. If the queue is full, the client will stop receiving
+            messages from the server until the queue has room available. Default:
+            512, or 256 for ``duplex.converse``. It has no effect with
+            ``AsyncFishAudio``, where ``tts.stream_websocket`` holds one audio chunk,
+            and ``asr.stream_websocket`` and ``duplex.converse`` hold 256 events.
         additional_headers: Extra headers to send on the WebSocket handshake, for
             example ``{"traceparent": ...}``. They are merged as
             ``RequestOptions.additional_headers`` are on an HTTP call: an
