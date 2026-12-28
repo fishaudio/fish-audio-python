@@ -916,6 +916,34 @@ audio = client.tts.convert(text="Hello!", request_options={"timeout_in_seconds":
 audio = client.tts.convert(text="Hello!", request_options=RequestOptions(timeout=60))
 ```
 
+### WebSocket keepalive
+
+On an open WebSocket, the SDK sends a ping every 20 seconds and closes the connection with `WebSocketConnectionError` when the answer takes longer than 20 seconds. To wait longer, raise the timeout:
+
+```python
+from fishaudio.core import WebSocketOptions
+
+audio = client.tts.stream_websocket(
+    ["Hello!"], ws_options=WebSocketOptions(keepalive_ping_timeout_seconds=60)
+)
+```
+
+### Proxy
+
+HTTP calls and WebSocket connections use the proxy in the `HTTPS_PROXY` or `ALL_PROXY` environment variable. To set it in code, pass your own httpx client (with `AsyncFishAudio`, an `httpx.AsyncClient`):
+
+<!-- example: skip needs a proxy -->
+```python
+import httpx
+from fishaudio import FishAudio
+
+client = FishAudio(
+    httpx_client=httpx.Client(proxy="http://localhost:8080", timeout=240.0)
+)
+```
+
+For a SOCKS proxy, run `pip install "httpx[socks]"` and use a `socks5://` or `socks5h://` URL.
+
 ## Webhooks
 
 A voice agent sends requests to your server: [webhooks](https://docs.fish.audio/agents/monitor/webhooks) when a call ends or its analysis is ready, a request before an inbound call is answered, and [webhook-tool](https://docs.fish.audio/agents/build/webhook-tools) requests during a call. `fishaudio.webhooks` checks that a request comes from Fish Audio and gives you its content. It needs the signing secret of the endpoint or the tool, not an API key.
