@@ -326,7 +326,7 @@ class TTSTimestampStream:
         after each event instead of appending to an earlier copy.
 
         Empty until the first timings arrive, and it stays empty when the API
-        has no timings for the text (for example text without words). The
+        has no timings for the text (for example only a sound tag). The
         audio still arrives in full.
         """
         return self._timeline.segments
@@ -468,7 +468,7 @@ class AsyncTTSTimestampStream:
         after each event instead of appending to an earlier copy.
 
         Empty until the first timings arrive, and it stays empty when the API
-        has no timings for the text (for example text without words). The
+        has no timings for the text (for example only a sound tag). The
         audio still arrives in full.
         """
         return self._timeline.segments
