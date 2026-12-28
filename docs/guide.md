@@ -918,7 +918,7 @@ audio = client.tts.convert(text="Hello!", request_options=RequestOptions(timeout
 
 ### WebSocket keepalive
 
-On an open WebSocket, the SDK sends a ping every 20 seconds. When the answer takes longer than 20 seconds, it closes the connection and raises `WebSocketConnectionError`. To wait longer, raise the timeout:
+On an open WebSocket, the SDK sends a ping every 20 seconds. When the server does not answer the ping within 20 seconds, it closes the connection and raises `WebSocketConnectionError`. This does not limit how long the speech takes. To wait longer for the answer to a ping, raise the timeout:
 
 ```python
 from fishaudio.core import WebSocketOptions
