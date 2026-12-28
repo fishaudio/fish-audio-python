@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.23.3](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.23.2...fish-audio-sdk-v1.23.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **legacy:** raise the text stream's error from WebSocketSession.tts ([#333](https://github.com/fishaudio/fish-audio-python/issues/333)) ([e4794fe](https://github.com/fishaudio/fish-audio-python/commit/e4794fe1ed648cb73ebe0cd80051c875f2e0b033))
+* say what to do when a key, a scope or credit is refused ([#331](https://github.com/fishaudio/fish-audio-python/issues/331)) ([f24eac6](https://github.com/fishaudio/fish-audio-python/commit/f24eac61550bb620a2957e24dc24b0a4826bdabb))
+
+
+### Documentation
+
+* make the docstring examples run as printed ([#332](https://github.com/fishaudio/fish-audio-python/issues/332)) ([f949fa8](https://github.com/fishaudio/fish-audio-python/commit/f949fa85617bdfa4c2c9be3b391bea8caf87fc14))
+* say how to set a proxy and the WebSocket keepalive timeout ([#335](https://github.com/fishaudio/fish-audio-python/issues/335)) ([27cc0c2](https://github.com/fishaudio/fish-audio-python/commit/27cc0c2fe53a712f38f8796c9790b367a4465362))
+* say which clients use WebSocketOptions.queue_size, and the real defaults ([#336](https://github.com/fishaudio/fish-audio-python/issues/336)) ([ea9afc2](https://github.com/fishaudio/fish-audio-python/commit/ea9afc2fe20669bc5344924cfced439d541f7fa1))
+
 ## [1.23.2](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.23.1...fish-audio-sdk-v1.23.2) (2026-12-27)
 
 
