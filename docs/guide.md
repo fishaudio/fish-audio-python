@@ -240,7 +240,7 @@ with client.tts.stream_with_timestamps(text="Long content...", format="opus") as
         update_captions(stream.segments)  # timings so far, in seconds from the start
 ```
 
-Text without words (only punctuation, or a sound tag such as `[sigh]`) still produces audio, but the API has no timings for it: `segments` is then empty and `result.duration` is `None`.
+Text that is only a sound tag such as `[sigh]` still produces audio, but the API has no timings for it: `segments` is then empty and `result.duration` is `None`.
 
 A stream that fails after its headers raises `TTSStreamError`, a `FishAudioError`. Check its `kind`: `"server_error"` (the API reported an error in the stream), `"malformed_event"` (an event the SDK cannot read), `"incomplete"` (the body ended in the middle of an event, so the audio is incomplete) or `"closed"` (`collect()` on a stream closed before it was read; `collect()` after iteration started raises `RuntimeError`, as before). The API sends no final event, so a body cut between two complete events cannot be detected. When you iterate, the audio that arrived before the error is yours: keep what the stream yielded and catch the error after the loop. `convert_with_timestamps()` and `collect()` drop it. A 2xx that is not `text/event-stream`, such as a proxy's sign-in page, raises `APIError` from the call, with the status and content type; the SDK does not read its body.
 
@@ -923,14 +923,13 @@ On an open WebSocket, the SDK sends a ping every 20 seconds. When the answer tak
 ```python
 from fishaudio.core import WebSocketOptions
 
-audio = client.tts.stream_websocket(
-    ["Hello!"], ws_options=WebSocketOptions(keepalive_ping_timeout_seconds=60)
-)
+options = WebSocketOptions(keepalive_ping_timeout_seconds=60)
+audio = b"".join(client.tts.stream_websocket(["Hello!"], ws_options=options))
 ```
 
 ### Proxy
 
-By default, HTTP calls and WebSocket connections use the proxy in the `HTTPS_PROXY` or `ALL_PROXY` environment variable. To set it in code, pass your own httpx client (with `AsyncFishAudio`, an `httpx.AsyncClient`):
+By default, HTTP calls and WebSocket connections use the proxy in the `HTTPS_PROXY` or `ALL_PROXY` environment variable, except for hosts in `NO_PROXY`. To set it in code, pass your own httpx client (with `AsyncFishAudio`, an `httpx.AsyncClient`):
 
 <!-- example: skip needs a proxy -->
 ```python
