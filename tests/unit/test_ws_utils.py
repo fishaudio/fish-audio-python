@@ -3,6 +3,7 @@
 import queue
 import socket
 import threading
+from concurrent.futures import Future
 from unittest.mock import Mock, patch
 
 import httpx_ws
@@ -250,8 +251,10 @@ class TestDrainReaderIsCalledFromSyncPaths:
         drain = patch("fish_audio_sdk.websocket.drain_reader")
         with connect, drain as mock_drain, WebSocketSession("k") as session:
             # Bypass the real sender thread; only the receive path is under test.
+            sent: Future[None] = Future()
+            sent.set_result(None)
             session._executor = Mock()
-            session._executor.submit.return_value.result.return_value = None
+            session._executor.submit.return_value = sent
             chunks = list(session.tts(Mock(), iter(["hi"])))
 
         assert chunks == [b"a"]
