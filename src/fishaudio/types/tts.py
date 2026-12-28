@@ -355,10 +355,10 @@ class TTSTimestampEvent(BaseModel):
 class TTSTimestampResult(BaseModel):
     """Complete audio together with the timing of its text.
 
-    The API cannot always time the text, for example when it contains no words
-    (only punctuation or a sound tag such as "[sigh]"). The audio is complete
-    in that case too, but `segments` is empty and `duration` is None. Parts of
-    a long text can also be missing from `segments` for the same reason.
+    The API cannot always time the text, for example when it is only a sound
+    tag such as "[sigh]". The audio is complete in that case too, but
+    `segments` is empty and `duration` is None. Parts of a long text can also
+    be missing from `segments` for the same reason.
 
     Attributes:
         audio: Complete audio as bytes
