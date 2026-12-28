@@ -45,9 +45,10 @@ class WebSocketOptions:
 
     All options except ``additional_headers`` are passed to httpx_ws's
     connect_ws/aconnect_ws functions when they are set. An option left as None
-    is not passed, so httpx-ws's own default is used (for
-    ``max_message_size_bytes`` the SDK's default, see below). For complete
-    documentation, see https://frankie567.github.io/httpx-ws/reference/httpx_ws/
+    is not passed, so httpx-ws's own default is used, except where the SDK sets
+    its own: ``max_message_size_bytes``, and ``queue_size`` for the synchronous
+    ``duplex.converse`` (see below). For complete documentation, see
+    https://frankie567.github.io/httpx-ws/reference/httpx_ws/
 
     Attributes:
         keepalive_ping_timeout_seconds: Maximum delay the client will wait for an answer
@@ -63,9 +64,12 @@ class WebSocketOptions:
             any size). Default: 64 MiB, see ``DEFAULT_MAX_MESSAGE_SIZE_BYTES``.
             The SDK passes this default itself, so httpx-ws's own default of
             64 KiB is never used.
-        queue_size: Size of the queue where received messages will be held until they
-            are consumed. If the queue is full, the client will stop receiving messages
-            from the server until the queue has room available. Default: 512.
+        queue_size: With ``FishAudio``, how many received messages are held until
+            they are consumed. If the queue is full, the client will stop receiving
+            messages from the server until the queue has room available. Default:
+            512, or 256 for ``duplex.converse``. It has no effect with
+            ``AsyncFishAudio``, where ``tts.stream_websocket`` holds one audio chunk,
+            and ``asr.stream_websocket`` and ``duplex.converse`` hold 256 events.
         additional_headers: Extra headers to send on the WebSocket handshake, for
             example ``{"traceparent": ...}``. They are merged as
             ``RequestOptions.additional_headers`` are on an HTTP call: an
