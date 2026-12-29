@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional, TypeVar, Union
 import ormsgpack
 from httpx_ws import (
     AsyncWebSocketSession,
+    HTTPXWSException,
     WebSocketDisconnect,
     WebSocketInvalidTypeReceived,
     WebSocketNetworkError,
@@ -772,7 +773,7 @@ class SyncTTSSession:
                 if not is_poll_timeout(e):
                     raise  # the caller's own, from a signal handler
                 continue
-            except Exception as e:  # noqa: BLE001 - recorded as the outcome
+            except HTTPXWSException as e:  # any other: the caller's own, as above
                 self.record(self._own_if_built(_receive_failure(e)))
                 break
             try:
@@ -969,10 +970,14 @@ class TTSAudioStream(Generator[bytes, None, None]):
                 self.close()
 
     def _close_audio(self) -> None:
-        # ValueError: close() from inside a read on the same thread (a hook);
-        # that read sees the request at its next check.
-        with contextlib.suppress(ValueError):
+        try:
             self._audio.close()
+        except ValueError:
+            # Running: close() from inside a read on the same thread (a hook);
+            # that read sees the request at its next check. Otherwise it is the
+            # caller's own, from a signal handler.
+            if inspect.getgeneratorstate(self._audio) != inspect.GEN_RUNNING:
+                raise
 
     def close(self) -> None:
         """Stop the session and close the connection. Safe to call more than once,
