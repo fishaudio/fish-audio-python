@@ -2,7 +2,8 @@
 misbehaves, in both packages, sync and async: they share one session.
 
 - A message that breaks the protocol ends the call; it is never skipped.
-- After a write has failed, the audio that had arrived comes first, then the error.
+- After a write of the caller's text has failed, the audio that had arrived comes
+  first, then the error.
 - The text source is not touched once the server has rejected the start.
 
 The connection is a script in memory: what arrives, and when a write fails, is
@@ -392,55 +393,74 @@ def _give(then: Any) -> Any:
     return then
 
 
+def test_a_cleanup_that_raises_cancelled_error_does_not_hide_the_lost_connection(
+    monkeypatch,
+):
+    """fishaudio closes the generator after a failed write. Awaiting a task it
+    has cancelled is common there, and must not become the call's error."""
+
+    async def text() -> AsyncIterator[str]:
+        producer = asyncio.create_task(asyncio.sleep(DEADLINE))
+        try:
+            yield "one"
+            yield "two"
+        finally:
+            producer.cancel()
+            await producer
+
+    on_write = _fail_on_two(httpx_ws.WebSocketNetworkError(), AUDIO_A, AUDIO_B)
+    received, error = _call(monkeypatch, "fishaudio", True, on_write, text())
+    assert received == [b"a", b"b"]
+    assert isinstance(error, WebSocketConnectionError), repr(error)
+
+
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@lost_writes
 @pytest.mark.parametrize(
     "then", ["after", ValueError("late")], ids=["an item", "an exception"]
 )
-def test_a_flush_that_fails_while_the_source_is_read_ends_the_call(
-    monkeypatch, is_async, then
-):
-    """Only fishaudio flushes by itself. What the source gives after that is
-    neither sent nor raised: the audio comes first, then the lost connection."""
+def test_a_flush_that_fails_ends_the_call_at_once(monkeypatch, is_async, failure, then):
+    """Only fishaudio flushes by itself, while the source is being read: what the
+    source gives after that is neither sent nor raised. A flush that is refused
+    leaves the reason to the reader, here the server's own error."""
     monkeypatch.setattr(realtime, "_AUTO_FLUSH_SECONDS", 0)
     session = realtime.AsyncTTSSession if is_async else realtime.SyncTTSSession
-    note = session._write_failed
-    failed = threading.Event()  # set once the session knows of it
+    record = session.record
+    ended = threading.Event()
     seen: list[str] = []
 
-    def noted(self: Any, error: Exception) -> None:
-        note(self, error)
-        failed.set()
+    def recorded(self: Any, error: Any) -> None:
+        record(self, error)
+        ended.set()
 
-    monkeypatch.setattr(session, "_write_failed", noted)
+    monkeypatch.setattr(session, "record", recorded)
 
     def on_write(wire: Any, sent: dict[str, Any]) -> None:
         seen.append(sent["event"])
         if sent["event"] == "flush":
-            wire.arrive(AUDIO_A, AUDIO_B)
-            raise httpx_ws.WebSocketNetworkError
+            if failure is LocalProtocolError:
+                wire.arrive(FINISH_ERROR)
+            raise failure("the flush")
 
     def text() -> Iterator[str]:
         yield "Yes."
-        assert failed.wait(DEADLINE)
+        assert ended.wait(DEADLINE)
         yield _give(then)
 
     async def atext() -> AsyncIterator[str]:
         yield "Yes."
-        while not failed.is_set():
+        while not ended.is_set():
             await asyncio.sleep(0)
         yield _give(then)
 
-    received, error = _call(
-        monkeypatch,
-        "fishaudio",
-        is_async,
-        on_write,
-        atext() if is_async else text(),
-        auto_flush=True,
+    source = atext() if is_async else text()
+    _, error = _call(
+        monkeypatch, "fishaudio", is_async, on_write, source, auto_flush=True
     )
     assert seen == ["start", "text", "flush"]
-    assert received == [b"a", b"b"]
-    assert isinstance(error, WebSocketConnectionError), repr(error)
+    assert isinstance(error, WebSocketError), repr(error)
+    lost = failure is httpx_ws.WebSocketNetworkError
+    assert isinstance(error, WebSocketConnectionError) is lost
 
 
 # A start the server rejects

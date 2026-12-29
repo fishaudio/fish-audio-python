@@ -465,7 +465,7 @@ To stop early, for example when the user starts talking over the audio, leave th
 What you can rely on, sync and async:
 
 - **A broken message is an error.** An audio event without audio, a message that has no event name, or a finish for any reason but `stop` raises `WebSocketError` at once. Only events with a name the SDK does not know are skipped.
-- **A failed write does not cost you audio.** You first get the audio the SDK had already received, then the error.
+- **When a write of your text fails,** you first get the audio the SDK had already received, then the error.
 - **Your text source is left alone** until the start of the session has been sent, and also after that if the SDK has read a rejection by then. Once the session has ended, no new item is requested.
 
 What the SDK cannot promise:

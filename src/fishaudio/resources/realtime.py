@@ -6,10 +6,10 @@ text source failing, the caller stopping) records it there, at the moment it
 sees it, and that first outcome is what the caller gets. Anything that goes
 wrong afterwards, while closing, is logged and never raised.
 
-One thing is not an end by itself: a write that fails. Audio may have arrived
-that the caller has not read yet, and the reader may know the reason, so the
-write is only noted (``_write_failed``). The receiver then reads what is there,
-hands out the audio, and records the error.
+One thing is not an end by itself: a write of the caller's text that fails.
+Audio may have arrived that the caller has not read yet, and the reader may know
+the reason, so the write is only noted (``_lost``). The receiver then reads what
+is there, hands out the audio, and records the error.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ from httpx_ws import (
 )
 from pydantic import ValidationError
 from pydantic_core import InitErrorDetails, PydanticCustomError
+from wsproto.utilities import LocalProtocolError
 
 from fishaudio.core._ws_utils import is_poll_timeout
 from fishaudio.core.client_wrapper import _handshake_response, _session_error
@@ -375,18 +376,6 @@ def _after_finish(
     return session._own_if_built(_connection_lost(session._lost))
 
 
-def _source_failed(
-    session: Union[SyncTTSSession, AsyncTTSSession], error: BaseException
-) -> None:
-    """The caller's text source raised: that ends the call, unless a write (an
-    automatic flush) failed while the source was being read. Then the receiver
-    ends it, after the audio that had arrived."""
-    if session._lost is None:
-        session.record(error)
-    else:
-        logger.debug("After a write had failed", exc_info=_exc_info(error))
-
-
 def _network_error(error: BaseException) -> Optional[WebSocketNetworkError]:
     """``error`` if it is a ``WebSocketNetworkError``, or the first one inside
     an exception group: httpx-ws's background tasks (a keepalive ping whose
@@ -500,12 +489,6 @@ class AsyncTTSSession:
         stops. The legacy package leaves it open after a lost connection."""
         return True
 
-    @property
-    def _over(self) -> bool:
-        """Nothing more is pulled or sent: the call has ended, or a write failed
-        and the receiver is about to end it."""
-        return self._outcome.done() or self._lost is not None
-
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins.
 
@@ -608,8 +591,10 @@ class AsyncTTSSession:
         # Each worker records what it sees; this catches one that ends for a
         # reason nobody recorded, so the caller is never left waiting.
         if task.cancelled():
-            if task is self._sender and self._stopping_sender:
-                return  # the SDK stopped it
+            if task is self._sender and (
+                self._stopping_sender or self._lost is not None
+            ):
+                return  # the SDK stopped it, or the receiver ends the call
             if task is self._receiver and self._tasks_stopped:
                 return  # the SDK stopped it
             # Not the SDK's cancel, and one _send() could not record: the text
@@ -691,20 +676,12 @@ class AsyncTTSSession:
                 self._audio.append(audio)
                 self._wake.set()
 
-    def _write_failed(self, error: Exception) -> None:
-        """Note it: the receiver ends the call (see the top of this file)."""
-        if self._outcome.done():
-            self.record(self._own(_connection_lost(error)))  # logged
-        elif self._lost is None:
-            self._lost = error
-            self._expect_arrived()
-
     def _expect_arrived(self) -> None:
         """After a failed write only what has already arrived can be read. A read
         that then waits gets nothing more: end it after a moment, in which
         httpx-ws can still give its reason. A timer, because a read that times
         out by itself can lose a message (AnyIO)."""
-        if self._lost is not None and self._reading and self._grace is None:
+        if self._lost is not None and self._reading:
             self._grace = asyncio.get_running_loop().call_later(
                 _POLL_SECONDS,
                 lambda error: self.record(self._own(_connection_lost(error))),
@@ -730,24 +707,25 @@ class AsyncTTSSession:
                 failure = _start_failure(e)
                 self.record(e if failure is None else self._own(failure))
                 return
-            while not self._over:  # no new pull once the stream has ended
+            while not self._outcome.done():  # no new pull once the stream has ended
                 try:
                     item = await _special(iterator, "__anext__")()
                 except StopAsyncIteration:
                     self._cancel_flush()
-                    await self._write(ws, _CLOSE_MESSAGE)
+                    if not self._outcome.done():
+                        await self._write(ws, _CLOSE_MESSAGE)
                     return
                 except Exception as e:  # noqa: BLE001 - the text source's own error
-                    _source_failed(self, e)
+                    self.record(e)
                     return
                 finally:
                     self._cancel_flush()
-                if self._over:  # pulled while the stream ended: dropped
-                    return
                 try:
                     message = _encode(item)
                 except Exception as e:  # noqa: BLE001 - recorded as the outcome
                     self.record(e)
+                    return
+                if self._outcome.done():  # pulled while the stream ended: dropped
                     return
                 if not await self._write(ws, message):
                     return
@@ -795,23 +773,28 @@ class AsyncTTSSession:
             if pause != self._pause or self._outcome.done() or self._auto_flush is None:
                 return
             self._auto_flush.flushed()  # once per pause
-            await self._write_now(ws, _FLUSH_MESSAGE)
+            try:
+                await ws.send_bytes(_FLUSH_MESSAGE)
+            except LocalProtocolError:
+                pass  # already closing: the reader gets the reason
+            except Exception as e:  # noqa: BLE001 - recorded as the outcome
+                self.record(self._own(_connection_lost(e)))
 
     async def _write(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
         async with self._write_lock:
             # Checked again once it is this write's turn: the stream may have
             # ended while an automatic flush held the lock.
-            if self._over:
+            if self._outcome.done():
                 return False
-            return await self._write_now(ws, data)
-
-    async def _write_now(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
-        try:
-            await ws.send_bytes(data)
-        except Exception as e:  # noqa: BLE001 - recorded by the receiver
-            self._write_failed(e)
-            return False
-        return True
+            try:
+                await ws.send_bytes(data)
+            except Exception as e:
+                logger.debug("A write failed", exc_info=_exc_info(_connection_lost(e)))
+                if not self._outcome.done():
+                    self._lost = e
+                    self._expect_arrived()
+                return False
+            return True
 
 
 # Synchronous
@@ -874,12 +857,6 @@ class SyncTTSSession:
     @property
     def _ended(self) -> bool:
         return self._outcome is not _RUNNING_SESSION
-
-    @property
-    def _over(self) -> bool:
-        """Nothing more is pulled or sent: the call has ended, or a write failed
-        and the receiver is about to end it."""
-        return self._ended or self._lost is not None
 
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins.
@@ -952,21 +929,22 @@ class SyncTTSSession:
                 failure = _start_failure(e)
                 self.record(e if failure is None else self._own(failure))
                 return
-            while not self._over:  # no new pull once the stream has ended
+            while not self._ended:  # no new pull once the stream has ended
                 try:
                     item = next(iterator)
                 except StopIteration:
                     self._cancel_flush()
-                    self._write(ws, _CLOSE_MESSAGE)
+                    if not self._ended:
+                        self._write(ws, _CLOSE_MESSAGE)
                     return
                 finally:
                     self._cancel_flush()
-                if self._over:  # pulled while the stream ended: dropped
-                    return
                 try:
                     message = _encode(item)
                 except Exception as e:  # noqa: BLE001 - recorded as the outcome
                     self.record(e)
+                    return
+                if self._ended:  # pulled while the stream ended: dropped
                     return
                 if not self._write(ws, message):
                     return
@@ -980,7 +958,7 @@ class SyncTTSSession:
                     self._flush_timer = timer
                     timer.start()
         except BaseException as e:  # noqa: BLE001 - the text source's own error
-            _source_failed(self, e)  # next() raised: the caller gets this object
+            self.record(e)  # iter() or next() raised: the caller gets this object
         finally:
             self._cancel_flush()
             # Closed here: a generator cannot be closed from another thread
@@ -1007,31 +985,28 @@ class SyncTTSSession:
                 if pause != self._pause or self._ended or self._auto_flush is None:
                     return
                 self._auto_flush.flushed()  # once per pause
-            self._write_now(ws, _FLUSH_MESSAGE)
+            try:
+                ws.send_bytes(_FLUSH_MESSAGE)
+            except LocalProtocolError:
+                pass  # already closing: the reader gets the reason
+            except Exception as e:  # noqa: BLE001 - recorded as the outcome
+                self.record(self._own(_connection_lost(e)))
 
     def _write(self, ws: WebSocketSession, data: bytes) -> bool:
         with self._write_lock:
             # Checked again once it is this write's turn: the stream may have
             # ended while an automatic flush held the lock.
-            if self._over:
-                return False
-            return self._write_now(ws, data)
-
-    def _write_now(self, ws: WebSocketSession, data: bytes) -> bool:
-        try:
-            ws.send_bytes(data)
-        except Exception as e:  # noqa: BLE001 - recorded by receive()
-            self._write_failed(e)
-            return False
-        return True
-
-    def _write_failed(self, error: Exception) -> None:
-        """Note it: receive() ends the call (see the top of this file)."""
-        with self._lock:
             if self._ended:
-                self.record(self._own(_connection_lost(error)))  # logged
-            elif self._lost is None:
-                self._lost = error
+                return False
+            try:
+                ws.send_bytes(data)
+            except Exception as e:
+                logger.debug("A write failed", exc_info=_exc_info(_connection_lost(e)))
+                with self._lock:
+                    if not self._ended:
+                        self._lost = e
+                return False
+            return True
 
 
 class StopRequest:
