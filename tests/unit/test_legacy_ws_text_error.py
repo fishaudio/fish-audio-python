@@ -322,6 +322,8 @@ def _fail_after_first_chunk(
             yield "Hello"
             while not arrived.is_set():
                 await asyncio.sleep(0.01)
+            # Linux holds the server's second small message back for about 40 ms.
+            await asyncio.sleep(0.25)
             failed.set()
             raise error
 

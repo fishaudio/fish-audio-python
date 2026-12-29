@@ -259,6 +259,6 @@ def test_an_item_that_is_not_text_says_what_to_change(item, says, is_async):
     assert detail["input"] is item
 
 
-def test_bytes_that_are_not_utf8_keep_pydantics_message():
+def test_bytes_that_are_not_utf8_keep_the_pydantic_message():
     with pytest.raises(pydantic.ValidationError, match="unicode"):
         _texts_sent([b"\xff"], False)
