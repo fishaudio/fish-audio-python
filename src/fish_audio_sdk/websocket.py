@@ -13,7 +13,7 @@ from httpx_ws import (
     connect_ws,
 )
 
-from fishaudio.core._ws_utils import drain_reader, is_poll_timeout
+from fishaudio.core._ws_utils import SyncSession, drain_reader, is_poll_timeout
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 
 from .exceptions import WebSocketErr
@@ -87,6 +87,7 @@ class WebSocketSession:
             "/v1/tts/live",
             client=self._client,
             headers={"model": backend},
+            session_class=SyncSession,
             # The API's audio messages exceed httpx-ws's own 64 KiB default.
             **httpx_ws_kwargs(None),
         ) as ws:

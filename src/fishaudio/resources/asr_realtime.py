@@ -41,7 +41,12 @@ from httpx_ws import (
 from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type_hints
 from wsproto.utilities import LocalProtocolError
 
-from fishaudio.core._ws_utils import drain_reader, interrupt_writes, is_poll_timeout
+from fishaudio.core._ws_utils import (
+    drain_reader,
+    interrupt_writes,
+    is_poll_timeout,
+    run_cleanup,
+)
 from fishaudio.core.client_wrapper import _handshake_response, _session_error
 from fishaudio.core.websocket_options import MESSAGE_TOO_BIG, disconnect_message
 from fishaudio.exceptions import (
@@ -273,6 +278,7 @@ class _Link:
         self.closed = False
         # Set by close() from any thread; the read loop stops at its next check.
         self.stop_requested = False
+        self.interrupted = False  # a signal handler of the caller raised in end()
         self.handshake: Optional[httpx.Response] = None  # once connected
 
     @property
@@ -299,9 +305,28 @@ class _Link:
         self._ws = None
         self._lock.release()
 
+    def end(self, ws: WebSocketSession) -> None:
+        """The reader's cleanup, before the connection is closed.
+
+        Nothing raises in here but a signal handler of the caller. That is not
+        how the session ended, so ``_iter_session`` lets it through even after
+        ``close()``.
+        """
+        try:
+            self.closed = True  # at once: nothing is read or sent from here on
+            try:
+                run_cleanup(self.close)
+            finally:
+                # Stop httpx-ws's reader thread before the socket is closed so it
+                # cannot read from a reused fd belonging to the next connection.
+                drain_reader(ws)
+        except BaseException:
+            self.interrupted = True
+            raise
+
     def send(self, data: bytes) -> None:
         with self._lock:
-            if self._ws is None:
+            if self._ws is None or self.closed:
                 raise _session_error(WebSocketError(_NOT_OPEN), self.handshake)
             try:
                 self._ws.send_bytes(data)
@@ -401,7 +426,7 @@ def _iter_session(
     try:
         yield from _run_session_sync(link, connect, config, audio_stream, model)
     except Exception:
-        if link.stop_requested:
+        if link.stop_requested and not link.interrupted:
             # The caller stopped the session (close(), possibly from another
             # thread): whatever ended it meanwhile is no error.
             return
@@ -479,10 +504,7 @@ def _run_session_sync(
                     sender.start()
                 yield event
         finally:
-            link.close()
-            # Stop httpx-ws's reader thread before the socket is closed so it
-            # cannot read from a reused fd belonging to the next connection.
-            drain_reader(ws)
+            link.end(ws)
     # The connection is closed before the last event is handed out, so a
     # caller that stops at session_done does not leave it open.
     if done is not None and not link.stop_requested:
@@ -552,9 +574,11 @@ class _SyncSessionStream(Generic[_EventT]):
         try:
             self._events.close()
         except ValueError:
-            # close() called from inside a read on the same thread (a hook):
-            # that read sees the request at its next check.
-            pass
+            # Running: close() called from inside a read on the same thread (a
+            # hook): that read sees the request at its next check. Otherwise it
+            # is the caller's own, from a signal handler.
+            if inspect.getgeneratorstate(self._events) != inspect.GEN_RUNNING:
+                raise
         finally:
             self._lock.release()
 

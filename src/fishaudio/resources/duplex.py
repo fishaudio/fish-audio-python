@@ -50,7 +50,7 @@ from fishaudio.core import (  # noqa: TC001 - runtime, for typing.get_type_hints
     ClientWrapper,
     WebSocketOptions,
 )
-from fishaudio.core._ws_utils import drain_reader, is_poll_timeout
+from fishaudio.core._ws_utils import SyncSession, is_poll_timeout
 from fishaudio.core.client_wrapper import (
     _handshake_headers,
     _handshake_response,
@@ -451,10 +451,18 @@ class _DuplexLink(_Link):
         self.close_sent_at: Optional[float] = None
         self.write_error: Optional[BaseException] = None
         self.stopped = threading.Event()
+        self.filler: Optional[threading.Thread] = None  # once it runs
+
+    def end(self, ws: WebSocketSession) -> None:
+        self.ending = True  # at once, before the cleanup starts
+        super().end(ws)
 
     def close(self) -> None:
         self.stopped.set()
         super().close()
+        if self.filler is not None:
+            self.filler.join(_CLOSE_WRITE_SECONDS)
+            self.filler = None
 
     def _write(self, frame: bytes) -> None:
         """Write one frame; the lock is held."""
@@ -561,7 +569,7 @@ def _iter_session(
     try:
         yield from _run_session_sync(link, connect, start, audio_stream, silence_fill)
     except Exception:
-        if link.stop_requested:
+        if link.stop_requested and not link.interrupted:
             # The caller stopped the session (close(), possibly from another
             # thread): whatever ended it meanwhile is no error.
             return
@@ -577,7 +585,6 @@ def _run_session_sync(
 ) -> Generator[DuplexEvent, None, None]:
     wire = link.wire
     failure: list[BaseException] = []
-    filler: Optional[threading.Thread] = None
     started = False
     try:
         with connect() as ws:
@@ -679,14 +686,10 @@ def _run_session_sync(
                                 daemon=True,
                             )
                             filler.start()
+                            link.filler = filler
                     yield event
             finally:
-                link.close()
-                if filler is not None:
-                    filler.join(_CLOSE_WRITE_SECONDS)
-                # Stop httpx-ws's reader thread before the socket is closed so it
-                # cannot read from a reused fd belonging to the next connection.
-                drain_reader(ws)
+                link.end(ws)
 
     finally:
         if not started:  # the sender never took the source: stop it here
@@ -1297,7 +1300,13 @@ class DuplexClient:
         url, client = self._client.url(DUPLEX_PATH), self._client.client
         return DuplexStream(
             lambda: _MappedConnect(
-                connect_ws(url, client=client, headers=headers, **ws_kwargs),
+                connect_ws(
+                    url,
+                    client=client,
+                    headers=headers,
+                    session_class=SyncSession,
+                    **ws_kwargs,
+                ),
                 upgrade_error_base=False,
             ),
             settings,

@@ -15,6 +15,7 @@ from fishaudio.core import (
     RequestOptionsLike,
     WebSocketOptions,
 )
+from fishaudio.core._ws_utils import SyncSession
 from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
 from fishaudio.core.models import json_object
 from fishaudio.core.request_options import as_request_options
@@ -511,6 +512,7 @@ class ASRClient:
                     self._client.url(REALTIME_PATH),
                     client=client,
                     headers=headers,
+                    session_class=SyncSession,
                     **ws_kwargs,
                 ),
                 upgrade_error_base=False,

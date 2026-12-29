@@ -22,7 +22,7 @@ from fishaudio.core import (
     WebSocketOptions,
 )
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
-from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core._ws_utils import SyncSession, drain_reader
 from fishaudio.core.client_wrapper import (
     _handshake_headers,
     _MappedConnect,
@@ -849,6 +849,7 @@ class TTSClient:
                                 self._client.url("/v1/tts/live"),
                                 client=self._client.client,
                                 headers=headers,
+                                session_class=SyncSession,
                                 **ws_kwargs,
                             )
                         )

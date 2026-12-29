@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import _thread
 import contextlib
 import logging
 import queue
 import socket
 import sys
 import threading
-from typing import Any
+import time
+from typing import Any, Callable, Optional
 
 import wsproto.events
+from httpx_ws import WebSocketSession
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +22,11 @@ logger = logging.getLogger(__name__)
 _CLOSE_FRAME_SECONDS = 0.5
 # How long to wait for httpx-ws's reader thread once the socket is shut down.
 _READER_EXIT_SECONDS = 0.5
+# How long the caller waits for one cleanup step (run_cleanup). More than any
+# takes, so it only ends a wait for a thread that never ran, as can be at
+# interpreter exit.
+_CLEANUP_SECONDS = 3.0
+_TERMINATION = (KeyboardInterrupt, SystemExit)
 
 
 def is_poll_timeout(error: BaseException) -> bool:
@@ -60,7 +68,134 @@ def interrupt_writes(ws: Any) -> None:
         logger.debug("interrupt_writes failed", exc_info=True)
 
 
+def _lift_bound(ws: Any) -> None:
+    """Free the threads of httpx-ws that wait for room in its full event queue.
+
+    Its reader thread puts each event it parses into a bounded queue, and its
+    keepalive thread puts its errors there. Once nobody reads it any more they
+    would wait for ever, and httpx-ws's ``__exit__`` below 0.10 joins both
+    without a timeout. A putter that is already waiting re-checks
+    ``qsize >= maxsize``, so the new bound must be large rather than 0 ("no
+    bound").
+    """
+    events = getattr(ws, "_events", None)
+    if isinstance(events, queue.Queue):
+        with events.mutex:
+            events.maxsize = sys.maxsize
+            events.not_full.notify_all()
+
+
+class SyncSession(WebSocketSession):
+    """The session every sync client opens (httpx-ws's ``session_class``).
+
+    The clients end the reader thread with ``drain_reader`` before they leave the
+    session. A signal handler that raises just before that call skips it, and
+    leaving the session could then wait for ever: for a reader that waits for
+    room in the event queue, or for a close frame the peer does not read.
+    """
+
+    drained = False  # set by drain_reader
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        try:
+            if not self.drained:
+                drain_reader(self)
+        finally:
+            _lift_bound(self)  # if the drain gave up
+            super().__exit__(exc_type, exc, tb)
+
+
+def run_cleanup(cleanup: Callable[[], None]) -> None:
+    """Run ``cleanup`` to its end, whatever a signal handler raises meanwhile.
+
+    Python runs signal handlers on the main thread, between any two steps of it.
+    So the cleanup runs on a thread of its own, and this one only waits: whatever
+    is raised here meanwhile is the caller's (a deadline, Ctrl-C, ``sys.exit()``),
+    not a failure to clean up. It is raised once the cleanup is done. The first
+    one counts, but Ctrl-C and ``sys.exit()`` count before any other: a deadline
+    that runs out as well must not replace them. The wait ends after
+    ``_CLEANUP_SECONDS`` in any case.
+    """
+    ending = sys.exc_info()[1]
+    while isinstance(ending, GeneratorExit):  # what made the caller close
+        ending = ending.__context__
+    finished = False
+    once = threading.Lock()
+    waiting = threading.Lock()  # released when the work is done
+    raised: Optional[BaseException] = None
+
+    def work() -> None:
+        nonlocal finished
+        with once:
+            if not finished:
+                try:
+                    cleanup()
+                finally:
+                    finished = True
+                    waiting.release()
+
+    def launch() -> None:
+        try:
+            threading.Thread(
+                target=work, name="fishaudio-ws-cleanup", daemon=True
+            ).start()
+        except Exception:  # noqa: BLE001 - no thread to be had
+            work()
+
+    # A signal can land between any two lines here, so a round that was cut short
+    # is repeated, and only single C calls do what must not be left half done:
+    # Thread.start(), Thread.join() and Event.wait() are Python code, which an
+    # exception from outside can leave in a wrong state.
+    launched = False
+    failed_launches = 0
+    give_up = time.monotonic() + _CLEANUP_SECONDS
+    waiting.acquire()
+    while not finished:
+        try:
+            if not launched:
+                _thread.start_new_thread(launch, ())
+                launched = True
+            if not waiting.acquire(timeout=max(give_up - time.monotonic(), 0)):
+                logger.debug("Cleaning up took too long; going on without it")
+                break
+        except BaseException as e:
+            # From the call itself (no frame below this one): no thread now.
+            no_thread = (
+                isinstance(e, RuntimeError)
+                and e.__traceback__ is not None
+                and e.__traceback__.tb_next is None
+            )
+            if not no_thread and (
+                raised is None
+                or (
+                    isinstance(e, _TERMINATION) and not isinstance(raised, _TERMINATION)
+                )
+            ):
+                raised = e
+            if not launched:
+                failed_launches += 1
+                if failed_launches == 3:  # not a signal: no thread to be had
+                    raised = raised if isinstance(raised, _TERMINATION) else None
+                    logger.debug("Cleaning up without a thread", exc_info=True)
+                    work()
+    if raised is not None:
+        if isinstance(raised, _TERMINATION) or not isinstance(ending, _TERMINATION):
+            raise raised
+        logger.debug("Raised while the session was closing", exc_info=raised)
+
+
 def drain_reader(ws: Any) -> None:
+    """End httpx-ws's reader thread before the session's own ``close()`` (see
+    ``_drain``), also when a signal handler raises meanwhile."""
+
+    def drain() -> None:
+        _drain(ws)
+        ws.drained = True
+
+    run_cleanup(drain)
+
+
+def _drain(ws: Any) -> None:
     """Send the close frame, shut the socket down, and wait for httpx-ws's reader
     thread to exit before the session's own ``close()`` frees the fd.
 
@@ -105,29 +240,23 @@ def drain_reader(ws: Any) -> None:
             name="fishaudio-ws-close-frame",
             daemon=True,
         )
-        closer.start()
-        closer.join(timeout=_CLOSE_FRAME_SECONDS)
+        try:
+            closer.start()
+            closer.join(timeout=_CLOSE_FRAME_SECONDS)
+        except RuntimeError:  # no more threads: close without the frame
+            logger.debug("Close frame was not sent", exc_info=True)
 
         if sock is not None:
             with contextlib.suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
-        closer.join(timeout=_CLOSE_FRAME_SECONDS)
+        if closer.ident is not None:
+            closer.join(timeout=_CLOSE_FRAME_SECONDS)
 
         events = getattr(ws, "_events", None)
         thread = getattr(ws, "_background_receive_task", None)
-        if isinstance(events, queue.Queue):
-            # The reader thread puts each event it parses into httpx-ws's
-            # bounded queue, and waits for room while the queue is full. Nobody
-            # reads it any more, so lift the bound: the reader then parses what
-            # it already has, meets the shutdown, and exits, instead of
-            # waiting for room one event at a time (or for ever, since
-            # httpx-ws's __exit__ joins it without a timeout). The keepalive
-            # thread writes to the same queue and is freed the same way. A
-            # putter that is already waiting re-checks ``qsize >= maxsize``,
-            # so the new bound must be large rather than 0 ("no bound").
-            with events.mutex:
-                events.maxsize = sys.maxsize
-                events.not_full.notify_all()
+        # Nobody reads the events any more. With room in the queue the reader
+        # parses what it already has, meets the shutdown, and exits.
+        _lift_bound(ws)
         if thread is not None:
             thread.join(timeout=_READER_EXIT_SECONDS)
         if isinstance(events, queue.Queue):
