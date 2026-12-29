@@ -128,8 +128,8 @@ def _process_audio_event(data: dict[str, Any]) -> Optional[bytes]:
             shorten the recording without an error, or wait for ever for a
             finish that has already come.
     """
-    event = data.get("event")
-    if not isinstance(event, str):
+    event = data.get("event") if isinstance(data, dict) else None
+    if not isinstance(event, str) or not event:
         raise WebSocketError("The server sent a message without an event name")
     if event == "audio":
         audio = data.get("audio")
@@ -153,9 +153,8 @@ def _process_audio_event(data: dict[str, Any]) -> Optional[bytes]:
 def _decode(message: bytes) -> Any:
     """Audio bytes, _FINISHED, or None for events to skip. Raises the server's error."""
     data = ormsgpack.unpackb(message)
-    if _should_stop(data):
-        return _FINISHED
-    return _process_audio_event(data)
+    audio = _process_audio_event(data)
+    return _FINISHED if _should_stop(data) else audio
 
 
 def _encode(item: TextItem) -> bytes:
@@ -376,6 +375,18 @@ def _after_finish(
     return session._own_if_built(_connection_lost(session._lost))
 
 
+def _source_failed(
+    session: Union[SyncTTSSession, AsyncTTSSession], error: BaseException
+) -> None:
+    """The caller's text source raised: that ends the call, unless a write (an
+    automatic flush) failed while the source was being read. Then the receiver
+    ends it, after the audio that had arrived."""
+    if session._lost is None:
+        session.record(error)
+    else:
+        logger.debug("After a write had failed", exc_info=_exc_info(error))
+
+
 def _network_error(error: BaseException) -> Optional[WebSocketNetworkError]:
     """``error`` if it is a ``WebSocketNetworkError``, or the first one inside
     an exception group: httpx-ws's background tasks (a keepalive ping whose
@@ -488,6 +499,12 @@ class AsyncTTSSession:
         """Whether the sender closes the caller's native generator when it
         stops. The legacy package leaves it open after a lost connection."""
         return True
+
+    @property
+    def _over(self) -> bool:
+        """Nothing more is pulled or sent: the call has ended, or a write failed
+        and the receiver is about to end it."""
+        return self._outcome.done() or self._lost is not None
 
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins.
@@ -713,26 +730,24 @@ class AsyncTTSSession:
                 failure = _start_failure(e)
                 self.record(e if failure is None else self._own(failure))
                 return
-            # No new pull once the stream has ended or its connection is lost.
-            while not self._outcome.done() and self._lost is None:
+            while not self._over:  # no new pull once the stream has ended
                 try:
                     item = await _special(iterator, "__anext__")()
                 except StopAsyncIteration:
                     self._cancel_flush()
-                    if not self._outcome.done():
-                        await self._write(ws, _CLOSE_MESSAGE)
+                    await self._write(ws, _CLOSE_MESSAGE)
                     return
                 except Exception as e:  # noqa: BLE001 - the text source's own error
-                    self.record(e)
+                    _source_failed(self, e)
                     return
                 finally:
                     self._cancel_flush()
+                if self._over:  # pulled while the stream ended: dropped
+                    return
                 try:
                     message = _encode(item)
                 except Exception as e:  # noqa: BLE001 - recorded as the outcome
                     self.record(e)
-                    return
-                if self._outcome.done():  # pulled while the stream ended: dropped
                     return
                 if not await self._write(ws, message):
                     return
@@ -786,7 +801,7 @@ class AsyncTTSSession:
         async with self._write_lock:
             # Checked again once it is this write's turn: the stream may have
             # ended while an automatic flush held the lock.
-            if self._outcome.done():
+            if self._over:
                 return False
             return await self._write_now(ws, data)
 
@@ -860,6 +875,12 @@ class SyncTTSSession:
     def _ended(self) -> bool:
         return self._outcome is not _RUNNING_SESSION
 
+    @property
+    def _over(self) -> bool:
+        """Nothing more is pulled or sent: the call has ended, or a write failed
+        and the receiver is about to end it."""
+        return self._ended or self._lost is not None
+
     def record(self, error: Optional[BaseException]) -> None:
         """Record how the session ends: None for a normal end. The first one wins.
 
@@ -931,23 +952,21 @@ class SyncTTSSession:
                 failure = _start_failure(e)
                 self.record(e if failure is None else self._own(failure))
                 return
-            # No new pull once the stream has ended or its connection is lost.
-            while not self._ended and self._lost is None:
+            while not self._over:  # no new pull once the stream has ended
                 try:
                     item = next(iterator)
                 except StopIteration:
                     self._cancel_flush()
-                    if not self._ended:
-                        self._write(ws, _CLOSE_MESSAGE)
+                    self._write(ws, _CLOSE_MESSAGE)
                     return
                 finally:
                     self._cancel_flush()
+                if self._over:  # pulled while the stream ended: dropped
+                    return
                 try:
                     message = _encode(item)
                 except Exception as e:  # noqa: BLE001 - recorded as the outcome
                     self.record(e)
-                    return
-                if self._ended:  # pulled while the stream ended: dropped
                     return
                 if not self._write(ws, message):
                     return
@@ -961,7 +980,7 @@ class SyncTTSSession:
                     self._flush_timer = timer
                     timer.start()
         except BaseException as e:  # noqa: BLE001 - the text source's own error
-            self.record(e)  # iter() or next() raised: the caller gets this object
+            _source_failed(self, e)  # next() raised: the caller gets this object
         finally:
             self._cancel_flush()
             # Closed here: a generator cannot be closed from another thread
@@ -994,7 +1013,7 @@ class SyncTTSSession:
         with self._write_lock:
             # Checked again once it is this write's turn: the stream may have
             # ended while an automatic flush held the lock.
-            if self._ended:
+            if self._over:
                 return False
             return self._write_now(ws, data)
 
@@ -1294,13 +1313,9 @@ def iter_websocket_audio(ws: Any) -> Iterator[bytes]:
 def _iter_websocket_audio(ws: Any) -> Iterator[bytes]:
     while True:
         try:
-            message = ws.receive_bytes()
-            data = ormsgpack.unpackb(message)
-
-            if _should_stop(data):
+            audio = _decode(ws.receive_bytes())
+            if audio is _FINISHED:
                 break
-
-            audio = _process_audio_event(data)
             if audio is not None:
                 yield audio
 
@@ -1333,13 +1348,9 @@ def aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]:
 async def _aiter_websocket_audio(ws: Any) -> AsyncIterator[bytes]:
     while True:
         try:
-            message = await ws.receive_bytes()
-            data = ormsgpack.unpackb(message)
-
-            if _should_stop(data):
+            audio = _decode(await ws.receive_bytes())
+            if audio is _FINISHED:
                 break
-
-            audio = _process_audio_event(data)
             if audio is not None:
                 yield audio
 

@@ -129,6 +129,7 @@ def _call(
     on_write: Callable[[Any, dict[str, Any]], Any],
     source: Any,
     rest: Optional[list[Any]] = None,
+    auto_flush: bool = False,
 ) -> tuple[list[bytes], Optional[BaseException]]:
     """The audio a call gives and the error it ends with. Fails if it hangs.
     ``rest`` gets the items the caller can still read from ``source``."""
@@ -146,7 +147,9 @@ def _call(
     def sync_call() -> None:
         if package == "fishaudio":
             with FishAudio(api_key="k") as client:
-                received.extend(client.tts.stream_websocket(source, auto_flush=False))
+                received.extend(
+                    client.tts.stream_websocket(source, auto_flush=auto_flush)
+                )
         else:
             with fish_audio_sdk.WebSocketSession("k") as session:
                 request = fish_audio_sdk.TTSRequest(text="")
@@ -156,7 +159,7 @@ def _call(
         if package == "fishaudio":
             async with AsyncFishAudio(api_key="k") as client:
                 async for chunk in client.tts.stream_websocket(
-                    source, auto_flush=False
+                    source, auto_flush=auto_flush
                 ):
                     received.append(chunk)
         else:
@@ -217,8 +220,10 @@ def _is_the_packages_error(package: str, error: Any) -> bool:
 @pytest.mark.parametrize(
     "message",
     [
+        [],
         {},
         {"event": None},
+        {"event": ""},
         {"event": "audio"},
         {"event": "audio", "audio": None},
         {"event": "audio", "audio": "text"},
@@ -378,6 +383,64 @@ def test_fishaudio_closes_the_generator_after_a_failed_write(monkeypatch, is_asy
     _call(monkeypatch, "fishaudio", is_async, _fail_on_two(failure), source)
     assert is_async or sent.wait(DEADLINE)
     assert (source.ag_frame if is_async else source.gi_frame) is None
+
+
+def _give(then: Any) -> Any:
+    """The next item of a source, or the exception it raises instead."""
+    if isinstance(then, Exception):
+        raise then
+    return then
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "then", ["after", ValueError("late")], ids=["an item", "an exception"]
+)
+def test_a_flush_that_fails_while_the_source_is_read_ends_the_call(
+    monkeypatch, is_async, then
+):
+    """Only fishaudio flushes by itself. What the source gives after that is
+    neither sent nor raised: the audio comes first, then the lost connection."""
+    monkeypatch.setattr(realtime, "_AUTO_FLUSH_SECONDS", 0)
+    session = realtime.AsyncTTSSession if is_async else realtime.SyncTTSSession
+    note = session._write_failed
+    failed = threading.Event()  # set once the session knows of it
+    seen: list[str] = []
+
+    def noted(self: Any, error: Exception) -> None:
+        note(self, error)
+        failed.set()
+
+    monkeypatch.setattr(session, "_write_failed", noted)
+
+    def on_write(wire: Any, sent: dict[str, Any]) -> None:
+        seen.append(sent["event"])
+        if sent["event"] == "flush":
+            wire.arrive(AUDIO_A, AUDIO_B)
+            raise httpx_ws.WebSocketNetworkError
+
+    def text() -> Iterator[str]:
+        yield "Yes."
+        assert failed.wait(DEADLINE)
+        yield _give(then)
+
+    async def atext() -> AsyncIterator[str]:
+        yield "Yes."
+        while not failed.is_set():
+            await asyncio.sleep(0)
+        yield _give(then)
+
+    received, error = _call(
+        monkeypatch,
+        "fishaudio",
+        is_async,
+        on_write,
+        atext() if is_async else text(),
+        auto_flush=True,
+    )
+    assert seen == ["start", "text", "flush"]
+    assert received == [b"a", b"b"]
+    assert isinstance(error, WebSocketConnectionError), repr(error)
 
 
 # A start the server rejects

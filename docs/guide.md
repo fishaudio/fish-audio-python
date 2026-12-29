@@ -464,16 +464,16 @@ To stop early, for example when the user starts talking over the audio, leave th
 
 What you can rely on, sync and async:
 
-- **A broken message is an error.** An audio event without audio, a message without an event name, or a finish for any reason but `stop` raises `WebSocketError` at once. Only events with a name the SDK does not know are skipped.
-- **A failed write is never a normal end.** You first get the audio the SDK had already received, then the error.
+- **A broken message is an error.** An audio event without audio, a message that has no event name, or a finish for any reason but `stop` raises `WebSocketError` at once. Only events with a name the SDK does not know are skipped.
+- **A failed write does not cost you audio.** You first get the audio the SDK had already received, then the error.
 - **Your text source is left alone** until the start of the session has been sent, and also after that if the SDK has read a rejection by then. Once the session has ended, no new item is requested.
 
 What the SDK cannot promise:
 
 - There is no time limit for an answer. If the server stays silent on an open connection, the loop waits: close the stream from a timer.
 - Leaving the loop with `break` does not end the session while you still hold the stream: close it.
-- A sync `next()` that is already running when the session ends can still take one item, which is dropped.
-- A normal end means that the server reported it was finished. If it does so before your source has ended, the rest of your text is not read.
+- A read of your text source that is already running when the session ends can still take one item, which is dropped. An async read is cancelled; a sync `next()` cannot be interrupted.
+- The first ending counts. If the server reports that it is finished before your source has ended, the stream ends normally, the rest of your text is not read, and a write that fails after that is only logged.
 
 #### Voice agents: when the reply pauses
 
