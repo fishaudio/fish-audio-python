@@ -473,7 +473,7 @@ What the SDK cannot promise:
 - There is no time limit for an answer. If the server stays silent on an open connection, the loop waits: close the stream from a timer.
 - Leaving the loop with `break` does not end the session while you still hold the stream: close it.
 - A read of your text source that is already running when the session ends can still take one item, which is dropped. An async read is cancelled; a sync `next()` cannot be interrupted.
-- The first ending counts. If the server reports that it is finished before your source has ended, the stream ends normally, the rest of your text is not read, and a write that fails after that is only logged.
+- The first ending counts. If the server reports that it is finished before your source has ended, the rest of your text is not read and the stream ends normally, unless a write of your text had already failed.
 
 #### Voice agents: when the reply pauses
 
