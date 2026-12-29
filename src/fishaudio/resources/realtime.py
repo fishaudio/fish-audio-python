@@ -27,7 +27,7 @@ from collections.abc import (
     Iterator,
 )
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
-from typing import TYPE_CHECKING, Any, Callable, Optional, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 import ormsgpack
 from httpx_ws import (
@@ -90,7 +90,6 @@ _SENTENCE_END = re.compile(
 _SPACE = " \t\r\n"
 _FINISHED = object()  # what _decode returns for the server's finish
 _RUNNING_SESSION = object()  # a sync session's outcome until it has one
-_Built = TypeVar("_Built", bound=FishAudioError)
 
 
 def _should_stop(data: dict[str, Any]) -> bool:
@@ -405,8 +404,10 @@ class AsyncTTSSession:
         self._sender_closing = False  # the sender is closing the text source
         self._handshake: Optional[httpx.Response] = None  # once accepted
 
-    def _own(self, error: _Built) -> _Built:
-        """An error the SDK built for this session: with its trace id."""
+    def _own(self, error: FishAudioError) -> Exception:
+        """An error the SDK built for this session: with its trace id. Every one
+        passes here, and no exception of the caller's does, so the legacy
+        package overrides this to raise its own class."""
         return _session_error(error, self._handshake)
 
     def _own_if_built(self, error: Exception) -> Exception:
@@ -732,8 +733,8 @@ class SyncTTSSession:
         """Called once the handshake is accepted, before anything is sent."""
         self._handshake = _handshake_response(ws)
 
-    def _own(self, error: _Built) -> _Built:
-        """An error the SDK built for this session: with its trace id."""
+    def _own(self, error: FishAudioError) -> Exception:
+        """An error the SDK built for this session (see ``AsyncTTSSession._own``)."""
         return _session_error(error, self._handshake)
 
     def _own_if_built(self, error: Exception) -> Exception:
