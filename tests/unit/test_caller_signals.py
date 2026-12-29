@@ -114,11 +114,15 @@ def test_while_waiting_for_the_server(
 
 @contextlib.contextmanager
 def _open_with_full_queue(
-    path: str, monkeypatch: pytest.MonkeyPatch, during_close_frame: Any
+    path: str,
+    monkeypatch: pytest.MonkeyPatch,
+    during_close_frame: Any,
+    rest: tuple[Any, ...] = (),
 ) -> Iterator[Any]:
     """A stream whose caller has read one event, while httpx-ws's reader thread
     waits for room in its queue. ``during_close_frame`` runs before the close
-    frame is written, on the thread that writes it."""
+    frame is written, on the thread that writes it. ``rest`` is what the source
+    still yields after that."""
     release = threading.Event()
     sessions: list[Any] = []
     send_close_frame = _ws_utils._send_close_frame
@@ -129,7 +133,7 @@ def _open_with_full_queue(
 
     def waiting() -> Iterator[Any]:
         release.wait(3 * RESCUE_SECONDS)
-        yield from ()
+        yield from rest
 
     def script(conn: Connection) -> None:
         conn.recv()
@@ -247,6 +251,31 @@ def test_before_the_cleanup_has_started(
             stream.close()
         assert time.monotonic() - started < RESCUE_SECONDS - 0.5, "close() hung"
         assert raised.value is error
+
+
+@pytest.mark.parametrize("path", ["asr", "duplex"])
+def test_just_before_the_cleanup_the_threads_still_end(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The handler raises before the session's own cleanup is even called."""
+
+    def interrupted(link: Any, ws: Any) -> None:
+        raise RuntimeError("the caller's own")
+
+    before = set(threading.enumerate())
+    audio = (b"\x00" * 100,)
+    with _open_with_full_queue(path, monkeypatch, lambda: None, audio) as stream:
+        monkeypatch.setattr(type(stream._link), "end", interrupted)
+        with contextlib.suppress(RuntimeError):
+            stream.close()
+    deadline = time.monotonic() + RESCUE_SECONDS
+    while left := [
+        t
+        for t in threading.enumerate()
+        if t not in before and t.name.startswith("fishaudio-")
+    ]:
+        assert time.monotonic() < deadline, left
+        time.sleep(0.01)
 
 
 @pytest.mark.parametrize("path", PATHS)

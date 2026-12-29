@@ -305,6 +305,11 @@ class _Link:
         self._ws = None
         self._lock.release()
 
+    def stop(self) -> None:
+        """Tell the session's own threads that it is over. ``end`` has done so,
+        unless a signal handler of the caller raised just before it."""
+        self.closed = True
+
     def end(self, ws: WebSocketSession) -> None:
         """The reader's cleanup, before the connection is closed.
 
@@ -431,6 +436,8 @@ def _iter_session(
             # thread): whatever ended it meanwhile is no error.
             return
         raise
+    finally:
+        link.stop()
 
 
 def _run_session_sync(

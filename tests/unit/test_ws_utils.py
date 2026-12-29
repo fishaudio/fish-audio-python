@@ -320,6 +320,47 @@ class TestDrainReaderRealSession:
             rescue.cancel()
             server_sock.close()
 
+    @pytest.mark.parametrize("late", ["the cleanup", "its thread"])
+    def test_a_cleanup_that_outlasts_its_limit_runs_once(self, monkeypatch, late):
+        runs = []
+        release, ended = threading.Event(), threading.Event()
+        drain, start = _ws_utils._drain, _ws_utils._thread.start_new_thread
+
+        def noting_drain(ws):
+            runs.append(ws)
+            if late == "the cleanup" and len(runs) == 1:
+                release.wait(5)
+            drain(ws)
+
+        def late_start(function, args):
+            def run():
+                release.wait(5)
+                function(*args)
+                time.sleep(0.2)  # the thread that it starts
+                ended.set()
+
+            monkeypatch.setattr(_ws_utils._thread, "start_new_thread", start)
+            return start(run, ())
+
+        monkeypatch.setattr(_ws_utils, "_drain", noting_drain)
+        monkeypatch.setattr(_ws_utils, "_CLEANUP_SECONDS", 0.2)
+        if late == "its thread":
+            monkeypatch.setattr(_ws_utils._thread, "start_new_thread", late_start)
+        client_sock, server_sock = socket.socketpair()
+        try:
+            with SyncSession(
+                SyncStream(client_sock), keepalive_ping_interval_seconds=None
+            ) as ws:
+                drain_reader(ws)
+            assert not ws._background_receive_task.is_alive()
+            release.set()
+            if late == "its thread":
+                assert ended.wait(5)
+            assert runs == [ws]
+        finally:
+            release.set()
+            server_sock.close()
+
     def test_leaving_an_undrained_session_does_not_wait_for_the_peer(self):
         # drain_reader was skipped, and the peer reads nothing: the close frame
         # cannot be written.

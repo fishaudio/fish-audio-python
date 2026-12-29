@@ -453,6 +453,11 @@ class _DuplexLink(_Link):
         self.stopped = threading.Event()
         self.filler: Optional[threading.Thread] = None  # once it runs
 
+    def stop(self) -> None:
+        self.ending = True
+        self.stopped.set()
+        super().stop()
+
     def end(self, ws: WebSocketSession) -> None:
         self.ending = True  # at once, before the cleanup starts
         super().end(ws)
@@ -574,6 +579,8 @@ def _iter_session(
             # thread): whatever ended it meanwhile is no error.
             return
         raise
+    finally:
+        link.stop()
 
 
 def _run_session_sync(

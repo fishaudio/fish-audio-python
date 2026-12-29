@@ -94,7 +94,7 @@ class SyncSession(WebSocketSession):
     room in the event queue, or for a close frame the peer does not read.
     """
 
-    drained = False  # set by drain_reader
+    drained = False  # set by drain_reader, once it has begun
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         try:
@@ -194,8 +194,17 @@ def drain_reader(ws: Any) -> None:
     ``_drain``), also when a signal handler raises meanwhile."""
 
     def drain() -> None:
-        _drain(ws)
+        # Once per session. One that outlasts run_cleanup's limit is still at
+        # work when the session is left, and one whose thread starts that late
+        # finds that leaving the session has done it.
+        if getattr(ws, "drained", None) is True:
+            return
         ws.drained = True
+        try:
+            _drain(ws)
+        except BaseException:  # cut short: it ran here, for lack of a thread
+            ws.drained = False
+            raise
 
     run_cleanup(drain)
 
