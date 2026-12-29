@@ -21,6 +21,16 @@ _CLOSE_FRAME_SECONDS = 0.5
 _READER_EXIT_SECONDS = 0.5
 
 
+def is_poll_timeout(error: BaseException) -> bool:
+    """Whether a sync httpx-ws ``receive`` ended because its ``timeout`` ran out.
+
+    httpx-ws raises ``queue.Empty`` then, and from 0.10 a ``TimeoutError`` caused
+    by one. Any other ``TimeoutError`` is the caller's own, raised by a signal
+    handler while the SDK waited, and must reach the caller.
+    """
+    return isinstance(error, queue.Empty) or isinstance(error.__cause__, queue.Empty)
+
+
 def _send_close_frame(ws: Any) -> None:
     with contextlib.suppress(Exception):
         ws.send(wsproto.events.CloseConnection(1000))

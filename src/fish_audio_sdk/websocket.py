@@ -13,7 +13,7 @@ from httpx_ws import (
     connect_ws,
 )
 
-from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core._ws_utils import drain_reader, is_poll_timeout
 from fishaudio.core.websocket_options import httpx_ws_kwargs
 
 from .exceptions import WebSocketErr
@@ -141,9 +141,7 @@ class WebSocketSession:
                             else _time_left(deadline)
                         )
                     except (queue.Empty, TimeoutError) as e:  # httpx-ws < 0.10 / 0.10
-                        if not isinstance(e, queue.Empty) and not isinstance(
-                            e.__cause__, queue.Empty
-                        ):
+                        if not is_poll_timeout(e):
                             raise  # the caller's own, from a signal handler
                         if failure is None:
                             continue
