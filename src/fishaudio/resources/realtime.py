@@ -39,6 +39,7 @@ from httpx_ws import (
 )
 from wsproto.utilities import LocalProtocolError
 
+from fishaudio.core._ws_utils import is_poll_timeout
 from fishaudio.core.client_wrapper import _handshake_response, _session_error
 from fishaudio.core.websocket_options import disconnect_message
 from fishaudio.exceptions import (
@@ -767,7 +768,9 @@ class SyncTTSSession:
         while not self._ended:
             try:
                 message = ws.receive_bytes(timeout=_POLL_SECONDS)
-            except (queue.Empty, TimeoutError):  # httpx-ws <= 0.9 / 0.10
+            except (queue.Empty, TimeoutError) as e:  # httpx-ws < 0.10 / 0.10
+                if not is_poll_timeout(e):
+                    raise  # the caller's own, from a signal handler
                 continue
             except Exception as e:  # noqa: BLE001 - recorded as the outcome
                 self.record(self._own_if_built(_receive_failure(e)))

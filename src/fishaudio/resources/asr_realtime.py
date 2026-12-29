@@ -41,7 +41,7 @@ from httpx_ws import (
 from typing_extensions import Self  # noqa: TC002 - runtime, for typing.get_type_hints
 from wsproto.utilities import LocalProtocolError
 
-from fishaudio.core._ws_utils import drain_reader, interrupt_writes
+from fishaudio.core._ws_utils import drain_reader, interrupt_writes, is_poll_timeout
 from fishaudio.core.client_wrapper import _handshake_response, _session_error
 from fishaudio.core.websocket_options import MESSAGE_TOO_BIG, disconnect_message
 from fishaudio.exceptions import (
@@ -447,7 +447,9 @@ def _run_session_sync(
                         if drain_until is None
                         else max(drain_until - time.monotonic(), 0.001)
                     )
-                except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                except (queue.Empty, TimeoutError) as e:  # httpx-ws < 0.10 / 0.10
+                    if not is_poll_timeout(e):
+                        raise  # the caller's own, from a signal handler
                     continue
                 except WebSocketDisconnect as e:
                     if failure and e.code == 1000:

@@ -50,7 +50,7 @@ from fishaudio.core import (  # noqa: TC001 - runtime, for typing.get_type_hints
     ClientWrapper,
     WebSocketOptions,
 )
-from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core._ws_utils import drain_reader, is_poll_timeout
 from fishaudio.core.client_wrapper import (
     _handshake_headers,
     _handshake_response,
@@ -629,7 +629,9 @@ def _run_session_sync(
                     timeout = min([_POLL_SECONDS, *(d - now for d in deadlines)])
                     try:
                         message = ws.receive(timeout=max(timeout, 0.001))
-                    except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                    except (queue.Empty, TimeoutError) as e:  # httpx-ws < 0.10 / 0.10
+                        if not is_poll_timeout(e):
+                            raise  # the caller's own, from a signal handler
                         if late:
                             late_reads = _SYNC_QUEUE_SIZE  # nothing more has arrived
                         continue
