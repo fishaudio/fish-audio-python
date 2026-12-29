@@ -8,9 +8,12 @@ both sides, not one message per character.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import socket
+import time
 from typing import Any
 
+import pydantic
 import pytest
 
 from fishaudio import AsyncFishAudio, FishAudio, TextEvent
@@ -127,3 +130,135 @@ def test_an_async_iterable_is_still_read_item_by_item():
 
 def test_a_list_is_still_read_item_by_item():
     assert _texts_sent(["Hello ", "world."], False) == ["Hello ", "world."]
+
+
+def _used_generator(is_async: bool, how: str) -> Any:
+    """A generator that has finished: read to its end, or closed before or after
+    its first item, as a call that ends early closes it."""
+    if not is_async:
+        source = _sync_items()
+        if how == "read":
+            list(source)
+        elif how == "closed":
+            next(source)
+        source.close()
+        return source
+
+    async def use() -> Any:
+        source = _async_items()
+        if how == "read":
+            async for _ in source:
+                pass
+        elif how == "closed":
+            await source.__anext__()
+        await source.aclose()
+        return source
+
+    return asyncio.run(use())
+
+
+class _GivesGenerator:
+    """An iterable of the caller's own that hands out one generator it keeps."""
+
+    def __init__(self, source: Any) -> None:
+        self._source = source
+
+    def __iter__(self) -> Any:
+        return self._source
+
+    def __aiter__(self) -> Any:
+        return self._source
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("how", ["read", "closed", "closed unread"])
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_generator_that_has_finished_is_refused(is_async, how, wrapped):
+    """It would be silence: the server answers no text with a normal finish."""
+    source = _used_generator(is_async, how)
+    with pytest.raises(RuntimeError, match="create a new generator for each call"):
+        _texts_sent(_GivesGenerator(source) if wrapped else source, is_async)
+
+
+def test_a_second_call_with_the_generator_of_a_call_left_early_is_refused():
+    def items():
+        while True:
+            yield "Hello"
+
+    def script(conn: Any) -> None:
+        conn.recv()
+        conn.send({"event": "audio", "audio": b"a"})
+        conn.wait_gone()
+
+    source = items()
+    server = RealtimeServer(script)
+    try:
+        with FishAudio(api_key="k", base_url=server.url) as client:
+            stream = client.tts.stream_websocket(source)
+            next(stream)
+            stream.close()
+            deadline = time.monotonic() + 5  # the sender's thread closes it
+            while inspect.getgeneratorstate(source) != inspect.GEN_CLOSED:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+    finally:
+        server.close()
+    with pytest.raises(RuntimeError, match="create a new generator for each call"):
+        _texts_sent(source, False)
+
+
+async def _no_async_items():
+    for item in ():
+        yield item
+
+
+@pytest.mark.parametrize(
+    ("source", "is_async"),
+    [
+        ([], False),
+        (iter([]), False),
+        ((item for item in ()), False),
+        (_no_async_items(), True),
+    ],
+    ids=["list", "iterator", "generator", "async generator"],
+)
+def test_a_source_that_is_only_empty_still_ends_without_an_error(source, is_async):
+    assert _texts_sent(source, is_async) == []
+
+
+def test_a_generator_that_has_been_started_is_read_from_where_it_is():
+    source = (item for item in ["one", "two"])
+    next(source)
+    assert _texts_sent(source, False) == ["two"]
+
+
+async def _async_iter(items):
+    for item in items:
+        yield item
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    ("item", "says"),
+    [
+        (None, "text_stream yielded None, but each item must be a str. LLM streams"),
+        (3, "text_stream yielded int, but each item must be a str."),
+    ],
+)
+def test_an_item_that_is_not_text_says_what_to_change(item, says, is_async):
+    """The class and the fields of pydantic's error stay; only the message is ours."""
+    items = ["Hello", item]
+    with pytest.raises(pydantic.ValidationError) as caught:
+        _texts_sent(_async_iter(items) if is_async else items, is_async)
+    error = caught.value
+    assert says in str(error)
+    assert ("`if text: yield text`" in str(error)) == (item is None)
+    assert error.title == "TextEvent"
+    [detail] = error.errors()
+    assert (detail["type"], detail["loc"]) == ("string_type", ("text",))
+    assert detail["input"] is item
+
+
+def test_bytes_that_are_not_utf8_keep_the_pydantic_message():
+    with pytest.raises(pydantic.ValidationError, match="unicode"):
+        _texts_sent([b"\xff"], False)

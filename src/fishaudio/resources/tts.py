@@ -726,6 +726,9 @@ class TTSClient:
                 kept), or the connection closed before the server finished.
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
+            RuntimeError: ``text_stream`` is a generator that has already
+                finished, for example one that an earlier call has closed;
+                raised when the audio is read. Create a new one for each call.
             Exception: Whatever ``text_stream`` raises, as the same object,
                 unchanged.
 
@@ -1334,6 +1337,9 @@ class AsyncTTSClient:
                 kept), or the connection closed before the server finished.
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
+            RuntimeError: ``text_stream`` is a generator that has already
+                finished, for example one that an earlier call has closed;
+                raised when the audio is read. Create a new one for each call.
             Exception: Any ``Exception`` that ``text_stream`` raises, as the same
                 object. A ``CancelledError`` from it becomes ``WebSocketError``.
 

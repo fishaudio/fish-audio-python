@@ -8,7 +8,6 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import Future
 from unittest.mock import Mock, patch
 
 import httpx_ws
@@ -536,7 +535,7 @@ class TestDrainReaderIsCalledFromSyncPaths:
         import ormsgpack
 
         try:
-            from fish_audio_sdk import WebSocketSession
+            from fish_audio_sdk import TTSRequest, WebSocketSession
         except TypeError:  # legacy schemas use `X | None`, which fails on 3.9
             pytest.skip("fish_audio_sdk does not import on this Python version")
 
@@ -552,11 +551,8 @@ class TestDrainReaderIsCalledFromSyncPaths:
         drain = patch("fish_audio_sdk.websocket.drain_reader")
         with connect, drain as mock_drain, WebSocketSession("k") as session:
             # Bypass the real sender thread; only the receive path is under test.
-            sent: Future[None] = Future()
-            sent.set_result(None)
             session._executor = Mock()
-            session._executor.submit.return_value = sent
-            chunks = list(session.tts(Mock(), iter(["hi"])))
+            chunks = list(session.tts(TTSRequest(text=""), iter(["hi"])))
 
         assert chunks == [b"a"]
         mock_drain.assert_called_once_with(ws)
