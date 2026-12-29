@@ -38,6 +38,8 @@ from httpx_ws import (
     WebSocketNetworkError,
     WebSocketSession,
 )
+from pydantic import ValidationError
+from pydantic_core import InitErrorDetails, PydanticCustomError
 from wsproto.utilities import LocalProtocolError
 
 from fishaudio.core._ws_utils import is_poll_timeout
@@ -141,8 +143,56 @@ def _decode(message: bytes) -> Any:
 
 def _encode(item: TextItem) -> bytes:
     """Pack one item of the text source; raises for an item that cannot be sent."""
-    event = item if isinstance(item, (TextEvent, FlushEvent)) else TextEvent(text=item)
+    if isinstance(item, (TextEvent, FlushEvent)):
+        event = item
+    else:
+        try:
+            event = TextEvent(text=item)
+        except ValidationError as e:
+            if [detail["type"] for detail in e.errors()] != ["string_type"]:
+                raise  # bytes that are not UTF-8: pydantic says why
+            raise _not_text(item) from None
     return ormsgpack.packb(event.model_dump())
+
+
+def _not_text(item: Any) -> ValidationError:
+    """pydantic's error for an item that is not text, with a message that says
+    what to change: usually an LLM's chunk without text, passed on as None."""
+    if item is None:
+        error = PydanticCustomError(
+            "string_type",
+            "text_stream yielded None, but each item must be a str. LLM streams"
+            " send None in chunks that carry no text: skip those before you"
+            " yield, for example `if text: yield text`.",
+        )
+    else:
+        error = PydanticCustomError(
+            "string_type",
+            "text_stream yielded {item_type}, but each item must be a str.",
+            {"item_type": type(item).__name__},
+        )
+    detail = InitErrorDetails(type=error, loc=("text",), input=item)
+    return ValidationError.from_exception_data("TextEvent", [detail])
+
+
+def _refuse_finished(iterator: Any) -> None:
+    """Raise for a generator that has already run to its end or been closed.
+
+    It would end at once, and the server answers a stream without text with a
+    normal finish: no audio and no error. The usual cause is a second call
+    with the generator of a call that ended early, which closed it.
+
+    A finished generator has no frame, on every Python version; one that has
+    not started has, so a source that is merely empty passes.
+    """
+    if (inspect.isgenerator(iterator) and iterator.gi_frame is None) or (
+        inspect.isasyncgen(iterator) and iterator.ag_frame is None
+    ):
+        raise RuntimeError(
+            "text_stream is a generator that has already finished, so it has no"
+            " text left to speak. A call closes its generator when it ends, also"
+            " when it ends early: create a new generator for each call."
+        )
 
 
 class _AutoFlush:
@@ -599,6 +649,7 @@ class AsyncTTSSession:
                 return
             try:
                 iterator = _special(self._text_stream, "__aiter__")()
+                _refuse_finished(iterator)
             except Exception as e:  # noqa: BLE001 - the text source's own error
                 failure = _start_failure(e)
                 self.record(e if failure is None else self._own(failure))
@@ -803,6 +854,7 @@ class SyncTTSSession:
                 return
             try:
                 iterator = iter(self._text_stream)
+                _refuse_finished(iterator)
             except BaseException as e:  # noqa: BLE001 - the text source's own error
                 failure = _start_failure(e)
                 self.record(e if failure is None else self._own(failure))

@@ -18,6 +18,7 @@ import time
 from typing import TYPE_CHECKING, Any, Callable
 
 import httpx_ws
+import pydantic
 import pytest
 
 if sys.version_info < (3, 10):
@@ -230,6 +231,68 @@ def test_an_item_that_cannot_be_sent_reaches_the_caller(kind: str) -> None:
     result, _, server = _outcome(kind, _silent, [object()])
     assert isinstance(result, ValueError)  # pydantic's ValidationError
     server.stop()
+
+
+@both
+def test_an_item_that_is_none_says_what_to_change(kind: str) -> None:
+    """What an LLM's stream gives for a chunk that carries no text."""
+    result, _, server = _outcome(kind, _silent, ["Hello", None])
+    assert isinstance(result, pydantic.ValidationError)
+    assert "text_stream yielded None" in str(result)
+    assert "`if text: yield text`" in str(result)
+    server.stop()
+
+
+def _finish_on_stop(conn: Connection) -> None:
+    """As the API does, also when it got no text."""
+    while conn.recv()["event"] != "stop":
+        pass
+    conn.send({"event": "finish", "reason": "stop"})
+
+
+@both
+@pytest.mark.parametrize("used", [False, True])
+def test_a_generator_that_has_finished_is_refused_and_an_empty_one_is_not(
+    kind: str, used: bool
+) -> None:
+    """The first is mostly the generator of a call that ended early: silence
+    would look like success."""
+
+    def text() -> Iterator[str]:
+        yield from ()
+
+    async def atext() -> AsyncIterator[str]:
+        for item in ():
+            yield item
+
+    server = RealtimeServer(_finish_on_stop)
+
+    def sync_call() -> list[bytes]:
+        source = text()
+        if used:
+            source.close()
+        with WebSocketSession("k", base_url=server.url) as session:
+            return list(session.tts(TTSRequest(text=""), source))
+
+    async def async_call() -> list[bytes]:
+        source = atext()
+        if used:
+            await source.aclose()
+        async with AsyncWebSocketSession("k", base_url=server.url) as session:
+            return [c async for c in session.tts(TTSRequest(text=""), source)]
+
+    try:
+        result = _run(
+            sync_call if kind == "sync" else lambda: asyncio.run(async_call())
+        )
+    finally:
+        server.close()
+    if used:
+        # Not a WebSocketErr, which a caller may answer with the same call again.
+        assert type(result) is RuntimeError
+        assert "create a new generator for each call" in str(result)
+    else:
+        assert result == []
 
 
 def _fail_after_first_chunk(
