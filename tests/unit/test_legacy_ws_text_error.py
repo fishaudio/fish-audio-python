@@ -668,17 +668,22 @@ def test_a_sync_call_that_ended_early_closes_its_text_generator(
     """A sync read cannot be interrupted: the item it still brings is dropped, and
     the generator is closed then, not asked again."""
     texts: queue.Queue[str] = queue.Queue()
-    closed = threading.Event()
+    reading, closed = threading.Event(), threading.Event()
+
+    def once_read(conn: Connection) -> None:
+        assert reading.wait(DEADLINE)
+        script(conn)
 
     def text() -> Iterator[str]:
         try:
+            reading.set()
             while True:
                 yield texts.get(timeout=2 * DEADLINE)
         finally:
             closed.set()
 
     source = text()  # kept: garbage collection must not be what closes it
-    server = RealtimeServer(script)
+    server = RealtimeServer(once_read)
     with (
         WebSocketSession("k", base_url=server.url) as session,
         pytest.raises(WebSocketErr),

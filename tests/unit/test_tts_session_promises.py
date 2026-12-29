@@ -381,9 +381,13 @@ def test_fishaudio_closes_the_generator_after_a_failed_write(monkeypatch, is_asy
     source: Any = _async_texts() if is_async else _texts()
     sent = _sender_ended(monkeypatch)
     failure = httpx_ws.WebSocketNetworkError()
-    _call(monkeypatch, "fishaudio", is_async, _fail_on_two(failure), source)
-    assert is_async or sent.wait(DEADLINE)
-    assert (source.ag_frame if is_async else source.gi_frame) is None
+    rest: Optional[list[Any]] = [] if is_async else None
+    _call(monkeypatch, "fishaudio", is_async, _fail_on_two(failure), source, rest)
+    if is_async:
+        assert rest == []
+    else:
+        assert sent.wait(DEADLINE)
+        assert source.gi_frame is None
 
 
 def _give(then: Any) -> Any:
