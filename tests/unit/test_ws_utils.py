@@ -1,8 +1,11 @@
 """Tests for the sync WebSocket reader-draining helper."""
 
+import _thread
 import contextlib
 import queue
 import socket
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import Future
@@ -208,6 +211,71 @@ class TestDrainReader:
         monkeypatch.setattr(_ws_utils, "_CLEANUP_SECONDS", 0.1)
         drain_reader(_make_ws(Mock(), Mock()))  # must return
 
+    def test_does_not_wait_for_ever_when_every_wait_raises(self, monkeypatch):
+        error = ValueError("the caller's own")
+
+        class RaisingLock:
+            def __init__(self):
+                self._lock = _thread.allocate_lock()
+                self.release = self._lock.release
+
+            def __enter__(self):
+                return self._lock.acquire()
+
+            def __exit__(self, *exc):
+                self._lock.release()
+
+            def acquire(self, timeout=None):
+                if timeout is not None:
+                    raise error
+                return self._lock.acquire()
+
+        monkeypatch.setattr(_ws_utils._thread, "start_new_thread", lambda *args: 0)
+        monkeypatch.setattr(_ws_utils.threading, "Lock", RaisingLock)
+        monkeypatch.setattr(_ws_utils, "_CLEANUP_SECONDS", 0.1)
+        with pytest.raises(ValueError) as raised:
+            _ws_utils.run_cleanup(lambda: None)
+        assert raised.value is error
+
+    def test_repeated_signals_while_it_starts_do_not_lose_the_error(self, monkeypatch):
+        errors = [TimeoutError("first"), TimeoutError("second"), TimeoutError("third")]
+        left = list(errors)
+
+        def interrupted(function, args):
+            raise left.pop(0)
+
+        monkeypatch.setattr(_ws_utils._thread, "start_new_thread", interrupted)
+        done = []
+        with pytest.raises(TimeoutError) as raised:
+            _ws_utils.run_cleanup(lambda: done.append(True))
+        assert raised.value is errors[0]
+        assert done == [True]
+
+    def test_does_not_hold_up_the_interpreter_exit(self):
+        # A stream that is still open when the script ends is closed while the
+        # interpreter shuts down, where a new thread may never run.
+        script = """
+import os, time
+from fishaudio.core._ws_utils import run_cleanup
+
+def stream(run=run_cleanup, clock=time.monotonic, write=os.write):
+    try:
+        yield
+    finally:
+        started = clock()
+        try:
+            run(lambda: None)
+        finally:
+            write(1, b"%d" % ((clock() - started) * 1000))
+
+open_stream = stream()
+next(open_stream)
+"""
+        done = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, timeout=30, check=True
+        )
+        assert int(done.stdout) < 1000
+
 
 class TestDrainReaderRealSession:
     def test_leaving_an_undrained_session_frees_its_keepalive_thread(self):
@@ -226,7 +294,12 @@ class TestDrainReaderRealSession:
                 ws._events.put(httpx_ws.WebSocketNetworkError())
 
         task = threading.Thread(target=keepalive, daemon=True)
-        rescue = threading.Timer(4, lambda: ws._events.get())
+
+        def make_room():
+            with contextlib.suppress(Exception):  # empty by now
+                ws._events.get_nowait()
+
+        rescue = threading.Timer(4, make_room)
         rescue.start()
         try:
             started = time.monotonic()

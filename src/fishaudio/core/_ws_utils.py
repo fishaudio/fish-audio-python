@@ -148,7 +148,8 @@ def run_cleanup(cleanup: Callable[[], None]) -> None:
     # exception from outside can leave in a wrong state.
     launched = False
     failed_launches = 0
-    give_up = time.monotonic() + _CLEANUP_SECONDS
+    # At interpreter exit a new thread may never run: do not wait for it.
+    give_up = time.monotonic() + (0 if sys.is_finalizing() else _CLEANUP_SECONDS)
     waiting.acquire()
     while not finished:
         try:
@@ -172,10 +173,14 @@ def run_cleanup(cleanup: Callable[[], None]) -> None:
                 )
             ):
                 raised = e
-            if not launched:
+            if launched:
+                if time.monotonic() >= give_up:  # the wait raises every time
+                    break
+            else:
                 failed_launches += 1
-                if failed_launches == 3:  # not a signal: no thread to be had
-                    raised = raised if isinstance(raised, _TERMINATION) else None
+                if failed_launches == 3:  # no thread to be had
+                    # That is a RuntimeError; any other is the caller's own.
+                    raised = None if isinstance(raised, RuntimeError) else raised
                     logger.debug("Cleaning up without a thread", exc_info=True)
                     work()
     if raised is not None:
