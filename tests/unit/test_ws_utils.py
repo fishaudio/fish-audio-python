@@ -361,6 +361,36 @@ class TestDrainReaderRealSession:
             release.set()
             server_sock.close()
 
+    def test_a_cleanup_cut_short_without_a_thread_runs_again(self, monkeypatch):
+        # With no thread to be had it runs where a signal handler can raise.
+        error = KeyboardInterrupt()
+        runs = []
+        drain = _ws_utils._drain
+
+        def interrupted_once(ws):
+            runs.append(ws)
+            if len(runs) == 1:
+                raise error
+            drain(ws)
+
+        def refuse(function, args):
+            raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(_ws_utils, "_drain", interrupted_once)
+        client_sock, server_sock = socket.socketpair()
+        try:
+            session = SyncSession(
+                SyncStream(client_sock), keepalive_ping_interval_seconds=None
+            )
+            with pytest.raises(KeyboardInterrupt) as raised, session as ws:
+                monkeypatch.setattr(_ws_utils._thread, "start_new_thread", refuse)
+                drain_reader(ws)
+            assert raised.value is error
+            assert runs == [ws, ws]
+            assert not ws._background_receive_task.is_alive()
+        finally:
+            server_sock.close()
+
     def test_leaving_an_undrained_session_does_not_wait_for_the_peer(self):
         # drain_reader was skipped, and the peer reads nothing: the close frame
         # cannot be written.
