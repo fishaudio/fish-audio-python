@@ -1725,11 +1725,9 @@ class TestWriteFailsAfterServerError:
 
     def test_sync_an_error_not_read_yet_when_a_write_fails(self):
         """The caller is busy with a chunk while the server reports its error
-        and the connection drops, and the sender keeps writing. Contract:
-        "connection lost" when the write hits the dropped socket first; the
-        server's own error when httpx-ws noticed the drop first (the write is
-        then refused and the reader reads the error that came before the
-        drop). Never a normal end."""
+        and the connection drops, and the sender keeps writing. Contract: the
+        server's own error when httpx-ws had read it before a write failed;
+        "connection lost" when it had not. Never a normal end."""
 
         def chatty() -> Any:
             while True:

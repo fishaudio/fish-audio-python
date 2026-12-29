@@ -462,6 +462,19 @@ asyncio.run(main())
 
 To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. Create a new generator for each call: one that has already finished raises `RuntimeError`. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. You can also close the stream from elsewhere while a loop is waiting for audio: `stream.close()` from any thread (for example a timer that enforces a time limit) or `await stream.aclose()` from another task. `close()` returns at once; the loop stops waiting within a quarter second (or once a handshake in progress finishes), ends without an error, closes the connection itself and hands out no audio that arrived after the call. `aclose()` returns once that is done, or, when the server is not reading, after the same bounded wait (about 1.5 seconds) as leaving the loop; the close then finishes in the background. Once the stream has been closed, the loop ends without an error, whatever ends the session. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
 
+What you can rely on, sync and async:
+
+- **A broken message is an error.** An audio event without audio, a message without an event name, or a finish for any reason but `stop` raises `WebSocketError` at once. Only events with a name the SDK does not know are skipped.
+- **A failed write is never a normal end.** You first get the audio the SDK had already received, then the error.
+- **Your text source is left alone** until the start of the session has been sent, and also after that if the SDK has read a rejection by then. Once the session has ended, no new item is requested.
+
+What the SDK cannot promise:
+
+- There is no time limit for an answer. If the server stays silent on an open connection, the loop waits: close the stream from a timer.
+- Leaving the loop with `break` does not end the session while you still hold the stream: close it.
+- A sync `next()` that is already running when the session ends can still take one item, which is dropped.
+- A normal end means that the server reported it was finished. If it does so before your source has ended, the rest of your text is not read.
+
 #### Voice agents: when the reply pauses
 
 The server collects text until it has about 50 characters, and it keeps the last sentence it received until more text, a flush or the end of the text arrives. When your text source pauses, for example while an LLM runs a tool after "One moment.", that sentence would wait in silence.

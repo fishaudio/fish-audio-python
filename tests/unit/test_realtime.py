@@ -89,11 +89,11 @@ class TestProcessAudioEvent:
         result = _process_audio_event(data)
         assert result is None
 
-    def test_finish_event_with_unknown_reason_returns_none(self):
-        """Test that finish event with unknown reason returns None."""
+    def test_finish_event_with_unknown_reason_raises(self):
+        """The stream has ended, and not as a success."""
         data = {"event": "finish", "reason": "unknown_reason"}
-        result = _process_audio_event(data)
-        assert result is None
+        with pytest.raises(WebSocketError, match="unknown_reason"):
+            _process_audio_event(data)
 
 
 class TestDecode:

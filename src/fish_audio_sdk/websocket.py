@@ -7,15 +7,10 @@ from httpx_ws import HTTPXWSException, aconnect_ws, connect_ws
 
 from fishaudio.core._ws_utils import SyncSession, drain_reader
 from fishaudio.core.websocket_options import httpx_ws_kwargs
-from fishaudio.exceptions import (
-    FishAudioError,
-    WebSocketConnectionError,
-    _also_catchable_as,
-)
+from fishaudio.exceptions import FishAudioError, WebSocketConnectionError
 from fishaudio.resources.realtime import (
     AsyncTTSSession,
     SyncTTSSession,
-    _network_error,
     closing_after_outcome,
 )
 
@@ -24,27 +19,22 @@ from .io import LEGACY_USER_AGENT, _checked_api_key
 from .schemas import Backends, StartEvent, TTSRequest
 
 
-class _LegacyErrors:
+class _Legacy:
     """The two sessions below are those of the fishaudio package, which own how a
-    call ends. This gives the errors they build the classes of this package; an
-    exception of the caller's own passes neither method."""
+    call ends. This keeps what differs in this package: the classes of the errors
+    the sessions build (an exception of the caller's own passes neither method),
+    and a generator that outlives a lost connection."""
+
+    _lost: "Exception | None"
 
     def _own(self, error: FishAudioError) -> Exception:
         failure = WebSocketErr(str(error))
-        cause = error.__cause__
-        if isinstance(error, WebSocketConnectionError) and cause is not None:
-            # A write that failed. This package raised WebSocketErr for it, or
-            # the reader's WebSocketNetworkError if that came soon after: the
-            # session does not wait for it, so the error is caught as either.
-            network = _network_error(cause)
-            if network is not None:
-                failure = _also_catchable_as(failure, network)
-        failure.__cause__ = cause
+        failure.__cause__ = error.__cause__
         return failure
 
     def _own_if_built(self, error: Exception) -> Exception:
-        """A read that failed. httpx-ws's error reaches the caller as it is,
-        unless the server closed the connection."""
+        """httpx-ws's error reaches the caller as it is, unless the server
+        closed the connection."""
         cause = error.__cause__
         if isinstance(error, WebSocketConnectionError) and isinstance(
             cause, HTTPXWSException
@@ -52,12 +42,16 @@ class _LegacyErrors:
             return cause
         return self._own(error) if isinstance(error, FishAudioError) else error
 
+    def _closes_generator(self) -> bool:
+        # Lost connection: the caller may go on with the rest in another call.
+        return self._lost is None
 
-class _Session(_LegacyErrors, SyncTTSSession):
+
+class _Session(_Legacy, SyncTTSSession):
     pass
 
 
-class _AsyncSession(_LegacyErrors, AsyncTTSSession):
+class _AsyncSession(_Legacy, AsyncTTSSession):
     pass
 
 

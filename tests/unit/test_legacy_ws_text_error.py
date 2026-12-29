@@ -404,9 +404,7 @@ def test_a_write_that_fails_without_a_close_is_a_websocket_err(
     monkeypatch.setattr(httpx_ws.WebSocketSession, "send_bytes", fail)
     monkeypatch.setattr(httpx_ws.AsyncWebSocketSession, "send_bytes", afail)
     result, _, server = _outcome(kind, _silent, ["Hello"])
-    # Also httpx-ws's class, as when the reader notices the same loss.
-    assert isinstance(result, WebSocketErr)
-    assert isinstance(result, httpx_ws.WebSocketNetworkError)
+    assert type(result) is WebSocketErr
     assert result.__cause__ is error
     server.stop()
 
