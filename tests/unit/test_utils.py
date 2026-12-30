@@ -1,16 +1,24 @@
 """Tests for utility functions."""
 
 import importlib
+import io
+import pickle
 import signal
 import subprocess
 import sys
 import threading
 import time
+import warnings
 from unittest.mock import Mock, patch
 
 import pytest
 
-from fishaudio.exceptions import DependencyError
+from fishaudio.exceptions import (
+    DependencyError,
+    FishAudioError,
+    PlaybackError,
+    _also_catchable_as,
+)
 from fishaudio.utils import play, save, stream
 
 # fishaudio.utils re-exports the functions, which shadows the module names, so
@@ -124,6 +132,7 @@ class TestStream:
         # Mock mpv process
         mock_process = Mock()
         mock_process.stdin = Mock()
+        mock_process.wait.return_value = 0
         mock_popen.return_value = mock_process
 
         # Stream chunks
@@ -186,11 +195,12 @@ class TestStream:
         mock_process.stdin.close.side_effect = BrokenPipeError("pipe closed")
         mock_popen.return_value = mock_process
 
-        with pytest.raises(BrokenPipeError, match="pipe closed"):
+        with pytest.raises(PlaybackError) as exc_info:
             stream(iter([b"chunk1"]))
 
+        assert isinstance(exc_info.value.__cause__, BrokenPipeError)
         mock_process.stdin.close.assert_called_once()
-        mock_process.wait.assert_called_once()
+        mock_process.wait.assert_called()
 
     @patch("shutil.which", return_value="/usr/bin/mpv")
     def test_stream_reaps_a_real_player_that_exits_early(self, _mock_which):
@@ -204,18 +214,23 @@ class TestStream:
         real_popen = subprocess.Popen
 
         def popen_exiting_child(_args, **kwargs):
+            kwargs["stdout"] = subprocess.PIPE
             process = real_popen([sys.executable, "-c", "pass"], **kwargs)
             started.append(process)
             return process
 
         def chunks():
-            for _ in range(1000):
+            started[0].stdout.read()  # until the child exits, without reaping it
+            started[0].stdout.close()
+            for _ in range(20):
                 time.sleep(0.01)
                 yield b"x" * 100
 
         popen = patch("subprocess.Popen", side_effect=popen_exiting_child)
-        with popen, pytest.raises(BrokenPipeError):
+        with popen, pytest.raises(PlaybackError) as exc_info:
             stream(chunks())
+
+        assert isinstance(exc_info.value.__cause__, OSError)
 
         assert started[0].returncode == 0
 
@@ -243,6 +258,9 @@ _IGNORES_SIGTERM = (
     "time.sleep(60)\n"
 )
 _NEVER_READS = "import time\nprint('ready', flush=True)\ntime.sleep(60)\n"
+_CLOSES_ITS_INPUT = (
+    "import os, time\nos.close(0)\nprint('ready', flush=True)\ntime.sleep(60)\n"
+)
 _EXITS_AT_ONCE = "print('ready', flush=True)\n"
 # Starts a helper that inherits stdin and never reads it. The helper notices
 # the player's death (its own pipe from the player closes) and then lingers
@@ -302,6 +320,10 @@ def fake_mpv():
             process.stdout.close()
 
 
+def _print_warning(message, *_args, **_kwargs) -> None:
+    print(message, file=sys.stderr)
+
+
 def _ctrl_c_after(seconds: float) -> threading.Timer:
     """Deliver SIGINT to the main thread later, as a Ctrl-C would."""
     main = threading.main_thread().ident
@@ -329,6 +351,249 @@ class TestStreamStopsPlayer:
         # Waited for the child to exit on its own after EOF, with all the bytes.
         assert fake_mpv.started[0].returncode == 0
         assert time.monotonic() - start >= 0.3
+
+    def test_player_failure_after_reading_all_audio_is_reported(self, _which, fake_mpv):
+        # A decoder may reject the audio only at EOF, with no broken pipe.
+        code = "import sys; sys.stdin.buffer.read(); sys.exit(2)"
+        with fake_mpv(code), pytest.raises(PlaybackError, match="status 2") as exc_info:
+            stream([b"invalid ", b"audio"])
+
+        error = exc_info.value
+        assert error.audio == b"invalid audio"
+        assert isinstance(error, FishAudioError)
+        assert isinstance(error.__cause__, subprocess.CalledProcessError)
+        assert error.__cause__.returncode == fake_mpv.started[0].returncode == 2
+
+    def test_player_that_fails_early_on_a_short_clip_keeps_the_audio(
+        self, _which, fake_mpv
+    ):
+        code = "import sys; sys.exit(2)"
+        with fake_mpv(code), pytest.raises(PlaybackError) as exc_info:
+            stream([b"x" * 1000])
+
+        # Either the exit status or the write tells, whichever comes first.
+        assert exc_info.value.audio == b"x" * 1000
+        assert "exit status 2" in str(exc_info.value)
+
+    def test_player_that_fails_early_on_a_long_clip_keeps_the_audio(
+        self, _which, fake_mpv
+    ):
+        clip = [bytes([n]) * 100_000 for n in range(50)]
+        code = "import sys; sys.stdin.buffer.read(8192); sys.exit(2)"
+        with fake_mpv(code), pytest.raises(PlaybackError) as exc_info:
+            stream(clip)
+
+        error = exc_info.value
+        assert isinstance(error.__cause__, OSError)
+        # Code from before PlaybackError catches the OSError and reads its errno.
+        assert isinstance(error, type(error.__cause__))
+        assert error.errno == error.__cause__.errno is not None
+        assert "exit status 2" in str(error)
+        assert error.audio == b"".join(clip)
+        assert fake_mpv.started[0].returncode is not None
+
+    def test_player_that_cannot_be_started_keeps_the_audio(self, _which):
+        denied = OSError(13, "Permission denied")
+        popen = patch("subprocess.Popen", side_effect=denied)
+        warned = pytest.warns(UserWarning, match="could not be started; still")
+        failed = pytest.raises(PlaybackError, match="Permission")
+        with popen, warned, failed as exc_info:
+            stream(iter([b"au", b"", b"dio"]))
+
+        error = exc_info.value
+        assert error.audio == b"audio"
+        assert error.__cause__ is denied
+        assert isinstance(error, type(denied))
+        assert error.errno == 13
+
+    def test_no_audio_is_not_a_playback_failure(self, _which, fake_mpv):
+        with fake_mpv("import sys; sys.stdin.buffer.read(); sys.exit(2)"):
+            assert stream([]) == b""
+
+    def test_os_error_from_the_source_is_raised_as_it_is(self, _which, fake_mpv):
+        error = BrokenPipeError("the source's own")
+
+        def chunks():
+            fake_mpv.wait_ready()
+            yield b"x"
+            raise error
+
+        with fake_mpv(_KEEPS_PLAYING), pytest.raises(BrokenPipeError) as exc_info:
+            stream(chunks())
+
+        assert exc_info.value is error
+
+    def test_player_that_closes_its_input_but_runs_on_is_stopped(
+        self, _which, fake_mpv
+    ):
+        seen = []
+
+        def chunks():
+            fake_mpv.wait_ready()
+            yield b"x" * 1_000_000
+            # Said, stopped and reaped before the rest is read, not at the end.
+            seen.extend([len(caught), fake_mpv.started[0].returncode])
+            yield b"y"
+
+        warned = pytest.warns(UserWarning, match="mpv stopped; still")
+        failed = pytest.raises(PlaybackError)
+        with fake_mpv(_CLOSES_ITS_INPUT), warned as caught, failed as exc_info:
+            stream(chunks())
+
+        assert seen[0] == 1
+        assert seen[1] is not None
+        assert caught[0].filename == __file__
+        assert exc_info.value.audio == b"x" * 1_000_000 + b"y"
+        assert "exit status" not in str(exc_info.value)
+
+    def test_warnings_as_errors_do_not_cost_the_audio(self, _which):
+        popen = patch("subprocess.Popen", side_effect=OSError)
+        with popen, warnings.catch_warnings(), pytest.raises(PlaybackError) as exc_info:
+            warnings.simplefilter("error")
+            stream([b"audio"])
+
+        assert exc_info.value.audio == b"audio"
+
+    @pytest.mark.parametrize("starts", [True, False])
+    def test_closed_stderr_does_not_cost_the_audio(
+        self, _which, fake_mpv, monkeypatch, starts
+    ):
+        closed = io.StringIO()
+        closed.close()
+        # pytest records warnings; print them to stderr as a program does.
+        monkeypatch.setattr(warnings, "showwarning", _print_warning)
+        monkeypatch.setattr(sys, "stderr", closed)
+        clip = b"x" * 1_000_000
+
+        player = (
+            fake_mpv("") if starts else patch("subprocess.Popen", side_effect=OSError)
+        )
+        with player, pytest.raises(PlaybackError) as exc_info:
+            warnings.simplefilter("always")
+            stream([clip, b"y"])
+
+        assert exc_info.value.audio == clip + b"y"
+
+    @pytest.mark.parametrize("starts", [True, False])
+    def test_source_that_fails_after_the_player_raises_its_own_error(
+        self, _which, fake_mpv, starts
+    ):
+        error = RuntimeError("source failed")
+
+        def chunks():
+            yield b"x" * 1_000_000
+            raise error
+
+        player = (
+            fake_mpv("") if starts else patch("subprocess.Popen", side_effect=OSError)
+        )
+        with player, pytest.raises(RuntimeError) as exc_info:
+            stream(chunks())
+
+        assert exc_info.value is error
+        assert all(p.returncode is not None for p in fake_mpv.started)
+
+    @posix_only
+    def test_ctrl_c_after_the_player_failed_stops_reading(self, _which, fake_mpv):
+        timers = []
+
+        def chunks():
+            yield b"x" * 1_000_000
+            # Asked for more, so the player has failed by now.
+            timers.append(_ctrl_c_after(0.2))
+            while True:
+                time.sleep(0.01)
+                yield b"y"
+
+        start = time.monotonic()
+        with fake_mpv(""), pytest.raises(KeyboardInterrupt):
+            stream(chunks())
+
+        timers[0].join()
+        assert time.monotonic() - start < _PROMPT
+        assert fake_mpv.started[0].returncode == 0
+
+    @posix_only
+    def test_ctrl_c_while_waiting_for_a_failed_player_to_exit(self, _which, fake_mpv):
+        timers = []
+        read_on = []
+
+        def chunks():
+            fake_mpv.wait_ready()
+            # The write fails at once; stream() then waits up to 1 s.
+            timers.append(_ctrl_c_after(0.3))
+            yield b"x"
+            read_on.append(True)
+
+        with fake_mpv(_CLOSES_ITS_INPUT), pytest.raises(KeyboardInterrupt):
+            stream(chunks())
+
+        timers[0].join()
+        assert not read_on
+        assert fake_mpv.started[0].returncode is not None
+
+    @posix_only
+    @pytest.mark.parametrize("kind", [TimeoutError, InterruptedError])
+    def test_interruption_of_the_caller_during_the_start_is_raised_as_it_is(
+        self, _which, kind
+    ):
+        deadline = kind("the caller's")
+
+        def expire(_signum, _frame):
+            raise deadline
+
+        def slow_start(*_args, **_kwargs):
+            signal.setitimer(signal.ITIMER_REAL, 0.1)
+            time.sleep(_PROMPT)
+
+        source = iter([b"audio"])
+        before = signal.signal(signal.SIGALRM, expire)
+        try:
+            popen = patch("subprocess.Popen", side_effect=slow_start)
+            with popen, pytest.raises(kind) as exc_info:
+                stream(source)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)
+
+        assert exc_info.value is deadline
+        assert list(source) == [b"audio"]
+
+    @posix_only
+    def test_timeout_of_the_caller_during_a_write_is_raised_as_it_is(
+        self, _which, fake_mpv
+    ):
+        """A deadline from a signal handler is an OSError too, and not mpv's."""
+        deadline = TimeoutError("the caller's deadline")
+
+        def expire(_signum, _frame):
+            raise deadline
+
+        def chunks():
+            fake_mpv.wait_ready()
+            signal.setitimer(signal.ITIMER_REAL, 0.3)
+            while True:
+                yield b"x" * 1_000_000
+
+        before = signal.signal(signal.SIGALRM, expire)
+        try:
+            with fake_mpv(_NEVER_READS), pytest.raises(TimeoutError) as exc_info:
+                stream(chunks())
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)
+
+        assert exc_info.value is deadline
+        assert fake_mpv.started[0].returncode == -signal.SIGTERM
+
+    @pytest.mark.parametrize("cause", [None, BrokenPipeError(32, "Broken pipe")])
+    def test_playback_error_survives_pickle(self, _which, cause):
+        error = PlaybackError("failed", audio=b"abc")
+        if cause:
+            error = _also_catchable_as(error, cause)
+        copy = pickle.loads(pickle.dumps(error))
+        assert type(copy) is type(error)
+        assert (str(copy), copy.audio) == ("failed", b"abc")
 
     @pytest.mark.parametrize(
         "error", [RuntimeError("source failed"), KeyboardInterrupt("ctrl-c")]

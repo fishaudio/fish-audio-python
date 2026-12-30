@@ -1177,6 +1177,8 @@ except FishAudioError as e:
 | The server ends a text-to-speech WebSocket stream with an error | `WebSocketError` |
 | The server ends a realtime transcription with an error | `ASRRealtimeError` |
 | A text-to-speech stream with timestamps fails after its headers: an error event, an event the SDK cannot read, a body that ends in the middle of an event, or `collect()` on a closed stream | `TTSStreamError`, with `kind` |
+| `fishaudio.stream()` or `play()` needs a program or package that is not installed, such as mpv | `DependencyError` |
+| `fishaudio.stream()` cannot start mpv, or mpv fails to play the audio | `PlaybackError`, with the complete audio in `audio`. It is raised once the audio stream has ended; if mpv cannot be started, or has stopped when the next audio is sent to it, a `UserWarning` says so before that |
 | A text-to-speech call with timestamps gets a 2xx that is not `text/event-stream` | `APIError`, with the status and content type (the body is not read) |
 | A WebSocket stream gets a message larger than `max_message_size_bytes` | `WebSocketError` on text to speech, `ASRRealtimeError` on transcription, naming the option |
 | A realtime transcription gets a text message where the SDK expects binary | `WebSocketError`, not `WebSocketConnectionError`: the connection is not lost |
@@ -1188,14 +1190,20 @@ Reads are sent again after a failed connection, 408, 429 or 5xx, at most `Reques
 
 The limit on the size of a received WebSocket message (`WebSocketOptions(max_message_size_bytes=...)`) is enforced only with httpx-ws 0.10 or newer; older versions accept larger messages.
 
-Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
+Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx, httpx-ws or `OSError` error through, the error it raises now is also an instance of that error's class and keeps its attributes:
 
 - A connection that fails, breaks or times out is also the httpx class raised before, for example `httpx.ConnectError`, `httpx.ConnectTimeout` or `httpx.ReadError`, with `e.request`.
 - A refused `tts.stream_websocket` handshake is also an `httpx_ws.WebSocketUpgradeError`, with `e.response`. A refused `asr.stream_websocket` handshake raises the status class alone, as before.
 - A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause.
 - A `WebSocketConnectionError` is an `httpx.TransportError`, so `except httpx.TransportError` (or `httpx.HTTPError`) around a WebSocket stream now catches a lost connection too. Its `e.request` is the handshake request.
+- A `PlaybackError` because mpv could not be started, or stopped before it was sent all the audio, is also the `OSError` raised before, for example `BrokenPipeError`. Of its attributes only `e.errno` is kept; the others, such as `filename`, are on `e.__cause__`.
 
-Catching those httpx and httpx-ws classes is deprecated and will stop working in a later release. Catch the SDK's classes instead:
+Two cases are new, both in `fishaudio.stream()`:
+
+- When mpv fails after it was sent all the audio, `stream()` used to return the audio. It now raises `PlaybackError`; the audio is in `e.audio`.
+- When mpv cannot be started or stops early, the error now comes only after the audio stream has been read to its end, so take the audio from `e.audio`. With a stream that never ends, stop it yourself (Ctrl-C) after the warning.
+
+Catching those httpx, httpx-ws and `OSError` classes is deprecated and will stop working in a later release. Catch the SDK's classes instead:
 
 | Deprecated | Use instead |
 |---|---|
@@ -1204,6 +1212,7 @@ Catching those httpx and httpx-ws classes is deprecated and will stop working in
 | `except httpx.ConnectError` / `httpx.ReadError` / `httpx.RemoteProtocolError` | `except APIConnectionError` |
 | `except httpx.ConnectTimeout` / `httpx.ReadTimeout` | `except APITimeoutError` |
 | `except httpx_ws.WebSocketNetworkError` around `tts.stream_websocket` | `except WebSocketConnectionError` |
+| `except OSError` / `BrokenPipeError` around `fishaudio.stream()` | `except PlaybackError` |
 
 `APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
 
