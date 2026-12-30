@@ -549,6 +549,9 @@ class AsyncTTSSession:
         Whatever is still closing after the wait goes on in the background.
         """
         self.record(None)
+        # Nobody reads after this, and the session can outlive the call: in the
+        # traceback of a cancelled task, or while the text source cleans up.
+        self._audio.clear()
         if self._owner is None:
             return
         if not self._connected:

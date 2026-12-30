@@ -180,7 +180,8 @@ class TestTheBound:
                 session = await _filled(stream, sessions)
                 assert len(session._audio) == 512
 
-                _, elapsed = await deadline(stream.aclose())
+                result, elapsed = await deadline(stream.aclose())
+                assert result is None
                 assert elapsed < WAIT_LIMIT + SLACK
                 with pytest.raises(StopAsyncIteration):
                     await stream.__anext__()
@@ -203,13 +204,54 @@ class TestTheBound:
             reading = asyncio.ensure_future(collect(stream, after))
             await asyncio.sleep(0)  # the reading has begun
             if how == "aclose":
-                await deadline(stream.aclose())
+                closed, _ = await deadline(stream.aclose())
+                assert closed is None
             else:
                 reading.cancel()
-            await deadline(asyncio.wait({reading}))
+            result, _ = await deadline(reading)
             assert reading.cancelled() == (how == "cancel")
+            if how == "aclose":
+                assert result is None  # the reading ended without an error
         await asyncio.to_thread(server.stop)
         assert len(after) < 10
+
+    @pytest.mark.parametrize("how", ["aclose", "cancel"])
+    async def test_a_caller_who_leaves_drops_the_waiting_audio_at_once(
+        self, sessions, how: str
+    ):
+        """Not when the last reference goes: a cancelled task that is kept, and a
+        text source still cleaning up, both hold the session."""
+        release = asyncio.Event()
+
+        async def slow_cleanup_source() -> Any:
+            try:
+                yield "word"
+                await forever()
+            finally:
+                await release.wait()
+
+        server = RealtimeServer(six_hundred)
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            stream = client.tts.stream_websocket(slow_cleanup_source())
+            session = await _filled(stream, sessions)
+            assert len(session._audio) == 512
+            if how == "aclose":
+                leaving = asyncio.ensure_future(stream.aclose())
+            else:
+                leaving = asyncio.ensure_future(collect(stream, []))
+                await asyncio.sleep(0)  # the reading has begun
+                leaving.cancel()
+            await asyncio.sleep(0.1)
+            assert not leaving.done()  # the source is still cleaning up
+            waiting = len(session._audio)
+            release.set()
+            result, _ = await deadline(leaving)
+            assert leaving.cancelled() == (how == "cancel")
+            if how == "aclose":
+                assert result is None
+        await asyncio.to_thread(server.stop)
+        assert waiting == 0
+        assert len(session._audio) == 0  # and nothing was added while it closed
 
 
 class TestAudioBeforeTheEnd:
