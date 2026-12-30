@@ -264,6 +264,12 @@ class fishaudio.PermissionError
   attribute error_code = None
   attribute trace_id = None
 
+class fishaudio.PlaybackError
+  mro: fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
+  def __init__(self, message: str, *, audio: bytes = b'')
+  attribute error_code = None
+  attribute trace_id = None
+
 class fishaudio.RateLimitError
   mro: fishaudio.exceptions.APIError > fishaudio.exceptions.FishAudioError > builtins.Exception > builtins.BaseException > builtins.object
   def __init__(self, status: int, message: str, body: Optional[str] = None, headers: Optional[Mapping[str, str]] = None)
@@ -1003,6 +1009,8 @@ fishaudio.exceptions.NotFoundError is fishaudio.NotFoundError
 fishaudio.exceptions.PaymentRequiredError is fishaudio.PaymentRequiredError
 
 fishaudio.exceptions.PermissionError is fishaudio.PermissionError
+
+fishaudio.exceptions.PlaybackError is fishaudio.PlaybackError
 
 fishaudio.exceptions.RateLimitError is fishaudio.RateLimitError
 

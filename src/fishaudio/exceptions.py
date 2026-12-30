@@ -31,8 +31,8 @@ def _builds_as(error: BaseException, cls: type) -> bool:
 _E = TypeVar("_E", bound=BaseException)
 
 # COMPAT(1.9): everything from here to _also_catchable_as exists only so code
-# written for fish-audio-sdk <= 1.9.x keeps catching the httpx and httpx-ws
-# classes it caught then. Deprecated; to be removed in the next major version.
+# written for fish-audio-sdk <= 1.9.x keeps catching the httpx, httpx-ws and
+# OSError classes it caught then. Deprecated; to be removed in the next major version.
 
 # (SDK class, original class) -> the class that is both; built on first use.
 _ALSO_CLASSES: dict[
@@ -543,6 +543,20 @@ class TTSStreamError(FishAudioError):
         if _builds_as(self, TTSStreamError):
             return (type(self), (self.kind, self.args[0]), self.__dict__)
         return super().__reduce__()
+
+
+class PlaybackError(FishAudioError):
+    """Raised by ``fishaudio.stream()`` when mpv cannot be started or fails to
+    play the audio. Its ``__cause__`` is the ``OSError`` of the start or of the
+    write to mpv, or a ``subprocess.CalledProcessError`` with mpv's exit status.
+
+    Attributes:
+        audio: The complete audio, also what mpv did not play
+    """
+
+    def __init__(self, message: str, *, audio: bytes = b""):
+        self.audio = audio
+        super().__init__(message)
 
 
 class ValidationError(FishAudioError):
