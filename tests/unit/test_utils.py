@@ -124,6 +124,7 @@ class TestStream:
         # Mock mpv process
         mock_process = Mock()
         mock_process.stdin = Mock()
+        mock_process.wait.return_value = 0
         mock_popen.return_value = mock_process
 
         # Stream chunks
@@ -329,6 +330,14 @@ class TestStreamStopsPlayer:
         # Waited for the child to exit on its own after EOF, with all the bytes.
         assert fake_mpv.started[0].returncode == 0
         assert time.monotonic() - start >= 0.3
+
+    def test_player_failure_after_reading_all_audio_is_reported(self, _which, fake_mpv):
+        # A decoder may reject the audio only at EOF, with no broken pipe.
+        code = "import sys; sys.stdin.buffer.read(); sys.exit(2)"
+        with fake_mpv(code), pytest.raises(subprocess.CalledProcessError) as exc_info:
+            stream([b"invalid audio"])
+
+        assert exc_info.value.returncode == fake_mpv.started[0].returncode == 2
 
     @pytest.mark.parametrize(
         "error", [RuntimeError("source failed"), KeyboardInterrupt("ctrl-c")]

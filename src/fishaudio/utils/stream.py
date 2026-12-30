@@ -35,6 +35,7 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
 
     Raises:
         DependencyError: If mpv is not installed
+        subprocess.CalledProcessError: If mpv exits with a nonzero status
 
     Examples:
         ```python
@@ -91,7 +92,7 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
         if mpv_process.stdin:
             with contextlib.suppress(OSError):
                 mpv_process.stdin.close()
-        mpv_process.wait()
+        returncode = mpv_process.wait()
     except BaseException:
         # Ctrl-C, an error from the source, a broken pipe: stop playback now
         # instead of waiting for mpv to play everything it already received.
@@ -99,6 +100,8 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
             _stop_player(mpv_process)
         raise
 
+    if returncode:
+        raise subprocess.CalledProcessError(returncode, mpv_process.args)
     return b"".join(chunks)
 
 
