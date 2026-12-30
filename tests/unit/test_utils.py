@@ -335,9 +335,11 @@ class TestStreamStopsPlayer:
         # A decoder may reject the audio only at EOF, with no broken pipe.
         code = "import sys; sys.stdin.buffer.read(); sys.exit(2)"
         with fake_mpv(code), pytest.raises(subprocess.CalledProcessError) as exc_info:
-            stream([b"invalid audio"])
+            stream([b"invalid ", b"audio"])
 
         assert exc_info.value.returncode == fake_mpv.started[0].returncode == 2
+        # Only the playback failed: the caller still gets the audio.
+        assert exc_info.value.output == b"invalid audio"
 
     @pytest.mark.parametrize(
         "error", [RuntimeError("source failed"), KeyboardInterrupt("ctrl-c")]

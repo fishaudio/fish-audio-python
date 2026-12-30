@@ -35,7 +35,9 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
 
     Raises:
         DependencyError: If mpv is not installed
-        subprocess.CalledProcessError: If mpv exits with a nonzero status
+        subprocess.CalledProcessError: If mpv got all the audio but exits with
+            a nonzero status (it cannot decode it, or finds no audio device,
+            say). The error's ``output`` is the complete audio bytes.
 
     Examples:
         ```python
@@ -100,9 +102,11 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
             _stop_player(mpv_process)
         raise
 
+    audio = b"".join(chunks)
     if returncode:
-        raise subprocess.CalledProcessError(returncode, mpv_process.args)
-    return b"".join(chunks)
+        # The audio is complete, only its playback failed: hand it over.
+        raise subprocess.CalledProcessError(returncode, mpv_process.args, output=audio)
+    return audio
 
 
 def _stop_player(process: subprocess.Popen[bytes]) -> None:
