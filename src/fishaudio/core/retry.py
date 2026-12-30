@@ -33,7 +33,10 @@ def retry_delay(error: FishAudioError, retry: Retry, resent: int) -> Optional[fl
         return None
     if isinstance(error, APIError) and error.retry_after is not None:
         return error.retry_after if error.retry_after <= MAX_RETRY_AFTER else None
-    return min(0.5 * 2**resent, 8.0) * random.uniform(0.75, 1)
+    # The delay reaches 8 seconds after four doublings. Cap the exponent
+    # before converting a potentially huge integer to a float.
+    delay = 0.5 * 2 ** min(resent, 4)
+    return delay * random.uniform(0.75, 1)
 
 
 def _may_resend(error: FishAudioError, retry: Retry) -> bool:
