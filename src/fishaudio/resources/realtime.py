@@ -73,6 +73,11 @@ _SENDER_STOP_SECONDS = 1.0
 _CLOSE_FRAME_SECONDS = 0.5
 # How long the caller waits, once the stream has ended, for the closing above.
 _CALLER_WAIT_SECONDS = _SENDER_STOP_SECONDS + _CLOSE_FRAME_SECONDS
+# Audio chunks the async stream may hold for a caller that uses them slowly, the
+# same number as httpx-ws holds for the sync one. When it is full the session
+# stops reading from the socket, so the server sees backpressure instead of the
+# SDK buffering without limit. A keepalive answer behind it is then not seen.
+_AUDIO_QUEUE_SIZE = 512
 # How often the sync stream wakes up to check whether the text source failed.
 _POLL_SECONDS = 0.25
 
@@ -441,6 +446,7 @@ class AsyncTTSSession:
         start: bytes,
         text_stream: AsyncIterable[TextItem],
         auto_flush: bool = AUTO_FLUSH_DEFAULT,
+        audio_queue_size: int = 1,  # what the legacy package keeps
     ) -> None:
         self._connect = connect
         self._start = start
@@ -452,9 +458,10 @@ class AsyncTTSSession:
         self._flush_timer: Optional[asyncio.TimerHandle] = None
         self._flush_task: Optional[asyncio.Future[None]] = None
         self._pause = 0  # counts the items pulled; a flush is for one pause only
-        # At most one chunk waits here, as before. The receiver waits for room
+        # At most audio_queue_size chunks wait here. The receiver waits for room
         # *before* it reads, so a chunk it has read is never held anywhere else
         # and cannot be lost when the stream ends.
+        self._audio_queue_size = audio_queue_size
         self._audio: collections.deque[bytes] = collections.deque()
         self._room = asyncio.Event()
         self._wake = asyncio.Event()
@@ -645,7 +652,7 @@ class AsyncTTSSession:
 
     async def _receive(self, ws: AsyncWebSocketSession) -> None:
         while not self._outcome.done():
-            while self._audio:  # room first, then read
+            while len(self._audio) >= self._audio_queue_size:  # room, then read
                 self._room.clear()
                 await self._room.wait()
             try:

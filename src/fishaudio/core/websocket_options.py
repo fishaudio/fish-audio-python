@@ -1,6 +1,9 @@
 """WebSocket-level options for WebSocket connections."""
 
+import warnings
 from typing import Any, Optional
+
+from fishaudio.types.shared import _stacklevel_outside_package
 
 DEFAULT_MAX_MESSAGE_SIZE_BYTES = 64 * 1024 * 1024
 """The largest message the SDK accepts from the server unless
@@ -68,8 +71,9 @@ class WebSocketOptions:
             they are consumed. If the queue is full, the client will stop receiving
             messages from the server until the queue has room available. Default:
             512, or 256 for ``duplex.converse``. It has no effect with
-            ``AsyncFishAudio``, where ``tts.stream_websocket`` holds one audio chunk,
-            and ``asr.stream_websocket`` and ``duplex.converse`` hold 256 events.
+            ``AsyncFishAudio``, and setting it there emits a FutureWarning:
+            ``tts.stream_websocket`` holds 512 audio chunks, and
+            ``asr.stream_websocket`` and ``duplex.converse`` hold 256 events.
         additional_headers: Extra headers to send on the WebSocket handshake, for
             example ``{"traceparent": ...}``. They are merged as
             ``RequestOptions.additional_headers`` are on an HTTP call: an
@@ -124,6 +128,23 @@ def httpx_ws_kwargs(ws_options: Optional[WebSocketOptions]) -> dict[str, Any]:
         "max_message_size_bytes": DEFAULT_MAX_MESSAGE_SIZE_BYTES,
         **(ws_options or WebSocketOptions()).to_httpx_ws_kwargs(),
     }
+
+
+def warn_if_queue_size_set(ws_options: Optional[WebSocketOptions]) -> None:
+    """Emit a FutureWarning when an async call is given ``queue_size``.
+
+    httpx-ws uses it for sync sessions only. The async streams hold a fixed
+    number of messages (see ``WebSocketOptions``). Attributed to the line that
+    called the SDK method, as warn_if_deprecated_model is.
+    """
+    if ws_options is None or ws_options.queue_size is None:
+        return
+    warnings.warn(
+        "WebSocketOptions.queue_size has no effect with AsyncFishAudio, which "
+        "holds a fixed number of received messages. Leave it out of async calls.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_package(),
+    )
 
 
 def disconnect_message(code: int, reason: Optional[str]) -> str:

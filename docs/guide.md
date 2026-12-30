@@ -933,7 +933,9 @@ audio = client.tts.convert(text="Hello!", request_options=RequestOptions(timeout
 
 While a WebSocket is open, the SDK waits 20 seconds, sends a ping, waits up to 20 seconds for the answer, and starts again. Without an answer, it closes the connection and raises `WebSocketConnectionError`. The timeout is about the ping, not about how long the API takes to generate the speech.
 
-With `AsyncFishAudio`, take the audio as it arrives. A loop that waits between chunks, or code that blocks the event loop, can keep the SDK from reading the answer to a ping. If you use the audio more slowly than it arrives, put the chunks in a queue without a size limit and use them in another task. Run code that blocks with `asyncio.to_thread()`.
+You can use the audio more slowly than it arrives: `tts.stream_websocket()` holds up to 512 chunks for you. When that many are waiting, the SDK stops reading, and does not see the answer to a ping. If more can be waiting, put the chunks in a queue without a size limit and use them in another task or thread. With `FishAudio`, `WebSocketOptions(queue_size=...)` changes the number; with `AsyncFishAudio` it has no effect and gives a `FutureWarning`.
+
+With `AsyncFishAudio`, code that blocks the event loop also keeps the SDK from reading. Run it with `asyncio.to_thread()`.
 
 To wait longer for the answer, raise the timeout:
 
