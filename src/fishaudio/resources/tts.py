@@ -1,5 +1,6 @@
 """TTS (Text-to-Speech) namespace client."""
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -1468,6 +1469,11 @@ class AsyncTTSClient:
             session.start()
             try:
                 while True:
+                    # A chunk that already waits is returned without a pause. A
+                    # caller who does not wait between chunks would then keep
+                    # every other task, one that interrupts this stream
+                    # included, from running until the last of them.
+                    await asyncio.sleep(0)
                     audio_chunk = await session.next_audio()
                     if audio_chunk is None:
                         return

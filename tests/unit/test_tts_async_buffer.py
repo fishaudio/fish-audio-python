@@ -129,6 +129,32 @@ class EndlessAudio:
         return ormsgpack.packb({"event": "audio", "audio": b"%d" % self.reads})
 
 
+async def _filled(
+    stream: Any, sessions: list[realtime.AsyncTTSSession]
+) -> realtime.AsyncTTSSession:
+    """Read one chunk, then wait until the stream holds all it may."""
+    assert await stream.__anext__() == b"a"
+    until = time.monotonic() + 5
+    while len(sessions[0]._audio) < 512 and time.monotonic() < until:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)  # the rest has arrived too
+    return sessions[0]
+
+
+@pytest.fixture
+def sessions(monkeypatch) -> list[realtime.AsyncTTSSession]:
+    """The sessions that stream_websocket creates."""
+    created: list[realtime.AsyncTTSSession] = []
+
+    class Seen(realtime.AsyncTTSSession):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(tts, "AsyncTTSSession", Seen)
+    return created
+
+
 class TestTheBound:
     @pytest.mark.parametrize("size", [None, 1, 3])
     async def test_the_session_reads_only_when_there_is_room(self, size: int | None):
@@ -146,25 +172,13 @@ class TestTheBound:
         receiver.cancel()
         await asyncio.wait({receiver})
 
-    async def test_the_async_stream_holds_512_and_closes_with_them(self, monkeypatch):
-        sessions: list[realtime.AsyncTTSSession] = []
-
-        class Seen(realtime.AsyncTTSSession):
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
-                super().__init__(*args, **kwargs)
-                sessions.append(self)
-
-        monkeypatch.setattr(tts, "AsyncTTSSession", Seen)
+    async def test_the_async_stream_holds_512_and_closes_with_them(self, sessions):
         server = RealtimeServer(six_hundred)
         with Watch() as watch:
             async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
                 stream = client.tts.stream_websocket(AsyncSource("word", then=forever))
-                assert await stream.__anext__() == b"a"
-                until = time.monotonic() + 5
-                while len(sessions[0]._audio) < 512 and time.monotonic() < until:
-                    await asyncio.sleep(0.01)
-                await asyncio.sleep(0.2)  # the rest has arrived too
-                assert len(sessions[0]._audio) == 512
+                session = await _filled(stream, sessions)
+                assert len(session._audio) == 512
 
                 _, elapsed = await deadline(stream.aclose())
                 assert elapsed < WAIT_LIMIT + SLACK
@@ -174,6 +188,28 @@ class TestTheBound:
         conn = await asyncio.to_thread(server.stop)
         assert conn.close_code == 1000
         assert watch.unhandled == []
+
+    @pytest.mark.parametrize("how", ["aclose", "cancel"])
+    async def test_an_interruption_reaches_a_caller_who_never_waits(
+        self, sessions, how: str
+    ):
+        """Waiting chunks are handed out one per turn of the event loop. In one
+        go, nothing else could run, an interruption included, before the last."""
+        server = RealtimeServer(six_hundred)
+        after: list[bytes] = []
+        async with AsyncFishAudio(api_key="k", base_url=server.url) as client:
+            stream = client.tts.stream_websocket(AsyncSource("word", then=forever))
+            await _filled(stream, sessions)
+            reading = asyncio.ensure_future(collect(stream, after))
+            await asyncio.sleep(0)  # the reading has begun
+            if how == "aclose":
+                await deadline(stream.aclose())
+            else:
+                reading.cancel()
+            await deadline(asyncio.wait({reading}))
+            assert reading.cancelled() == (how == "cancel")
+        await asyncio.to_thread(server.stop)
+        assert len(after) < 10
 
 
 class TestAudioBeforeTheEnd:

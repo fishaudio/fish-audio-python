@@ -25,6 +25,7 @@ from fishaudio.core.websocket_options import (
     httpx_ws_kwargs,
 )
 from fishaudio.exceptions import ASRRealtimeError, WebSocketError
+from fishaudio.resources.realtime import _AUDIO_QUEUE_SIZE
 
 from .realtime_server import (
     SESSION_STARTED,
@@ -444,10 +445,11 @@ def test_sync_slow_caller_still_learns_the_limit() -> None:
 
 @enforcing
 def test_async_slow_caller_still_learns_the_limit() -> None:
-    """As above, async. The SDK reads one message ahead of the caller, so a
-    second chunk fills that place: the close is not read yet when the
-    source's next write is refused."""
-    script = _TooBigThenClosed([b"\x01", b"\x02"])
+    """As above, async. The SDK reads ahead of the caller until its queue is
+    full, so the chunks after the first fill it: the close is not read yet
+    when the source's next write is refused."""
+    sent = [b"\x01"] + [b"\x02"] * _AUDIO_QUEUE_SIZE
+    script = _TooBigThenClosed(sent)
     chunks: list[bytes] = []
     writes: list[str] = []
 
@@ -462,7 +464,8 @@ def test_async_slow_caller_still_learns_the_limit() -> None:
         try:
             async for chunk in client.tts.stream_websocket(text(), ws_options=options):
                 chunks.append(chunk)
-                await asyncio.sleep(0.6)
+                if len(chunks) == 1:
+                    await asyncio.sleep(0.6)
         except WebSocketError as e:
             return e
         finally:
@@ -480,7 +483,7 @@ def test_async_slow_caller_still_learns_the_limit() -> None:
             error = asyncio.run(run())
     finally:
         server.close()
-    assert chunks == [b"\x01", b"\x02"]
+    assert chunks == sent
     assert "max_message_size_bytes" in str(error)
     assert getattr(error.__cause__, "code", None) == 1009
     assert writes[-1] == "LocalProtocolError"  # the refused write
