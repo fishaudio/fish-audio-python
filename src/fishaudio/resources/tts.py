@@ -1,5 +1,6 @@
 """TTS (Text-to-Speech) namespace client."""
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -36,7 +37,7 @@ from fishaudio.core.iterators import (
     TTSTimestampStream,
 )
 from fishaudio.core.models import _endpoint
-from fishaudio.core.websocket_options import httpx_ws_kwargs
+from fishaudio.core.websocket_options import httpx_ws_kwargs, warn_if_queue_size_set
 from fishaudio.exceptions import APIError, TTSStreamError, _trace_id
 from fishaudio.types import (
     AudioFormat,
@@ -55,6 +56,7 @@ from fishaudio.types import (
 from fishaudio.types.shared import warn_if_deprecated_model
 
 from .realtime import (
+    _AUDIO_QUEUE_SIZE,
     AUTO_FLUSH_DEFAULT,
     AsyncTTSAudioStream,
     AsyncTTSSession,
@@ -1412,6 +1414,8 @@ class AsyncTTSClient:
             ```
         """
 
+        warn_if_queue_size_set(ws_options)
+
         # An async generator cannot be closed from another task while a read
         # waits; AsyncTTSAudioStream can (its aclose() is a stop request).
         async def run(stop: StopRequest) -> AsyncGenerator[bytes, None]:
@@ -1456,6 +1460,7 @@ class AsyncTTSClient:
                 # _checked_when_called made a str into an async iterable.
                 cast("AsyncIterable[Union[str, TextEvent, FlushEvent]]", text_stream),
                 auto_flush,
+                _AUDIO_QUEUE_SIZE,
             )
             # Nothing above awaits, so no other task can have closed the
             # stream since this read began (aclose() before it ends the read
@@ -1464,6 +1469,11 @@ class AsyncTTSClient:
             session.start()
             try:
                 while True:
+                    # A chunk that already waits is returned without a pause. A
+                    # caller who does not wait between chunks would then keep
+                    # every other task, one that interrupts this stream
+                    # included, from running until the last of them.
+                    await asyncio.sleep(0)
                     audio_chunk = await session.next_audio()
                     if audio_chunk is None:
                         return

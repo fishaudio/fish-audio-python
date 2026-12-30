@@ -19,7 +19,7 @@ from fishaudio.core._ws_utils import SyncSession
 from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
 from fishaudio.core.models import json_object
 from fishaudio.core.request_options import as_request_options
-from fishaudio.core.websocket_options import httpx_ws_kwargs
+from fishaudio.core.websocket_options import httpx_ws_kwargs, warn_if_queue_size_set
 from fishaudio.types import (
     ASRContext,
     ASRDiarizationMode,
@@ -838,6 +838,7 @@ class AsyncASRClient:
                         ...  # reply, then await stream.agent_speaking(False)
             ```
         """
+        warn_if_queue_size_set(ws_options)
         ws_kwargs = httpx_ws_kwargs(ws_options)
         headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client

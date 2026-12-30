@@ -57,7 +57,7 @@ from fishaudio.core.client_wrapper import (
     _MappedConnect,
     _session_error,
 )
-from fishaudio.core.websocket_options import httpx_ws_kwargs
+from fishaudio.core.websocket_options import httpx_ws_kwargs, warn_if_queue_size_set
 from fishaudio.exceptions import DuplexError, WebSocketConnectionError
 from fishaudio.resources.asr_realtime import (
     _CLOSE_WRITE_SECONDS,
@@ -1357,6 +1357,7 @@ class AsyncDuplexClient:
             playback,
             session_ending,
         )
+        warn_if_queue_size_set(ws_options)
         headers = _handshake_headers(self._client, None, ws_options)
         ws_kwargs = _ws_kwargs(ws_options, sync=False)
         url, client = self._client.url(DUPLEX_PATH), self._client.client
