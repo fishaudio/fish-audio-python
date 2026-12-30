@@ -533,6 +533,33 @@ class TestStreamStopsPlayer:
         assert fake_mpv.started[0].returncode is not None
 
     @posix_only
+    @pytest.mark.parametrize("kind", [TimeoutError, InterruptedError])
+    def test_interruption_of_the_caller_during_the_start_is_raised_as_it_is(
+        self, _which, kind
+    ):
+        deadline = kind("the caller's")
+
+        def expire(_signum, _frame):
+            raise deadline
+
+        def slow_start(*_args, **_kwargs):
+            signal.setitimer(signal.ITIMER_REAL, 0.1)
+            time.sleep(_PROMPT)
+
+        source = iter([b"audio"])
+        before = signal.signal(signal.SIGALRM, expire)
+        try:
+            popen = patch("subprocess.Popen", side_effect=slow_start)
+            with popen, pytest.raises(kind) as exc_info:
+                stream(source)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)
+
+        assert exc_info.value is deadline
+        assert list(source) == [b"audio"]
+
+    @posix_only
     def test_timeout_of_the_caller_during_a_write_is_raised_as_it_is(
         self, _which, fake_mpv
     ):

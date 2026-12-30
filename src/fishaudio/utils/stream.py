@@ -141,6 +141,10 @@ def stream(audio_stream: Iterable[bytes]) -> bytes:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+    except (TimeoutError, InterruptedError):
+        # The caller's, from a signal handler (a deadline, say): starting a
+        # program does not fail with ETIMEDOUT, and Python retries EINTR itself.
+        raise
     except OSError as error:
         _warn_still_receiving("could not be started")
         raise _playback_error(
