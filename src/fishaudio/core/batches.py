@@ -1,6 +1,7 @@
 """``client.agents.tests.batches.wait``, the one method of ``client.agents``
 that is not an operation of the API. The generated clients inherit it."""
 
+import math
 import time
 from typing import TYPE_CHECKING, Optional
 
@@ -22,7 +23,9 @@ class _Poll:
     """When to ask again."""
 
     def __init__(self, timeout: float, interval: float) -> None:
-        if interval <= 0:
+        if math.isnan(timeout):
+            raise ValueError("timeout must not be NaN")
+        if math.isnan(interval) or interval <= 0:
             raise ValueError("poll_interval must be more than 0 seconds")
         self._timeout = timeout
         self._interval = interval
