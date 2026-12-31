@@ -244,16 +244,15 @@ The API can return audio without timings, for example when the text is only a so
 
 A stream that fails after its headers raises `TTSStreamError`, a `FishAudioError`. Check its `kind`: `"server_error"` (the API reported an error in the stream), `"malformed_event"` (an event the SDK cannot read), `"incomplete"` (the body ended in the middle of an event, so the audio is incomplete) or `"closed"` (`collect()` on a stream closed before it was read; `collect()` after iteration started raises `RuntimeError`, as before). The API sends no final event, so a body cut between two complete events cannot be detected. When you iterate, the audio that arrived before the error is yours: keep what the stream yielded and catch the error after the loop. `convert_with_timestamps()` and `collect()` drop it. A 2xx that is not `text/event-stream`, such as a proxy's sign-in page, raises `APIError` from the call, with the status and content type; the SDK does not read its body.
 
-`s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s3-pro` and `transcribe-2-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. A file transcription (`asr.transcribe()`) that names no model runs on the API's default model (`transcribe-1` until it is retired, `transcribe-2-pro` after) and emits a `FutureWarning`, shown as the deprecation warnings above are; pass a model (the `model` argument or a `model` header) to silence it. Write the model ID exactly, for example `transcribe-2-pro`: the API runs a name it does not know on its default model, and the SDK does not check names. A model that only an httpx request hook or auth flow adds is not seen, so such a request still gets the warning; if you also turn warnings into errors, pass `model` in the call. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
+`s1` and `transcribe-1` have been retired: requests that specify them may be served and billed as another model. Use `s3-pro` and `transcribe-2-pro` instead. Using a retired or deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. A file transcription (`asr.transcribe()`) that names no model runs on the API's default model, which the API can change; pass a model (the `model` argument or a `model` header) to choose it yourself. Write the model ID exactly, for example `transcribe-2-pro`: the API runs a name it does not know on its default model, and the SDK does not check names. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
 
 [Learn more](https://docs.fish.audio/features/text-to-speech)
 
 ### Speech-to-Text
 
 ```python
-# transcribe-2-pro is the recommended model; without model, the request runs on transcribe-1,
-# which is deprecated and will be retired on December 31, 2026 (then served by transcribe-2-pro),
-# and emits a FutureWarning.
+# transcribe-2-pro is the recommended model; without model, the request runs on the API's
+# default model, which the API can change.
 with open("meeting.wav", "rb") as f:
     result = client.asr.transcribe(audio=f.read(), model="transcribe-2-pro")
 

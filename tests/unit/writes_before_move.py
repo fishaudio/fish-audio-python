@@ -26,7 +26,6 @@ from fishaudio.types.shared import (
     DEPRECATED_ASR_MODELS,
     _set_response_headers,
     warn_if_deprecated_model,
-    warn_if_no_asr_model,
 )
 
 if TYPE_CHECKING:
@@ -121,17 +120,6 @@ def _asr_field(name: str, value: Any) -> Any:
     return value
 
 
-def _sent_model(
-    model: Optional[str],
-    options: Optional[RequestOptions],
-    client_headers: httpx.Headers,
-) -> Optional[str]:
-    requested = _requested_model(model, options)
-    if requested is not None:
-        return requested
-    return client_headers.get("model")
-
-
 def _transcribe_options(
     *,
     tag_audio_events: Optional[bool],
@@ -224,7 +212,6 @@ def _transcribe_args(
     options = as_request_options(request_options)
     requested = _requested_model(model, options)
     warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-    warn_if_no_asr_model(_sent_model(model, options, wrapper.client.headers))
     language = args["language"]
     payload = {
         "audio": args["audio"],
