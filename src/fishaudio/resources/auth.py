@@ -99,7 +99,7 @@ class AuthTokensClient:
 
         Call it on your server, with a Scoped API key that has ``tokens:mint``
         and every scope in ``scopes``; a Classic key gets
-        ``PermissionError`` (403, ``classic_key_cannot_mint``). Each token
+        ``PermissionDeniedError`` (403, ``classic_key_cannot_mint``). Each token
         works for one request or one WebSocket connection. The SDK never
         sends it again.
 
@@ -180,7 +180,7 @@ class AsyncAuthTokensClient:
 
         Call it on your server, with a Scoped API key that has ``tokens:mint``
         and every scope in ``scopes``; a Classic key gets
-        ``PermissionError`` (403, ``classic_key_cannot_mint``). Each token
+        ``PermissionDeniedError`` (403, ``classic_key_cannot_mint``). Each token
         works for one request or one WebSocket connection. The SDK never
         sends it again.
 

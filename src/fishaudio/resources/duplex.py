@@ -1263,7 +1263,8 @@ _CONVERSE_DOC = """
                 and ``close_code``), or a sender cannot send
             APIError: If the connection is refused, as the class for its
                 status (401 AuthenticationError, 402 PaymentRequiredError,
-                403 PermissionError, 429 RateLimitError with ``retry_after``)
+                403 PermissionDeniedError, 429 RateLimitError with
+                ``retry_after``)
             APIConnectionError: If the connection cannot be opened
             WebSocketConnectionError: If the connection is lost
 """

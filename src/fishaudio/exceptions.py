@@ -355,8 +355,14 @@ class PaymentRequiredError(APIError):
     """Raised when the account has no credit or plan for the request (402)."""
 
 
-class PermissionError(APIError):
+class PermissionDeniedError(APIError):
     """Raised when permission is denied (403)."""
+
+
+# The name before PermissionDeniedError: the same class, so code that catches
+# it keeps working. It hides the builtin of that name where it is imported.
+PermissionError = PermissionDeniedError
+"""The older name of ``PermissionDeniedError``: the same class."""
 
 
 class NotFoundError(APIError):
@@ -560,7 +566,7 @@ class PlaybackError(FishAudioError):
 
 
 class ValidationError(FishAudioError):
-    """Raised when request validation fails."""
+    """Never raised by the SDK. A 422 is an ``UnprocessableEntityError``."""
 
 
 class DependencyError(FishAudioError):

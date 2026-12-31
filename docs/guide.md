@@ -31,7 +31,7 @@ client = FishAudio(api_key="your_api_key")
 
 ### Tokens for browsers and apps
 
-A browser, mobile or desktop app must not hold your API key. Your server mints a one-time `ek-fish-` token for it instead: the token works for one request or one WebSocket connection, and expires unused after `ttl_seconds`. Minting needs a Scoped API key with `tokens:mint` and the scopes the token gets; a Classic key gets `PermissionError` (403).
+A browser, mobile or desktop app must not hold your API key. Your server mints a one-time `ek-fish-` token for it instead: the token works for one request or one WebSocket connection, and expires unused after `ttl_seconds`. Minting needs a Scoped API key with `tokens:mint` and the scopes the token gets; a Classic key gets `PermissionDeniedError` (403).
 
 Your endpoint, after it has checked the user's session:
 
@@ -1167,7 +1167,7 @@ except FishAudioError as e:
 | 400 | `BadRequestError` |
 | 401 | `AuthenticationError` |
 | 402 | `PaymentRequiredError` |
-| 403 | `PermissionError` |
+| 403 | `PermissionDeniedError` |
 | 404 | `NotFoundError` |
 | 409 | `ConflictError` |
 | 422 | `UnprocessableEntityError` |
@@ -1187,6 +1187,8 @@ except FishAudioError as e:
 | Left as they were: a text-to-speech WebSocket stream gets a text message where audio was expected | `httpx_ws.WebSocketInvalidTypeReceived` |
 | Left as they were: a response body httpx cannot decode (for example broken gzip) | `httpx.DecodingError` |
 | Left as they were: a WebSocket message the SDK cannot decode | the decoder's own error, not a `FishAudioError`: for example `ormsgpack.MsgpackDecodeError`, or pydantic's `ValidationError` for a transcription event that does not match its model |
+
+`PermissionDeniedError` has this name since 1.24.0; before, it was `PermissionError`. The old name still works: it is the same class.
 
 Reads are sent again after a failed connection, 408, 429 or 5xx, at most `RequestOptions(max_retries=...)` times (2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`e.retry_after`). Reads are `voices.list()`, `voices.get()`, `account.get_credits()`, `account.get_package()`, `account.get_billing_usage()`, the reads of `client.agents` and `client.request("GET", ...)`. The SDK never sends text to speech (`tts.convert()`, `tts.stream()` and the timestamp calls), transcription and voice writes again itself, whatever `max_retries` says: the error is raised at the first failure. The SDK's own httpx client does not follow redirects; an `httpx_client` of your own that follows redirects (`follow_redirects=True`), runs an auth flow (such as `httpx.DigestAuth`) or has a transport that retries (such as `httpx.HTTPTransport(retries=3)`, which retries failed connection attempts) can still send a write again below the SDK. When the connection of a text-to-speech call (`tts.convert()`, `tts.stream()`, `tts.convert_with_timestamps()`, `tts.stream_with_timestamps()`), `asr.transcribe()` or a voice write breaks or times out after the request left the client, the error's message ends with one sentence that says what to do for that kind of call: text to speech, "The API may have generated the audio; sending it again is safe, but may bill it twice."; `voices.create()`, "The API may have created the voice: list your voices before you create it again, or you may get two." (look in `voices.list(self_only=True)`); `voices.update()`, "The API may have applied the change; sending it again is safe."; `voices.delete()`, "It may already be deleted; sending it again is safe, and returns 404 if it was."; `asr.transcribe()`, "The API may have transcribed the audio; sending it again is safe, but may bill it twice." A write of `client.agents` gets the sentence of its kind in the same way; one where the SDK cannot say what a repeat would do, and any write sent with `client.request()`, says "The API may have processed POST /v1/agent/sessions: check before you send it again.", with its own method and path. For a stream this includes a break between chunks, and the error carries the response's `trace_id`: when you iterate the stream yourself, the chunks that arrived before the break are yours; `collect()` raises and drops them.
 
