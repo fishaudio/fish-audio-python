@@ -1481,6 +1481,16 @@ def batch(completed, **counts):
 
 
 class TestWaitingForABatch:
+    @pytest.mark.parametrize("option", ["timeout", "poll_interval"])
+    async def test_nan_is_rejected_before_polling(self, option):
+        api = API(batch(True), batch(True))
+        options = {option: float("nan")}
+        with pytest.raises(ValueError, match=option):
+            api.client().agents.tests.batches.wait("a", "b", **options)
+        with pytest.raises(ValueError, match=option):
+            await api.async_client().agents.tests.batches.wait("a", "b", **options)
+        assert api.requests == []
+
     def test_it_asks_until_the_batch_is_completed(self, waits):
         runs = batch(True, passed=1, runs=[{"run_id": "r", "status": "failed"}])
         api = API(batch(False), 503, batch(False), batch(True), runs)
