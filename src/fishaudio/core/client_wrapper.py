@@ -38,7 +38,8 @@ from fishaudio.exceptions import (
     FishAudioError,
     NotFoundError,
     PaymentRequiredError,
-    PermissionError,
+    PermissionDeniedError,
+    PermissionError,  # noqa: F401 - the older name; 1.23 code can import it from here
     RateLimitError,
     ServerError,
     UnprocessableEntityError,
@@ -95,7 +96,7 @@ _STATUS_ERRORS: dict[int, type[APIError]] = {
     400: BadRequestError,
     401: AuthenticationError,
     402: PaymentRequiredError,
-    403: PermissionError,
+    403: PermissionDeniedError,
     404: NotFoundError,
     409: ConflictError,
     422: UnprocessableEntityError,
