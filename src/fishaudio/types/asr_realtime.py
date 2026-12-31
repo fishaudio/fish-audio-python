@@ -26,8 +26,8 @@ class ASRTurnDetection(BaseModel):
             silence_timeout_ms of silence. "manual": a turn ends when you send finalize
         eager: Send eager_end_of_turn events (auto mode only). Server default: False
         silence_timeout_ms: Silence that ends a turn. auto: default 5000, allowed
-            3000-60000. vad: default 700, allowed 300-60000. manual: default 60000,
-            allowed 300-60000
+            3000-60000. vad: default 700, allowed 200-60000 on transcribe-stream-2 and
+            300-60000 on transcribe-stream-1. manual: default 60000, allowed 300-60000
     """
 
     mode: Optional[TurnDetectionMode] = None
