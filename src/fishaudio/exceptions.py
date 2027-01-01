@@ -292,8 +292,10 @@ class APIError(FishAudioError):
         data: The body parsed as JSON, or None if it is not JSON
         reason: Machine-readable reason from the body's ``reason`` or ``code``,
             such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
-        errors: The invalid fields the body names (usually a 422), or an empty
-            list
+        errors: The invalid fields the JSON body names in its ``errors`` list
+            (usually a 422), or an empty list. It is also empty when the body
+            has the details in another shape, such as a ``detail`` list: read
+            them from ``data``
         retry_after: Seconds to wait before calling again, if the API said so
         request_id: ``headers["x-request-id"]`` or the body's ``request_id``,
             or None

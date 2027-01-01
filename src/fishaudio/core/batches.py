@@ -71,6 +71,8 @@ class BatchWait:
             BatchTimeoutError: If the batch is still running after ``timeout``.
                 It goes on running: call ``wait`` again, or ``batches.cancel``
                 to drop the runs that have not started
+            ValueError: Before any request, if ``timeout`` is NaN, or if
+                ``poll_interval`` is NaN or not more than 0
         """
         options = as_request_options(request_options)
         poll = _Poll(timeout, poll_interval)
@@ -116,6 +118,8 @@ class AsyncBatchWait:
             BatchTimeoutError: If the batch is still running after ``timeout``.
                 It goes on running: call ``wait`` again, or ``batches.cancel``
                 to drop the runs that have not started
+            ValueError: Before any request, if ``timeout`` is NaN, or if
+                ``poll_interval`` is NaN or not more than 0
         """
         options = as_request_options(request_options)
         poll = _Poll(timeout, poll_interval)
