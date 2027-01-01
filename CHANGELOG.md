@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.24.0](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.23.3...fish-audio-sdk-v1.24.0) (2027-01-01)
+
+
+### Features
+
+* PermissionDeniedError for 403; PermissionError stays as an alias ([#345](https://github.com/fishaudio/fish-audio-python/issues/345)) ([4dcd166](https://github.com/fishaudio/fish-audio-python/commit/4dcd1660cd6ea1bbf4856c51788cd531a97c6ace))
+
+
+### Bug Fixes
+
+* **agents:** reject a NaN timeout or poll_interval in tests.batches.wait() ([#343](https://github.com/fishaudio/fish-audio-python/issues/343)) ([507c563](https://github.com/fishaudio/fish-audio-python/commit/507c56338b9d6b66a921b87ea67e565d688cfaa5))
+* **realtime:** end calls that waited forever in the older package, and refuse a used text generator ([#340](https://github.com/fishaudio/fish-audio-python/issues/340)) ([dc2ddf7](https://github.com/fishaudio/fish-audio-python/commit/dc2ddf74224e49563df1b658c5394765f9ea01fa))
+* **realtime:** let a caller's own TimeoutError end a sync session ([#337](https://github.com/fishaudio/fish-audio-python/issues/337)) ([07d6b8f](https://github.com/fishaudio/fish-audio-python/commit/07d6b8f0ccc2b639e38fb02baa3a38caabb3f27d))
+* **realtime:** let what a signal handler raises end a sync session ([#339](https://github.com/fishaudio/fish-audio-python/issues/339)) ([e5965c7](https://github.com/fishaudio/fish-audio-python/commit/e5965c78c08b25e02525dee79e392e77c8dfcbb9))
+* say that s1 and transcribe-1 have been retired ([#347](https://github.com/fishaudio/fish-audio-python/issues/347)) ([5146fa7](https://github.com/fishaudio/fish-audio-python/commit/5146fa7b3f98f401fd4a95c9f8f190d55464789d))
+* stop a very long run of retries from raising OverflowError ([#341](https://github.com/fishaudio/fish-audio-python/issues/341)) ([e27e0af](https://github.com/fishaudio/fish-audio-python/commit/e27e0af789a8d8e2a29955f79ad96945fd8cefdd))
+* **tts:** keep the async stream alive for a slow caller, and warn that queue_size has no effect there ([#344](https://github.com/fishaudio/fish-audio-python/issues/344)) ([1c71b74](https://github.com/fishaudio/fish-audio-python/commit/1c71b74261bffedabd461226ba2564dae073bdca))
+* **utils:** raise PlaybackError with the complete audio when mpv fails ([#342](https://github.com/fishaudio/fish-audio-python/issues/342)) ([72f0cbd](https://github.com/fishaudio/fish-audio-python/commit/72f0cbd5bb605d5fccb79187a2cfe31fe8cef5ea))
+
 ## [1.23.3](https://github.com/fishaudio/fish-audio-python/compare/fish-audio-sdk-v1.23.2...fish-audio-sdk-v1.23.3) (2026-12-28)
 
 
