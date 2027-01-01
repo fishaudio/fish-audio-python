@@ -405,8 +405,6 @@ class TestTranscribeProOptions:
             ),
         )
 
-    # No model, as before: the no-model notice is not what is tested here.
-    @pytest.mark.filterwarnings("ignore::FutureWarning")
     def test_without_options_the_body_is_unchanged(self, sample_asr_response):
         # The exact bytes the SDK sent before these options existed.
         seen = []
@@ -525,8 +523,6 @@ class TestTranscribeProOptions:
         assert seen_async[0].content == seen_sync[0].content
         assert ormsgpack.unpackb(seen_async[0].content)["keyterms"] == ["Kubernetes"]
 
-    # No model, as before: the no-model notice is not what is tested here.
-    @pytest.mark.filterwarnings("ignore::FutureWarning")
     @pytest.mark.asyncio
     async def test_async_without_options_the_body_is_unchanged(
         self, sample_asr_response

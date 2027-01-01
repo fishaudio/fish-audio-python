@@ -292,7 +292,6 @@ CASES: dict[str, tuple[Callable[[Any], Any], str]] = {
 }
 
 
-@pytest.mark.filterwarnings("ignore:No speech-to-text model")
 @pytest.mark.parametrize("case", CASES)
 async def test_the_sentence_of_each_kind_of_write(case: str) -> None:
     call, sentence = CASES[case]

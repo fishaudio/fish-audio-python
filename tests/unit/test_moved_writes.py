@@ -566,17 +566,14 @@ async def test_an_unknown_keyword_is_refused_as_before(call: str) -> None:
     assert sent == []
 
 
-@pytest.mark.parametrize("model", [None, "", "transcribe-1"])
-async def test_a_model_warning_made_an_error_stops_the_call_as_before(
-    model: Optional[str],
-) -> None:
+async def test_a_model_warning_made_an_error_stops_the_call_as_before() -> None:
     sent, sync, a = _clients(_ok)
     for client in (sync, a):
         outcomes = []
         for run in ("old", "new"):
             with warnings.catch_warnings():
                 warnings.simplefilter("error", FutureWarning)
-                kw = {"audio": b"a", "model": model}
+                kw = {"audio": b"a", "model": "transcribe-1"}
                 outcomes.append(await _try("asr.transcribe", run, client, None, kw))
         assert outcomes[0] == outcomes[1]
         assert outcomes[0][:2] == ("raised", FutureWarning)
@@ -606,7 +603,7 @@ async def test_the_model_warning_points_at_the_callers_line() -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         line = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
-        sync.asr.transcribe(audio=b"a")
+        sync.asr.transcribe(audio=b"a", model="transcribe-1")
         await a.asr.transcribe(audio=b"a", model="transcribe-1")
     places = [(w.filename, w.lineno) for w in caught]
     assert places[:2] == [(__file__, line), (__file__, line + 1)]

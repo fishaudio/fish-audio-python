@@ -8,6 +8,23 @@ from fishaudio.types import ASRResponse, TTSConfig
 
 SAMPLES_DIR = Path(__file__).resolve().parents[2] / "samples"
 
+# By default a transcript can hold speaker markers such as <|speaker:0|> and cues
+# such as [emphasis], also in the middle of a sentence. These options ask for the
+# words alone. The model is named because the API can change its default; the tests
+# that name none cover the default.
+PLAIN_TRANSCRIPT = {
+    "model": "transcribe-2-pro",
+    "diarize": False,
+    "tag_audio_events": False,
+}
+
+
+def assert_plain_jfk_quote(text: str) -> None:
+    """The words of the sample, without speaker markers or cues."""
+    assert "<|speaker:" not in text
+    assert "[" not in text
+    assert "ask not what your country can do for you" in text.lower()
+
 
 class TestASRIntegration:
     """Test ASR with real API."""
@@ -60,13 +77,13 @@ class TestASRFromFileIntegration:
 
     def test_asr_from_file(self, client, jfk_audio):
         """Test transcription of a known audio file."""
-        result = client.asr.transcribe(audio=jfk_audio, language="en")
+        result = client.asr.transcribe(
+            audio=jfk_audio, language="en", **PLAIN_TRANSCRIPT
+        )
 
         assert isinstance(result, ASRResponse)
         assert result.duration > 0
-        # JFK's famous quote
-        text = result.text.lower()
-        assert "ask not what your country can do for you" in text
+        assert_plain_jfk_quote(result.text)
 
     def test_asr_from_file_with_timestamps(self, client, jfk_audio):
         """Test transcription with timestamps from a known audio file."""
@@ -97,12 +114,13 @@ class TestAsyncASRFromFileIntegration:
     @pytest.mark.asyncio
     async def test_async_asr_from_file(self, async_client, jfk_audio):
         """Test async transcription of a known audio file."""
-        result = await async_client.asr.transcribe(audio=jfk_audio, language="en")
+        result = await async_client.asr.transcribe(
+            audio=jfk_audio, language="en", **PLAIN_TRANSCRIPT
+        )
 
         assert isinstance(result, ASRResponse)
-        assert result.text
         assert result.duration > 0
-        assert "ask not what your country can do for you" in result.text.lower()
+        assert_plain_jfk_quote(result.text)
 
 
 class TestAsyncASRIntegration:
